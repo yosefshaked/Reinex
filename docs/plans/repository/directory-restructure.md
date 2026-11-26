@@ -5,16 +5,16 @@
 Read this block first when you continue this plan in a new conversation.
 
 - **Plan status:** the overall status of this plan is recorded only in [`docs/plans/index.csv`](../index.csv). Check it with `npm run lint:plans`.
-- **Current stage:** 7 (remaining legacy docs and folders; reference review). Stages 4–6 are done: product and research docs, `database/`, and `local/` with `tools/backup/`. F3.2–F3.6 are deferred to [`api/strict-error-tracking.md`](../api/strict-error-tracking.md) and are not a condition for closing this plan. **Next:** stage 7, then 8.
+- **Current stage:** 7, at the 7.1 joint review. The per-file target map, the Q5 map and the PRD comparison are written; nothing is moved or deleted yet. F3.2–F3.6 are deferred to [`api/strict-error-tracking.md`](../api/strict-error-tracking.md) and are not a condition for closing this plan. **Next:** the owner's answers on the 7.1 exceptions, then 7.2–7.7 and stage 8.
 - **Execution branch:** `repository-reconstruction`, based on `origin/staging` `dce8f2e790e939b7f0805803d7d44e71a23346ba`. See [Planning base](#planning-base) and [Q1](#q1-execution-branch).
 - **Repository state:**
   - `test/` is now `tests/`; `agents-docs/` is now `docs/project-rules/`; `src/lib/setup-sql.js` and `migrations/` are now under `database/`; local output is in `local/` (ignored except its README), and `manual-db-backup/` is `tools/backup/`.
   - `AGENTS.md` is the binding entry point, and `CLAUDE.md` is `@AGENTS.md`.
   - `docs/plans/index.csv` and `npm run lint:plans` exist.
-  - **On GitHub:** draft PR [#64](https://github.com/yosefshaked/Reinex/pull/64) (`repository-reconstruction` → `staging`) holds everything up to F2, head `f21742d`. "Doc links" and "Plan registry" passed on that SHA. Commits after it are local (`git log origin/repository-reconstruction..HEAD`) until the owner asks for the next push to the branch; any push or merge to `main` needs the owner's explicit approval for that action.
+  - **On GitHub:** draft PR [#64](https://github.com/yosefshaked/Reinex/pull/64) (`repository-reconstruction` → `staging`). What is not pushed yet: `git log origin/repository-reconstruction..HEAD`. A push to the branch follows the owner's request; any push or merge to `main` needs the owner's explicit approval for that action.
   - The raw evidence is outside the repository, in `$env:TEMP\reinex-restructure\stage0\` to `stage3\`.
 - **Follow-ups outside this plan, not started here:** [#63](https://github.com/yosefshaked/Reinex/issues/63) (atomic student operations, its own plan), [#65](https://github.com/yosefshaked/Reinex/issues/65) (public error codes and Hebrew messages), the migration research (stage 4R, deferred) and strict error tracking (above). Finishing F2 does not start #63.
-- **Last update:** 2026-11-26. Stage 6 done (`local/`, `tools/backup/`, obsolete scripts and `supabase-tenant/` removed); next stage 7.
+- **Last update:** 2026-11-26. 7.1 target map, Q5 map and PRD comparison ready for the joint review.
 
 Each stage appends to the [Progress log](#progress-log), ticks its subtasks and records answers under [Open decisions](#open-decisions). Keep this block short. It is a pointer, not a history.
 
@@ -1650,6 +1650,96 @@ Stage 4R and Q11 are deferred and are **not** preconditions (owner, 2026-11-24).
 - [ ] 7.6 Register every moved plan in `index.csv`. `npm run lint:plans` must pass.
 - [ ] 7.7 Remove the empty legacy folders. Rewrite `README.md` as a short human entry point.
 
+#### 7.1 Triage result (proposed, for the joint review)
+
+The full table, one row per file (188), is in [`directory-restructure/stage7-triage.md`](directory-restructure/stage7-triage.md). Nothing in it has been moved or deleted yet.
+
+| Outcome | Files | What happens |
+|---|---|---|
+| Move to a target | 8 | `docs/product/` (app workflow tree, business process map, finance workflow contract), `docs/project-rules/` (org purge, finance release hardening, API validation), `docs/archive/` (`MVP.md`, `ROADMAP.md`) |
+| Move as a plan | 22 main + 35 supporting | `docs/plans/<topic>/`: admin, backup, calendar (6 plans), database, employees, finance (3), import, legal, privacy, repository, security, session-reports (2), students (2). Supporting files go in `docs/plans/<topic>/<plan>/` |
+| Extract, then delete | 7 | Guardian, invitation-expiry, permissions-registry, storage and preanswers docs: the still-true rule goes into `project-rules` 10, 40, 60 or 90 first |
+| Integration tests | 3 | `tests/integration/` (7.3) |
+| Delete | 101 | TutTiud-era docs (`ProjectDoc/`, `ProjectDocs/`, `docs/README.md`), completed fix and QA records, HTML concepts for built screens, one-time scripts, superseded analyses, and the Q5 Control DB artefacts (17). Git history keeps them |
+| GitHub issue, then delete | 7 | `issues/github-workflows/` (7.4, needs the owner's approval to post) |
+| Q8 | 1 | `Reinex-PRD.md` → `docs/archive/Reinex-PRD.md` |
+| Stay | 4 | `README.md` (rewritten, 7.7), `SECURITY.md` (its "TutTiud" text fixed), `LICENSE`, `components.json` |
+
+**References the moves must update:**
+- the session-reports spec (16 code comments and 3 in the schema);
+- org purge (`api/org-purge/purge-manifest.js`, `drift-check.js`);
+- the finance contract and the release hardening (`AGENTS.md`, `80`);
+- the admin console record (`95`);
+- the stress test (`package.json`);
+- the app workflow tree (`AGENTS.md`);
+- the schema header (Q8).
+
+#### Q5 map: Control DB artefacts (owner decision 2026-11-26)
+
+All environments use the one shared database. Each Control DB object was checked against `database/setup-sql.js` and against what `api/` and `src/` call.
+
+| Artefact | Role today | Decision |
+|---|---|---|
+| `scripts/archive/control-db/` (11 SQL files) | Fragments of the old Control DB setup. Their tables (organizations, memberships, invitations, permission registry, audit log, storage and backup columns, logo) are all in `setup-sql.js` | Delete |
+| `docs/ssot/` (README, setup SQL and HTML, a schema dump) | The SSOT of the separate Control DB | Delete |
+| `scripts/export-control-db-schema.ps1` | Dumps the Control DB into `docs/ssot/` | Delete |
+| `supabase/functions/get_org_public_keys.sql` | Per-org keys of the BYO-Supabase model; called nowhere | Delete |
+| Functions only in those files: membership helpers, `handle_new_user`, `calculate_invitation_expiry`, `get_auth_otp_expiry_seconds`, `get_org_public_keys` | Not called from `api/` or `src/` | Leave with the files |
+| **`user_verification_state`** (`control-db-auth-utils.sql`) and **`log_audit_event`** (`control-db-audit-log.sql`) | **Still called:** `api/invitations` (the auth state of an invitee) and `api/storage-start-grace-period` / `storage-cleanup-expired` (audit events). The schema does not define them, so on a database built from the snapshot the calls fail silently: the invitation shows no auth state, and the storage audit events are not recorded | **Exception for the owner** (below) |
+| Comments that still say "control DB" (`api/_shared/audit-log.js`, `api/guardians`, `api/settings`, `src/org/OrgContext.jsx`, `src/pages/DashboardPage.jsx`, `api/cross-platform/README.md`) | Text only | Reword in 7.5 |
+| `implementations/database/one-db-refactor/one-db-refactor.md` → `docs/plans/database/one-db-refactor.md` | The history of the move to one database | Kept as a completed plan: it is the record that explains Q5 |
+
+`lint:sql` checks only `src/` for RPC names; a scan of `api/` and `src/` found exactly these two missing functions (the others are the Postgres built-ins `pg_try_advisory_lock` and `pg_advisory_unlock`).
+
+#### 7.5 PRD comparison (Q8)
+
+The original PRD (v1.0) against the product today. "Replaced" means a later, documented decision changed it. A gap is not, by itself, a bug or a commitment.
+
+| Domain | Planned in the PRD | Today | Status | Evidence |
+|---|---|---|---|---|
+| Architecture | Control DB plus a DB per tenant | One shared DB, `org_id` on every tenant table | Replaced | `AGENTS.md` "One database, many orgs"; Q5 |
+| Weekly templates | Instructor, service, duration, validity window | Built | Implemented | `lesson_templates`, `api/lesson-templates` |
+| Special price per student on a template | Default or special price | `price_override` is stored, but no screen sets it and billing does not read it | Partial | `setup-sql.js` `lesson_templates.price_override`; only `api/lesson-templates` uses it |
+| Overrides, instructor replacement, "from next week on" | All three | Built | Implemented | `lesson_template_overrides`; a one-off move to another instructor (`80`); template `valid_from` |
+| Undo and template versioning | Rollback for X minutes; version history | Not found | Not found | No undo or version tables or endpoints |
+| Instances | Never overwritten by generation; one-time lessons; edits with audit; conflicts shown | Built | Implemented | `calendar-generate` diff; `calendar-conflicts`; `lesson-history`; `calendar_instance_corrections` |
+| `price_charged`, `documentation_status` on the instance | Fields on the lesson | Billing lives in the ledger; documentation in session reports | Replaced | `80` (ledger as the only source of balances); the session-reports plan |
+| Weekly generation | Automatic weekly run, 14 days ahead, dry run, diff | A manual "generate" with a dry run and a diff; nothing runs on a schedule | Partial | `ManualGenerationDialog.jsx` → `calendar/generate`; no timer function or workflow |
+| Reminders and WhatsApp | MVP: manual messages; phase 2: a two-way bot | Manual: WhatsApp links and a "reminder sent" mark | Implemented (MVP level) | `form-delivery-destination.js`; `calendar-attendance` reminder update |
+| HMO charging rules (Clalit 45 ₪ etc.) | Fixed rules per HMO | HMO authorizations with covered prices and a post-coverage policy, set per farm | Replaced | `80` HMO coverage model |
+| Excused absences | "Up to 3 per year" | "ביטול גבייה" per participant; no yearly quota | Partial | `grace_cancellation_requests`; PD2, PD20; #57, #60 |
+| Students | ID number, optional contact, birth date, notes, notification method, medical flags, onboarding status | Built | Implemented | `client_profiles` / `students`; `onboarding_status`, `default_notification_method` |
+| Guardians | Several, or none for adults | Built | Implemented | `client_guardians`; `40` |
+| Forms | Schema, alert and visibility rules; OTP on every submission; IP | Built | Implemented | `forms-runtime.js`; `form-submissions` OTP and IP |
+| Commitments and consumption | Packages and consumption rows | An append-only ledger; commitments removed from billing | Replaced | `80` |
+| Balance transfers between students | A transfer between siblings or packages | Not found in the ledger service or the billing API | Not found | No transfer action in `BillingLedgerService` |
+| Waiting list | Preferences, priority, matching, duplicates | Built | Implemented | `waiting-list`, `waiting-list-matching.js`, `waiting-list-suggestions` |
+| Instructor data | Services, days, max students, breaks | Built | Implemented | `instructor_service_capabilities`, `instructor_breaks` |
+| Earnings | Stored per lesson; a rate per student; a per-lesson override | Pay computed live from dated rates per service; only a paid / not paid choice per participant | Replaced | PD11, PD13, PAY-B8 (`docs/product/payroll.md`) |
+| Roles | Owner, admin, office, instructor, read-only | Owner, admin, office, instructor, member; no read-only role | Partial | `org_memberships` role check |
+| Instructor scope | An instructor sees only their own students | Built | Implemented | `AGENTS.md` "Instructors are self-scoped" |
+| Calendar UI | Day view by instructor, service colours, status icons | Built | Implemented | `ReinexFullCalendar.jsx` (resource view, undocumented markers) |
+| Student page | Lessons, documentation, flags, finance, forms, contact | Built | Implemented | the student profile tabs |
+| Instructor page | Today, undocumented lessons, own pay | Pending reports exist; an instructor's own pay view does not | Partial | `MyPendingReportsCard.jsx`; PAY-J3 not built |
+| Invoicing | GreenInvoice | Not found | Not found | No integration |
+| Settings | Business hours, cancellation rules, holidays and closed days, priority reasons | Dated pay settings and billing policies; holidays only as a scheduling-override reason; no closed-days calendar | Partial | `80` dated settings; `schedulingOverride.js` |
+| Data safety | Soft delete, audit trail, OTP, IP, backups | "Disable, don't delete"; `audit_log` in the shared DB; nightly encrypted backups | Implemented | `AGENTS.md`; `nightly-backup.yml`, `api/backup` |
+| Group lessons | Partial attendance, capacity | Built | Implemented | participant statuses; `max_students` |
+
+**Material gaps that need a product decision:**
+- **Automatic weekly generation:** is it still required, or is the manual "generate" enough?
+- **A yearly quota for excused absences:** PD2 refers to "an excused absence available", but no quota exists.
+
+**Not brought to the owner:**
+- the GreenInvoice integration;
+- balance transfers;
+- undo and versioning;
+- the read-only role;
+- closed days;
+- the instructor's own pay view (PAY-J3).
+
+They are recorded here, with no commitment.
+
 **Acceptance:**
 - The link check over the repository shows no new broken links, and the old broken ones are listed.
 - `lint:plans` exits 0.
@@ -1760,6 +1850,7 @@ These are the questions whose answers change the plan. Record each answer direct
 - **Missing:** whether any environment still has or applies a separate control DB.
 - **Who:** the owner.
 - **When:** stage 7.
+- **Answer (owner, 2026-11-26):** no. Every environment uses the one shared database, and the decision is final. An artefact that served only the separate DB is removed; objects the shared DB still uses stay and are documented. The map is under stage 7, "Q5 map". It found two functions that `api/` still calls but the schema lacks (an exception for the owner).
 
 ### Q6 Operator scripts
 - **Known:** `scripts/decrypt-key.js` decrypts a stored key from its arguments. It is not run by npm or CI.
@@ -1780,6 +1871,7 @@ These are the questions whose answers change the plan. Record each answer direct
 - **Missing:** whether it goes under `docs/product/` with a "domain docs win" banner, goes to `docs/research/`, or is retired.
 - **Who:** the owner.
 - **When:** stage 7.
+- **Answer (owner, 2026-11-26):** keep it as the founding document at `docs/archive/Reinex-PRD.md`, with its original content and a short context note at the top that points to `docs/product/` for current requirements. Active references are updated, including the `database/setup-sql.js` header. The comparison with today is under stage 7, "7.5 PRD comparison".
 
 ### Q9 Plan lint in build
 - **Known:** adding `lint:plans` to `npm run build` makes CI and the SWA deploy fail on a registry error.
@@ -2764,6 +2856,24 @@ Append one entry per stage. Newest last.
   - **Checks:** `lint:sql` 0 errors, 21 warnings; every file path in the `package.json` scripts exists; `lint:doc-links` OK (349 links).
   - **Recorded elsewhere:** the SetupAssistant `APP_DEDICATED_KEY` finding, both sides, as a comment on [#33](https://github.com/yosefshaked/Reinex/issues/33).
   - **Evidence:** in `$env:TEMP\reinex-restructure\stage6\`.
+
+- **2026-11-26, stage 7.1, ready for the joint review** (docs only; local, not pushed). The owner decided Q5 and Q8 in the stage request.
+  - **The triage:** 188 files in scope, each with a target and inbound references, in [`directory-restructure/stage7-triage.md`](directory-restructure/stage7-triage.md). The facts (title, last commit, lines, and the tracked files that name each file) came from a script over `git ls-files`. The decisions are ordered rules, each with its reason; no file is left unmatched.
+  - **Checked before deciding:**
+    - "loose reports" still exists in `src/`;
+    - the legal pages are built (`src/legal/legalContent.js`);
+    - pseudonymization is built;
+    - the session-modal plan still has open items;
+    - the calendar workflow plan is active (phase 7);
+    - the Import Workspaces plan is implementing;
+    - the code cites the finance contract and the release hardening as "must read".
+  - **Q5:** each Control DB artefact was compared with `database/setup-sql.js` and with every `rpc()` name in `api/` and `src/` (15 names). `user_verification_state` and `log_audit_event` are called but defined only in the archive. Both callers catch the error, so the failure is silent.
+  - **Q8:** the PRD was read in full and compared domain by domain with the product docs, the decisions, the schema and the code (table above).
+  - **Waiting for the owner:**
+    1. **The two missing functions.** Recommendation: before the archive is deleted, define `user_verification_state` in `database/setup-sql.js` (it reads `auth.users` by email), and change the two storage endpoints to the existing `logAuditEvent` helper (`api/_shared/audit-log.js`, the `audit_log` table) instead of the RPC. Each with a test.
+    2. **7.4:** may one GitHub issue be opened for the CI items in `issues/github-workflows/` that are still relevant? The others are deleted.
+    3. **The PRD gaps:** whether automatic weekly generation is still required, and whether excused absences have a yearly quota.
+  - **Not moved:** no file was moved or deleted.
 
 ---
 
