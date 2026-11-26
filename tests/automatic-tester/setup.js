@@ -1254,7 +1254,7 @@ async function main() {
       await deleteTestUsers(supabaseUrl, serviceRoleKey);
     } else {
       warn('[SQL fallback] Reset via SQL is not yet implemented — skipping reset.');
-      warn('To fully reset, run:  supabase db reset --local  (in the supabase-tenant directory)');
+      warn('To fully reset, run:  supabase db reset --local  (in tests/automatic-tester)');
     }
   }
 

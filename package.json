@@ -12,7 +12,6 @@
     "dev": "vite",
     "build": "npm run lint:api && npm run lint:api-responses:strict-ux && npm run lint:error-tracking && npm run lint:sql && npm run lint:types && vite build",
     "dep:check": "madge --circular src --ts-config jsconfig.json",
-    "check:schema": "node scripts/checkSchema.js",
     "lint": "eslint .",
     "lint:types": "node scripts/typecheck.js",
     "lint:types:strict": "node scripts/typecheck.js --strict",

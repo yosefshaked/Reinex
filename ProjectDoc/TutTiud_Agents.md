@@ -106,7 +106,7 @@
 - Lint any changed JavaScript or JSX files with `npx eslint <files>`.
 - Run `npm run build` to ensure the project builds.
 - No test script is configured; note this in your testing summary.
-- Run `npm run check:schema` before adding new persistence logic; if it reports missing columns, add a checklist note to the PR instead of coding around the gap.
+- Run `npm run lint:sql` after changing `database/setup-sql.js`; if new persistence logic needs a missing column, add it to the schema (and a migration) and a checklist note to the PR instead of coding around the gap.
 - **API Authentication Headers**: All frontend API calls to backend endpoints MUST include Supabase-specific authentication headers in addition to the standard `Authorization` header:
   - `Authorization: Bearer ${token}`
   - `X-Supabase-Authorization: Bearer ${token}`
@@ -265,8 +265,8 @@
 - Frontend: Backup card in Settings page shows grayed-out state when `backup_local_enabled = false` with message "גיבוי אינו זמין. נא לפנות לתמיכה על מנת לבחון הפעלת הפונקציה". Uses `initialize_org_permissions` RPC on load to ensure permissions exist.
 - Frontend: Backup card now consumes `GET /api/backup-list` to show stored backups for the active org; restore is additive and requires the same permission gate.
 - OAuth backup destinations (Google Drive, OneDrive, Dropbox) planned but not yet implemented; permission flags reserved.
-- Admin tool: `tests/verify-backup.cjs` verifies backup file integrity and decryptability by org/date.
-  - Usage: `node tests/verify-backup.cjs <orgId> <YYYY-MM-DD>`
+- Admin tool: `tools/backup/verify-backup.cjs` verifies backup file integrity and decryptability by org/date.
+  - Usage: `node tools/backup/verify-backup.cjs <orgId> <YYYY-MM-DD>`
   - Prints manifest summary if successful, error if invalid or key/config is wrong.
   - Use for compliance, restore validation, and support troubleshooting.
 

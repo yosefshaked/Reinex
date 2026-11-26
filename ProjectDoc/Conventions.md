@@ -37,10 +37,10 @@ TutTiud-Refactored/
 │   └── ...
 ├── ProjectDoc/              # Project documentation: Eng.md, Heb.md, Conventions.md
 ├── public/                  # Static assets, runtime config, SPA routing config
-├── scripts/                 # Node scripts (e.g., checkSchema.js)
+├── scripts/                 # Node scripts: repository checks (e.g., validate-setup-sql.js)
 ├── tests/                    # Tests mirroring features and utilities
 ├── supabase/                # Supabase-specific functions or migrations
-└── [config files]           # eslint.config.js, vite.config.mjs, tailwind.config.js, etc.
+└── [config files]           # eslint.config.js, vite.config.js, tailwind.config.js, etc.
 ```
 
 **Key Principles:**
@@ -225,7 +225,7 @@ Prefer **validation errors (4xx)** with precise, machine-readable message codes:
 ### Pre-Commit Checks
 - **Lint:** Run `npx eslint <changed-files>` or use VS Code lint tasks.
 - **Build:** Run `npm run build` before pushing to ensure no syntax/import errors.
-- **Schema:** Run `npm run check:schema` before adding new persistence logic. If it reports missing columns/tables, add a checklist note to the PR—don't code around the gap.
+- **Schema:** The schema is `database/setup-sql.js`, checked by `npm run lint:sql` (also in CI and `npm run build`). If new persistence logic needs a table or column that is missing there, add it to the schema (and a migration for existing databases) and add a checklist note to the PR—don't code around the gap.
 
 ### Testing
 - No `npm test` script is configured per AGENTS.md.

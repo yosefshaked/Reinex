@@ -192,7 +192,7 @@ const ERROR_PATTERNS = [
     hints: [
       'Either Supabase or the app itself is not listening on the expected port.',
       'Fix:',
-      '  1.  supabase start   (in the supabase-tenant directory)',
+      '  1.  supabase start   (in tests/automatic-tester, where supabase/config.toml is)',
       '  2.  npm run dev      (start the Reinex app)',
       '  3.  node setup.js    (refresh credentials in .env)',
     ],
@@ -265,7 +265,7 @@ export function diagnoseFailure(step, workflow, env) {
       lines.push('    Fix: restart Docker Desktop, then re-run: node setup.js');
       lines.push('    Or restart WSL2 (admin PowerShell):  wsl --shutdown  → restart Docker Desktop');
     } else if (allConsole.includes('ERR_CONNECTION_REFUSED')) {
-      lines.push('  Supabase is not running. Start it:  supabase start  (in supabase-tenant dir)');
+      lines.push('  Supabase is not running. Start it:  supabase start  (in tests/automatic-tester)');
     } else if (allConsole.includes('signInWithPassword') || allConsole.includes('Failed to fetch')) {
       lines.push('  Supabase auth call failed. Check that supabase is running and credentials are correct.');
     }
