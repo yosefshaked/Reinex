@@ -5,16 +5,16 @@
 Read this block first when you continue this plan in a new conversation.
 
 - **Plan status:** the overall status of this plan is recorded only in [`docs/plans/index.csv`](../index.csv). Check it with `npm run lint:plans`.
-- **Current stage:** 6 (scripts, tools, backups and local output). Stages 4 and 5 are done: the schema is `database/setup-sql.js` and the migrations are `database/migrations/`. F3.2–F3.6 are deferred to [`api/strict-error-tracking.md`](../api/strict-error-tracking.md) and are not a condition for closing this plan. **Next:** stage 6, then 7 and 8.
+- **Current stage:** 7 (remaining legacy docs and folders; reference review). Stages 4–6 are done: product and research docs, `database/`, and `local/` with `tools/backup/`. F3.2–F3.6 are deferred to [`api/strict-error-tracking.md`](../api/strict-error-tracking.md) and are not a condition for closing this plan. **Next:** stage 7, then 8.
 - **Execution branch:** `repository-reconstruction`, based on `origin/staging` `dce8f2e790e939b7f0805803d7d44e71a23346ba`. See [Planning base](#planning-base) and [Q1](#q1-execution-branch).
 - **Repository state:**
-  - `test/` is now `tests/`; `agents-docs/` is now `docs/project-rules/`; `src/lib/setup-sql.js` and `migrations/` are now under `database/`.
+  - `test/` is now `tests/`; `agents-docs/` is now `docs/project-rules/`; `src/lib/setup-sql.js` and `migrations/` are now under `database/`; local output is in `local/` (ignored except its README), and `manual-db-backup/` is `tools/backup/`.
   - `AGENTS.md` is the binding entry point, and `CLAUDE.md` is `@AGENTS.md`.
   - `docs/plans/index.csv` and `npm run lint:plans` exist.
   - **On GitHub:** draft PR [#64](https://github.com/yosefshaked/Reinex/pull/64) (`repository-reconstruction` → `staging`) holds everything up to F2, head `f21742d`. "Doc links" and "Plan registry" passed on that SHA. Commits after it are local (`git log origin/repository-reconstruction..HEAD`) until the owner asks for the next push to the branch; any push or merge to `main` needs the owner's explicit approval for that action.
   - The raw evidence is outside the repository, in `$env:TEMP\reinex-restructure\stage0\` to `stage3\`.
 - **Follow-ups outside this plan, not started here:** [#63](https://github.com/yosefshaked/Reinex/issues/63) (atomic student operations, its own plan), [#65](https://github.com/yosefshaked/Reinex/issues/65) (public error codes and Hebrew messages), the migration research (stage 4R, deferred) and strict error tracking (above). Finishing F2 does not start #63.
-- **Last update:** 2026-11-26. Stage 5 done (`database/`); next stage 6.
+- **Last update:** 2026-11-26. Stage 6 done (`local/`, `tools/backup/`, obsolete scripts and `supabase-tenant/` removed); next stage 7.
 
 Each stage appends to the [Progress log](#progress-log), ticks its subtasks and records answers under [Open decisions](#open-decisions). Keep this block short. It is a pointer, not a history.
 
@@ -1583,24 +1583,24 @@ Stage 4R and Q11 are deferred and are **not** preconditions (owner, 2026-11-24).
 - **`tests/`**: tests and test infrastructure.
 
 **Subtasks:**
-- [ ] 6.1 Add `/local/*` and `!/local/README.md` to `.gitignore`, and create `local/README.md` describing its subfolders: `reports/`, `backups/`, `data/` and `tmp/`.
-- [ ] 6.2 Move `manual-db-backup/` and `tests/verify-backup.cjs` to `tools/backup/`, and update the usage text and the README.
+- [x] 6.1 Add `/local/*` and `!/local/README.md` to `.gitignore`, and create `local/README.md` describing its subfolders: `reports/`, `backups/`, `data/` and `tmp/`.
+- [x] 6.2 Move `manual-db-backup/` and `tests/verify-backup.cjs` to `tools/backup/`, and update the usage text and the README.
   - Either keep `backup.py`'s output path, with the ignore rules updated to `/tools/backup/backups` and `/tools/backup/supabase`, or redirect it to `local/backups/` ([Q4](#q4-redirect-tool-output)).
   - Move the existing local backup folders by hand, with the same record → move → `check-ignore` → explicit staging order as stage 1.3.
-- [ ] 6.3 `test-data/` → `local/data/`. It is untracked, so this is a filesystem move. Remove the `/test-data` ignore line once nothing uses it.
+- [x] 6.3 `test-data/` → `local/data/`. It is untracked, so this is a filesystem move. Remove the `/test-data` ignore line once nothing uses it.
   - No code reference was found in `api/`, `scripts/`, `test/`, `tools/` or `src/` [V]. Re-check before the move.
   - The owner says whether the CSV holds real data.
-- [ ] 6.4 Delete the root one-time scripts after the `git grep` check.
-- [ ] 6.5 Delete `scripts/checkSchema.js` and `check:schema` after owner confirmation.
-- [ ] 6.6 Handle `scripts/decrypt-key.js` per [Q6](#q6-operator-scripts).
-- [ ] 6.7 Delete `vite.config.mjs` after the `--debug` check. Apply the outcomes for the root `staticwebapp.config.json` and `robots.txt`.
-- [ ] 6.8 Untrack the CLI state that is tracked but ignored:
+- [x] 6.4 Delete the root one-time scripts after the `git grep` check.
+- [x] 6.5 Delete `scripts/checkSchema.js` and `check:schema` after owner confirmation.
+- [x] 6.6 Handle `scripts/decrypt-key.js` per [Q6](#q6-operator-scripts).
+- [x] 6.7 Delete `vite.config.mjs` after the `--debug` check. Apply the outcomes for the root `staticwebapp.config.json` and `robots.txt`.
+- [x] 6.8 Untrack the CLI state that is tracked but ignored:
   - `tests/automatic-tester/supabase/.branches/_current_branch`;
   - the `.branches/` and `.temp/` folders under `supabase-tenant/supabase/`, if that folder stays (Q7).
-- [ ] 6.9 Lint scope:
+- [x] 6.9 Lint scope:
   - Add a Node block for `tools/**/*.{js,mjs}` to `eslint.config.js` if JS lands there.
   - **Correction from stage 0:** `.cjs` and `.mjs` files **are** linted (`npm run lint` processes `test/verify-backup.cjs`, the root `_*.cjs` and `vite.config.mjs`), with the default config. A moved `.cjs` therefore stays in scope. Compare the ESLint scan list before and after.
-- [ ] 6.10 Tester reports stay at `tests/automatic-tester/reports/` unless Q4 changes `runner.js:292`.
+- [x] 6.10 Tester reports stay at `tests/automatic-tester/reports/` unless Q4 changes `runner.js:292`.
 
 **Acceptance:**
 - `git check-ignore -v` passes for every local output path.
@@ -1750,6 +1750,7 @@ These are the questions whose answers change the plan. Record each answer direct
 - **Missing:** whether to change these defaults to `local/…`, which would change behaviour, or only keep them ignored.
 - **Who:** the owner.
 - **When:** stage 6.
+- **Answer (owner, 2026-11-26):** redirect. New tester reports go to `local/reports/automatic-tester/`, new database dumps to `local/backups/db-dump/`, and the Amir migration output to `local/data/amir-migration/` (no other step reads it; a person uploads the bundle). Existing reports, dumps and data were moved there.
 
 ### Q5 Control DB artefacts
 - **Known:**
@@ -1765,12 +1766,14 @@ These are the questions whose answers change the plan. Record each answer direct
 - **Missing:** whether it stays in `scripts/` or moves to `tools/ops/` with a README.
 - **Who:** the owner.
 - **When:** stage 6.
+- **Answer (owner, 2026-11-26):** removed, not moved. It decrypted `organizations.dedicated_key_encrypted` from the old Control DB; that field is not in the schema and nothing used the script. The related setup-wizard finding (the key is required and "saved" but never stored, while the schema still emits `APP_DEDICATED_KEY`) is recorded on [#33](https://github.com/yosefshaked/Reinex/issues/33).
 
 ### Q7 supabase-tenant
 - **Known:** the running stack is `automatic-tester`. `supabase-tenant/` has another `project_id` and no running containers. The tester's messages still point to it.
 - **Missing:** whether anyone still starts it.
 - **Who:** the owner.
 - **When:** stage 6.
+- **Answer (owner, 2026-11-26; verified):** removed. It held only an unused config (`project_id = "reinex-tenant"`) and CLI state; there were no containers, no Docker volumes, no untracked files and no consumers. The tester's stack is configured in `tests/automatic-tester/supabase/config.toml` (`automatic-tester`), and its messages now name that folder.
 
 ### Q8 Original PRD
 - **Known:** `Reinex-PRD.md` v1.0 is the original requirements, partly superseded (payroll, for example). The `setup-sql.js:3` header cites it.
@@ -2726,6 +2729,41 @@ Append one entry per stage. Newest last.
     - **Not done:** the optional real local apply.
   - **Found:** `validate-setup-sql.js` SQL001 uses `/CREATE TABLE\s+(?!IF NOT EXISTS)\s+public\./`, which misses a one-space `CREATE TABLE public.x`. The snapshot has none today. Fixing it needs the checker's first tests and a restructured entry point, so it goes to a separate task, not this stage.
   - **Evidence:** in `$env:TEMP\reinex-restructure\stage5\`.
+
+- **2026-11-26, stage 6** (commits `b96451b`, `7b04c77`; local, not pushed). The owner decided Q4, Q6, Q7 and 6.5 in the stage request.
+  - **6.1, `local/`:**
+    - `.gitignore` got `/local/*`, `!/local/README.md` and `/tools/backup/supabase` before any move.
+    - `git check-ignore` passes for real paths in `reports/`, `backups/`, `data/`, `data/amir-migration/` and `tmp/`. `local/README.md` is tracked through the negation rule and names each subfolder and what writes it.
+    - The old rules (`/test-data`, `/manual-db-backup/*`, `/tests/automatic-tester/reports`, `/tools/Amir-System-Migration/output/`) were removed after the moves.
+  - **6.10 and Q4, tester reports:**
+    - `runner.js` writes to `local/reports/automatic-tester/run-<timestamp>/`.
+    - The 192 existing runs (1,800 files) were moved with the same list, after a conflict check on an empty target. `reports/.gitkeep` was removed.
+    - **Proof:** `node runner.js --script employee-rates` passed 16 of 16 and wrote `local/reports/automatic-tester/run-2026-11-26T14-12-50/report.html` and 16 screenshots. Afterwards `git status` showed only the new `local/README.md`.
+  - **6.2, `tools/backup/`:**
+    - `git mv` of `manual-db-backup/{README.md, backup.py, backup.bat}` (R057, R098, R100) and `tests/verify-backup.cjs` (R081).
+    - `verify-backup.cjs` checks today's encrypted organisation backups (`backups/<org>/<date>.enc` from `api/backup`), so it is an active ops tool. Its imports were fixed and resolve; its usage prints from the new path.
+    - `backup.py` writes to `local/backups/db-dump/` and finds both existing dumps there. They were moved by hand with the same file list, and so was the CLI link state (`supabase/.temp`), to `tools/backup/supabase/` (ignored). `supabase link` keeps that state in the tool's folder.
+    - The README covers both tools. `backup.py` was not run, because it dumps a real database.
+  - **6.3, `local/data/`:** `test-data/students-active.csv` moved to `local/data/`; no code reference existed. The owner did not say whether it holds real data, so it is treated as possibly personal.
+  - **Amir output:** no other step reads `output/` (a person uploads the bundle; `summarize-report` takes an explicit path). The defaults in `migration_cli.py` (4 places) and `run-migration-cli.ps1`, and the README, now point to `local/data/amir-migration/`. The 19 files were moved with the same list. The Python tests passed 9 of 9, before (stash) and after.
+  - **6.4–6.8, removed:**
+    - the 6 root `_*.cjs` and `_setup_sql.diff` (`git grep` found only each other);
+    - `scripts/checkSchema.js` and `check:schema`;
+    - `scripts/decrypt-key.js`;
+    - `vite.config.mjs` (`vite build --debug config` loads `vite.config.js`);
+    - the root `staticwebapp.config.json` (the same JSON as `public/staticwebapp.config.json`, which the build copies to `dist/`);
+    - the root `robots.txt` (never in `public/`, so never deployed; a future one belongs in `public/`);
+    - `supabase-tenant/` (Q7).
+    - `tests/automatic-tester/supabase/.branches/_current_branch` is untracked, ignored by its folder's `.gitignore` and kept on disk.
+    - The three tester messages now say "in tests/automatic-tester".
+    - `ProjectDoc/` lines that presented `check:schema`, `vite.config.mjs` or the old `verify-backup` path as current were updated; historical records were left as written.
+  - **6.9, lint:** a Node block for `tools/**/*.{js,mjs,cjs}`.
+    - **Scan list:** the "before" list came from a worktree at `d18c4cb`, because the first background run crashed when files moved during it. 728 → 720 files: the 10 removed files and `tests/verify-backup.cjs` left, and `tools/backup/verify-backup.cjs` was added. The `.local/` pipx file shows only in the "after" list because the worktree lacked that untracked folder; it was scanned in the repository before too.
+    - **Problems:** 0 before and after.
+  - **Rules:** `project-rules/00` gained "Where repository code lives" (`scripts/`, `tools/`, `tests/`, `local/`), and its tester line names the report folder.
+  - **Checks:** `lint:sql` 0 errors, 21 warnings; every file path in the `package.json` scripts exists; `lint:doc-links` OK (349 links).
+  - **Recorded elsewhere:** the SetupAssistant `APP_DEDICATED_KEY` finding, both sides, as a comment on [#33](https://github.com/yosefshaked/Reinex/issues/33).
+  - **Evidence:** in `$env:TEMP\reinex-restructure\stage6\`.
 
 ---
 
