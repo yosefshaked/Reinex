@@ -246,10 +246,10 @@ All endpoints expect the tenant identifier (`org_id`) in the request body or que
 
 A Node.js script is provided for super admins/system administrators to verify backup file integrity and decryptability:
 
-- **Location:** `tests/verify-backup.cjs`
+- **Location:** `tools/backup/verify-backup.cjs` (see `tools/backup/README.md`)
 - **Usage:**
   ```
-  node tests/verify-backup.cjs <backup-file-path> <password>
+  node tools/backup/verify-backup.cjs <orgId> <YYYY-MM-DD>
   ```
 - **Features:**
   - Loads and decrypts a backup file using the provided password

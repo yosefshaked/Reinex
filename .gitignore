@@ -36,12 +36,13 @@ settings.json
 /.github/agents
 /supabase
 
+# Local output: tester reports, backups, local data and scratch files (see local/README.md)
+/local/*
+!/local/README.md
+# The backup tool's Supabase CLI link state (created by `supabase link` in its folder)
+/tools/backup/supabase
+
 # Temporary data
-/test-data
 /tools/Amir-System-Migration/__pycache__
-/tools/Amir-System-Migration/output/
-/manual-db-backup/backups
-/manual-db-backup/supabase
 /supabase/.temp
-/tests/automatic-tester/reports
 /.cache

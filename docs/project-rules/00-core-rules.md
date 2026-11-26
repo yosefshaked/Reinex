@@ -89,12 +89,19 @@ Reinex serves Israeli organisations; stored instants stay UTC for data integrity
 Missing step 2 causes PostgreSQL error `42P10` at runtime — silent in code review, only visible when the upsert is exercised on a real DB.
 
 ## Finding and running tests
-- Node tests use `node --test`. A unit test may sit next to its module (`api/**`, `src/**`); shared tests are in `tests/`; browser and API scenarios are in `tests/automatic-tester/` (runner: `node tests/automatic-tester/runner.js --script <name>`).
+- Node tests use `node --test`. A unit test may sit next to its module (`api/**`, `src/**`); shared tests are in `tests/`; browser and API scenarios are in `tests/automatic-tester/` (runner: `node tests/automatic-tester/runner.js --script <name>`; each run's report is written to `local/reports/automatic-tester/run-<timestamp>/report.html`).
 - Find the tests for a module with `git grep -l "<module or function name>" -- "*.test.js" tests/automatic-tester/scripts`.
 - `npm run test:finance-calendar` runs a fixed list of files (finance and others); `npm run verify:beta` runs it too. Neither `npm run build` nor CI runs it.
 - CI runs `tests/validate-plans-index.test.js` ("Plan registry" workflow) and `tests/check-doc-links.test.js` ("Doc links" workflow) directly.
 - Every other test file has no entry point: run it with `node --test <file>` when you change the code it covers. Not being in an npm list does not mean a test is obsolete.
 - Which tests a change needs is the "Tests for every behaviour change" rule in [`../../AGENTS.md`](../../AGENTS.md).
+
+## Where repository code lives
+- **`scripts/`**: repository maintenance and validation commands, run through `package.json` (`lint:*`, `typecheck`, the validators).
+- **`tools/`**: standalone tools, each in its own folder with its own README and entry point (`tools/backup/`, `tools/Amir-System-Migration/`).
+- **`tests/`**: tests and test infrastructure only.
+- **`local/`**: output that stays on the machine (tester reports, backups, local data, scratch). Git ignores everything there except [`../../local/README.md`](../../local/README.md), which lists the subfolders. A tool that writes output writes it there, never into its own folder.
+- **Why:** an agent finds a command by its kind, and local output never lands in a commit.
 
 ## Required validation after edits
 The validation table is kept once, in [`../../AGENTS.md`](../../AGENTS.md) "After writing code — required validation".

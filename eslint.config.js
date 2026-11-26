@@ -163,6 +163,18 @@ export default defineConfig([
     },
   },
   {
+    // Standalone tools (tools/<name>/), run with Node.
+    files: ['tools/**/*.{js,mjs,cjs}'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      'no-restricted-imports': 'off',
+    },
+  },
+  {
     files: ['tests/**/*.{js,jsx,mjs}'],
     languageOptions: {
       globals: {

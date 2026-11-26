@@ -230,10 +230,10 @@ Tuttiud מאפשרת לצוותי הוראה לתאם שיעורים, לעקוב
 
 קיים סקריפט Node.js עבור מנהלי מערכת לבדוק תקינות קובץ גיבוי ויכולת פענוח:
 
-- **מיקום:** `tests/verify-backup.cjs`
+- **מיקום:** `tools/backup/verify-backup.cjs` (ראו `tools/backup/README.md`)
 - **שימוש:**
   ```
-  node tests/verify-backup.cjs <נתיב-לקובץ-גיבוי> <סיסמה>
+  node tools/backup/verify-backup.cjs <orgId> <YYYY-MM-DD>
   ```
 - **יכולות:**
   - טוען ומפענח קובץ גיבוי עם הסיסמה שסופקה

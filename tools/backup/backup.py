@@ -17,7 +17,9 @@ from pathlib import Path
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-BACKUPS_DIR = SCRIPT_DIR / "backups"
+REPO_ROOT = SCRIPT_DIR.parent.parent
+# Local output, ignored by Git (local/README.md).
+BACKUPS_DIR = REPO_ROOT / "local" / "backups" / "db-dump"
 
 CYAN   = "\033[96m"
 GREEN  = "\033[92m"

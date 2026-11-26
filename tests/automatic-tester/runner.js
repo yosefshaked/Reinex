@@ -289,7 +289,8 @@ async function main() {
   // ── Phase 2: Prepare report directory ────────────────────────────────
 
   const timestamp  = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const reportDir  = join(__dirname, 'reports', `run-${timestamp}`);
+  // Reports are local output, ignored by Git (local/README.md).
+  const reportDir  = join(__dirname, '..', '..', 'local', 'reports', 'automatic-tester', `run-${timestamp}`);
   await mkdir(join(reportDir, 'screenshots'), { recursive: true });
 
   // ── Phase 3: Launch browser ───────────────────────────────────────────

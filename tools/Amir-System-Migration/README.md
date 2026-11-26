@@ -90,7 +90,7 @@ This now shows:
 Notes:
 
 - The launcher now pauses before closing by default, so you can read messages.
-- Default report folder is always `tools/Amir-System-Migration/output` (next to the launcher).
+- Default report folder is always `local/data/amir-migration` at the repository root (Git ignores it; see `local/README.md`). Until 2026-11-26 it was `tools/Amir-System-Migration/output`.
 - Add `-NoPause` if you run from an existing terminal and do not want the pause.
 
 ### Non-interactive jobs
@@ -225,7 +225,7 @@ python .\tools\Amir-System-Migration\migration_cli.py run all --mdb C:\path\to\l
 
 Reports are written to:
 
-- `tools/Amir-System-Migration/output`
+- `local/data/amir-migration` (at the repository root)
 
 This directory is ignored by Git. Treat all CSV/ZIP files in it as sensitive. Metadata-only
 extract/bundle manifests are designed for sharing; discovery and failure reports are not.

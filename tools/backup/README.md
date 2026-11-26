@@ -1,6 +1,13 @@
-# Supabase Manual DB Backup
+# Backup tools
 
-Double-click `backup.bat` (or run `python backup.py`) to start the interactive backup tool.
+Two standalone tools for the database and the organisation backups. Run them from this folder.
+
+- **`backup.py`** (or double-click `backup.bat`): an interactive `supabase db dump` of a Supabase database. Described below.
+- **`verify-backup.cjs`**: checks that one organisation's encrypted backup in managed storage (`backups/<orgId>/<date>.enc`, written by `api/backup`) can be decrypted and holds a valid manifest. From the repository root: `node tools/backup/verify-backup.cjs <orgId> <YYYY-MM-DD>`. It reads the storage and the backup encryption settings from the environment, like the API.
+
+## Database dump (`backup.py`)
+
+Double-click `backup.bat` (or run `python backup.py` in this folder) to start the interactive backup tool.
 
 ## Prerequisites
 
@@ -30,10 +37,10 @@ Uses [`supabase db dump`](https://supabase.com/docs/reference/cli/supabase-db-du
 
 ## Output
 
-Backups are saved under `backups/YYYY-MM-DD_HH-MM-SS/`:
+Backups are saved under `local/backups/db-dump/YYYY-MM-DD_HH-MM-SS/` at the repository root, which Git ignores (see `local/README.md`):
 
 ```
-backups/
+local/backups/db-dump/
   2026-05-25_14-30-00/
     schema.sql      ← table definitions, functions, policies …
     data.sql        ← row data (full backup only)
@@ -44,4 +51,4 @@ backups/
 
 - The DB password for custom roles is **not** stored in schema dumps (Supabase security policy). Reset custom role passwords after restoring from a backup.
 - Storage objects (files) are **not** included — only database metadata.
-- For first-time use, link your project once: `supabase link --project-ref <your-ref>`
+- For first-time use, link your project once: `supabase link --project-ref <your-ref>`. Run it in this folder: the CLI keeps the link in `tools/backup/supabase/`, which Git ignores.
