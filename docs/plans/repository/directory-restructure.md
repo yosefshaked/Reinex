@@ -5,16 +5,16 @@
 Read this block first when you continue this plan in a new conversation.
 
 - **Plan status:** the overall status of this plan is recorded only in [`docs/plans/index.csv`](../index.csv). Check it with `npm run lint:plans`.
-- **Current stage:** 7, at the 7.1 joint review. The per-file target map, the Q5 map and the PRD comparison are written; nothing is moved or deleted yet. F3.2–F3.6 are deferred to [`api/strict-error-tracking.md`](../api/strict-error-tracking.md) and are not a condition for closing this plan. **Next:** the owner's answers on the 7.1 exceptions, then 7.2–7.7 and stage 8.
+- **Current stage:** 8 (findability and continuity validation). Stages 0–7, F1, F1.5 and F2 are done; the legacy folders are gone and every moved plan is in `index.csv`. **Next:** 8.1. **Structural exceptions left, each tracked:** two Control DB scripts kept in `scripts/archive/control-db/` until [#66](https://github.com/yosefshaked/Reinex/issues/66) and [#67](https://github.com/yosefshaked/Reinex/issues/67) are fixed (their README says so); the root `supabase/` folder holds only ignored local CLI state; F3.2–F3.6 are deferred to [`api/strict-error-tracking.md`](../api/strict-error-tracking.md). None of these blocks closing this plan.
 - **Execution branch:** `repository-reconstruction`, based on `origin/staging` `dce8f2e790e939b7f0805803d7d44e71a23346ba`. See [Planning base](#planning-base) and [Q1](#q1-execution-branch).
 - **Repository state:**
-  - `test/` is now `tests/`; `agents-docs/` is now `docs/project-rules/`; `src/lib/setup-sql.js` and `migrations/` are now under `database/`; local output is in `local/` (ignored except its README), and `manual-db-backup/` is `tools/backup/`.
+  - `test/` is now `tests/`; `agents-docs/` is now `docs/project-rules/`; `src/lib/setup-sql.js` and `migrations/` are now under `database/`; local output is in `local/` (ignored except its README); `manual-db-backup/` is `tools/backup/`; `implementations/`, `ProjectDoc/`, `ProjectDocs/`, `reinex-docs/`, `issues/` and `gen-suggest/` are gone, their content in `docs/plans/`, `docs/product/`, `docs/project-rules/` and `docs/archive/`.
   - `AGENTS.md` is the binding entry point, and `CLAUDE.md` is `@AGENTS.md`.
   - `docs/plans/index.csv` and `npm run lint:plans` exist.
   - **On GitHub:** draft PR [#64](https://github.com/yosefshaked/Reinex/pull/64) (`repository-reconstruction` → `staging`). What is not pushed yet: `git log origin/repository-reconstruction..HEAD`. A push to the branch follows the owner's request; any push or merge to `main` needs the owner's explicit approval for that action.
   - The raw evidence is outside the repository, in `$env:TEMP\reinex-restructure\stage0\` to `stage3\`.
 - **Follow-ups outside this plan, not started here:** [#63](https://github.com/yosefshaked/Reinex/issues/63) (atomic student operations, its own plan), [#65](https://github.com/yosefshaked/Reinex/issues/65) (public error codes and Hebrew messages), the migration research (stage 4R, deferred) and strict error tracking (above). Finishing F2 does not start #63.
-- **Last update:** 2026-11-26. 7.1 target map, Q5 map and PRD comparison ready for the joint review.
+- **Last update:** 2026-11-29. Stage 7 done (moves, deletions, consumers, integration tests, README); next stage 8.
 
 Each stage appends to the [Progress log](#progress-log), ticks its subtasks and records answers under [Open decisions](#open-decisions). Keep this block short. It is a pointer, not a history.
 
@@ -1625,7 +1625,7 @@ Stage 4R and Q11 are deferred and are **not** preconditions (owner, 2026-11-24).
 **Depends on:** stages 2–6.
 
 **Subtasks:**
-- [ ] 7.1 A triage table with one row per file. It covers:
+- [x] 7.1 A triage table with one row per file. It covers:
   - `implementations/**`;
   - `docs/*.md`;
   - `ProjectDoc/`, `ProjectDocs/`, `reinex-docs/`;
@@ -1634,21 +1634,21 @@ Stage 4R and Q11 are deferred and are **not** preconditions (owner, 2026-11-24).
   - the root documents.
 
   For each file: what it is, its target (`product`, `project-rules`, `research`, `plans/<topic>` with a status, or delete), its inbound references and the reason. **Joint review before moving.**
-- [ ] 7.2 Move the specs that code comments cite and update those comments:
+- [x] 7.2 Move the specs that code comments cite and update those comments:
   - 16 for session-reports in `api/` and `src/`;
   - 3 in the schema file;
   - 2 for org-nuke.
-- [ ] 7.3 Classify `e2e-smoke.test.js`, `rls-isolation.test.js` and `isolation-stress-test.js` by purpose, environment and entry point ([Test classification](#test-classification)). Move those confirmed as integration tests from `implementations/database/one-db-refactor/` to `tests/integration/`:
+- [x] 7.3 Classify `e2e-smoke.test.js`, `rls-isolation.test.js` and `isolation-stress-test.js` by purpose, environment and entry point ([Test classification](#test-classification)). Move those confirmed as integration tests from `implementations/database/one-db-refactor/` to `tests/integration/`:
   - keep every entry point and consumer;
   - fix the import depth;
   - update `test:isolation-stress-test`;
   - run `node --check` on each file.
 
   A real run needs the local stack. Never point them at production; their headers say so.
-- [ ] 7.4 Recreate each still-relevant `issues/*.md` as a GitHub issue, with owner approval before posting. Then delete the file.
-- [ ] 7.5 Apply Q5 and Q8.
-- [ ] 7.6 Register every moved plan in `index.csv`. `npm run lint:plans` must pass.
-- [ ] 7.7 Remove the empty legacy folders. Rewrite `README.md` as a short human entry point.
+- [x] 7.4 Recreate each still-relevant `issues/*.md` as a GitHub issue, with owner approval before posting. Then delete the file.
+- [x] 7.5 Apply Q5 and Q8.
+- [x] 7.6 Register every moved plan in `index.csv`. `npm run lint:plans` must pass.
+- [x] 7.7 Remove the empty legacy folders. Rewrite `README.md` as a short human entry point.
 
 #### 7.1 Triage result (proposed, for the joint review)
 
@@ -1661,7 +1661,7 @@ The full table, one row per file (188), is in [`directory-restructure/stage7-tri
 | Extract, then delete | 7 | Guardian, invitation-expiry, permissions-registry, storage and preanswers docs: the still-true rule goes into `project-rules` 10, 40, 60 or 90 first |
 | Integration tests | 3 | `tests/integration/` (7.3) |
 | Delete | 101 | TutTiud-era docs (`ProjectDoc/`, `ProjectDocs/`, `docs/README.md`), completed fix and QA records, HTML concepts for built screens, one-time scripts, superseded analyses, and the Q5 Control DB artefacts (17). Git history keeps them |
-| GitHub issue, then delete | 7 | `issues/github-workflows/` (7.4, needs the owner's approval to post) |
+| GitHub issue, then delete | 7 | `issues/github-workflows/` (7.4): the remaining items are [#69](https://github.com/yosefshaked/Reinex/issues/69) |
 | Q8 | 1 | `Reinex-PRD.md` → `docs/archive/Reinex-PRD.md` |
 | Stay | 4 | `README.md` (rewritten, 7.7), `SECURITY.md` (its "TutTiud" text fixed), `LICENSE`, `components.json` |
 
@@ -1685,7 +1685,7 @@ All environments use the one shared database. Each Control DB object was checked
 | `scripts/export-control-db-schema.ps1` | Dumps the Control DB into `docs/ssot/` | Delete |
 | `supabase/functions/get_org_public_keys.sql` | Per-org keys of the BYO-Supabase model; called nowhere | Delete |
 | Functions only in those files: membership helpers, `handle_new_user`, `calculate_invitation_expiry`, `get_auth_otp_expiry_seconds`, `get_org_public_keys` | Not called from `api/` or `src/` | Leave with the files |
-| **`user_verification_state`** (`control-db-auth-utils.sql`) and **`log_audit_event`** (`control-db-audit-log.sql`) | **Still called:** `api/invitations` (the auth state of an invitee) and `api/storage-start-grace-period` / `storage-cleanup-expired` (audit events). The schema does not define them, so on a database built from the snapshot the calls fail silently: the invitation shows no auth state, and the storage audit events are not recorded | **Exception for the owner** (below) |
+| **`user_verification_state`** (`control-db-auth-utils.sql`) and **`log_audit_event`** (`control-db-audit-log.sql`) | **Still called:** `api/invitations` (the auth state of an invitee) and `api/storage-start-grace-period` / `storage-cleanup-expired` (audit events). The schema does not define them. On a database built from the snapshot, the invitation details come back without the invitee's account state, the admin status check returns a tracked 500, and the storage actions go on without their audit event | **Kept as documented exceptions** (owner, 2026-11-29): the two files stay in `scripts/archive/control-db/` with a README; the fixes are [#66](https://github.com/yosefshaked/Reinex/issues/66) (invitations) and [#67](https://github.com/yosefshaked/Reinex/issues/67) (storage audit events), after the MVP, and are not conditions for closing this plan |
 | Comments that still say "control DB" (`api/_shared/audit-log.js`, `api/guardians`, `api/settings`, `src/org/OrgContext.jsx`, `src/pages/DashboardPage.jsx`, `api/cross-platform/README.md`) | Text only | Reword in 7.5 |
 | `implementations/database/one-db-refactor/one-db-refactor.md` → `docs/plans/database/one-db-refactor.md` | The history of the move to one database | Kept as a completed plan: it is the record that explains Q5 |
 
@@ -1704,10 +1704,10 @@ The original PRD (v1.0) against the product today. "Replaced" means a later, doc
 | Undo and template versioning | Rollback for X minutes; version history | Not found | Not found | No undo or version tables or endpoints |
 | Instances | Never overwritten by generation; one-time lessons; edits with audit; conflicts shown | Built | Implemented | `calendar-generate` diff; `calendar-conflicts`; `lesson-history`; `calendar_instance_corrections` |
 | `price_charged`, `documentation_status` on the instance | Fields on the lesson | Billing lives in the ledger; documentation in session reports | Replaced | `80` (ledger as the only source of balances); the session-reports plan |
-| Weekly generation | Automatic weekly run, 14 days ahead, dry run, diff | A manual "generate" with a dry run and a diff; nothing runs on a schedule | Partial | `ManualGenerationDialog.jsx` → `calendar/generate`; no timer function or workflow |
+| Weekly generation | Automatic weekly run, 14 days ahead, dry run, diff | A manual "generate" with a dry run and a diff; nothing runs on a schedule. In the MVP generation from templates stays manual (owner, 2026-11-29); automatic weekly generation is [#68](https://github.com/yosefshaked/Reinex/issues/68), an early priority after the MVP | Partial (decided) | `ManualGenerationDialog.jsx` → `calendar/generate`; no timer function or workflow |
 | Reminders and WhatsApp | MVP: manual messages; phase 2: a two-way bot | Manual: WhatsApp links and a "reminder sent" mark | Implemented (MVP level) | `form-delivery-destination.js`; `calendar-attendance` reminder update |
 | HMO charging rules (Clalit 45 ₪ etc.) | Fixed rules per HMO | HMO authorizations with covered prices and a post-coverage policy, set per farm | Replaced | `80` HMO coverage model |
-| Excused absences | "Up to 3 per year" | "ביטול גבייה" per participant; no yearly quota | Partial | `grace_cancellation_requests`; PD2, PD20; #57, #60 |
+| Excused absences | Under the charging rules: an emergency medical note waives the customer's charge, up to 3 per year | "ביטול גבייה" waives the student's charge per participant, with no yearly quota. The quota matters; whether it is in the MVP is open in [#17](https://github.com/yosefshaked/Reinex/issues/17). Instructor pay for a waived lesson: today, an interim behaviour (not paid); the decided direction is a policy the farm or clinic can configure, in [#60](https://github.com/yosefshaked/Reinex/issues/60). [#57](https://github.com/yosefshaked/Reinex/issues/57) stays on the student's charge | Partial | `grace_cancellation_requests`; PD2, PD20 (`docs/product/payroll.md`) |
 | Students | ID number, optional contact, birth date, notes, notification method, medical flags, onboarding status | Built | Implemented | `client_profiles` / `students`; `onboarding_status`, `default_notification_method` |
 | Guardians | Several, or none for adults | Built | Implemented | `client_guardians`; `40` |
 | Forms | Schema, alert and visibility rules; OTP on every submission; IP | Built | Implemented | `forms-runtime.js`; `form-submissions` OTP and IP |
@@ -1726,9 +1726,10 @@ The original PRD (v1.0) against the product today. "Replaced" means a later, doc
 | Data safety | Soft delete, audit trail, OTP, IP, backups | "Disable, don't delete"; `audit_log` in the shared DB; nightly encrypted backups | Implemented | `AGENTS.md`; `nightly-backup.yml`, `api/backup` |
 | Group lessons | Partial attendance, capacity | Built | Implemented | participant statuses; `max_students` |
 
-**Material gaps that need a product decision:**
-- **Automatic weekly generation:** is it still required, or is the manual "generate" enough?
-- **A yearly quota for excused absences:** PD2 refers to "an excused absence available", but no quota exists.
+**Material gaps, decided or tracked (owner, 2026-11-29):**
+- **Weekly generation:** stays manual in the MVP; automatic generation is [#68](https://github.com/yosefshaked/Reinex/issues/68).
+- **The excused-absence quota:** open in [#17](https://github.com/yosefshaked/Reinex/issues/17).
+- **Instructor pay for a waived lesson:** a configurable policy, in [#60](https://github.com/yosefshaked/Reinex/issues/60).
 
 **Not brought to the owner:**
 - the GreenInvoice integration;
@@ -1850,7 +1851,7 @@ These are the questions whose answers change the plan. Record each answer direct
 - **Missing:** whether any environment still has or applies a separate control DB.
 - **Who:** the owner.
 - **When:** stage 7.
-- **Answer (owner, 2026-11-26):** no. Every environment uses the one shared database, and the decision is final. An artefact that served only the separate DB is removed; objects the shared DB still uses stay and are documented. The map is under stage 7, "Q5 map". It found two functions that `api/` still calls but the schema lacks (an exception for the owner).
+- **Answer (owner, 2026-11-26):** no. Every environment uses the one shared database, and the decision is final. An artefact that served only the separate DB is removed; objects the shared DB still uses stay and are documented. The map is under stage 7, "Q5 map". It found two functions that `api/` still calls but the schema lacks; their two files are kept as documented exceptions until [#66](https://github.com/yosefshaked/Reinex/issues/66) and [#67](https://github.com/yosefshaked/Reinex/issues/67) are fixed.
 
 ### Q6 Operator scripts
 - **Known:** `scripts/decrypt-key.js` decrypts a stored key from its arguments. It is not run by npm or CI.
@@ -2874,6 +2875,52 @@ Append one entry per stage. Newest last.
     2. **7.4:** may one GitHub issue be opened for the CI items in `issues/github-workflows/` that are still relevant? The others are deleted.
     3. **The PRD gaps:** whether automatic weekly generation is still required, and whether excused absences have a yearly quota.
   - **Not moved:** no file was moved or deleted.
+
+- **2026-11-29, stage 7 (7.2–7.7)** (commits `703aa71`…`3b5a4f4`; local, not pushed). The owner approved the 7.1 map with these decisions:
+  - **Exceptions:** two Control DB scripts are kept, tracked in #66 and #67.
+  - **Product decisions:** generation stays manual in the MVP (#68); the excused-absence quota is #17; instructor pay for a waived lesson is #60; #57 stays on the student's charge.
+  - **7.4:** the CI items are consolidated in #69.
+  - **Q8, the PRD:**
+    - `git mv` to `docs/archive/` together with `MVP.md` and `ROADMAP.md` (R100, in their own commit).
+    - A context note was added at the top; the original text is unchanged. The diff of that commit adds only the note.
+    - The schema header now points to `docs/product/` and calls the PRD history. The `SETUP_SQL_SCRIPT` hash changed from comments only (`933f56a…` → `70a7a5e…`, then `8a73836…` after the three session-reports comment paths in 7.2).
+  - **Moves (7.2, 7.6):**
+    - A script took the targets from the approved triage table, ran `git mv` on 63 files (50 R100), rewrote 28 relative links and replaced 82 full-path mentions in 35 files.
+    - Four line-wrapped session-reports comments were fixed by hand. No `implementations/` reference is left in code, the schema, the rules or `AGENTS.md`.
+    - The 22 moved plans are in `index.csv`: 27 plans in all, 3 planned, 4 active, 20 completed.
+  - **7.3:** `e2e-smoke`, `rls-isolation` and `isolation-stress-test` need a running local DB (e2e also the API), so they are integration tests.
+    - They moved to `tests/integration/`, with the import depth, usage lines and `test:isolation-stress-test` updated. `node --check` passes for each.
+    - Their `eslint-disable` lines, unnecessary under the `tests/**` config, were removed.
+    - They were not run, because they need the local stack. `00` now names the folder.
+  - **Extract, then delete:** each target was checked against the code before its source was removed.
+    - **`40`:** the student/guardian contact rule, still enforced in `api/students-list` and `students-bulk-create`.
+    - **`50`:** the invitation expiry as coded: 3 days, or any readable explicit date, not "a stricter" one.
+    - **`60`:** the preanswer cap, `session_form_preanswers_cap`, default 50, enforced in `api/services` and `api/session-reports`.
+    - **`90`:** the storage profile on `organizations`, the managed paths `managed/<org_id>/…`, BYOS credential encryption (which the old doc called unbuilt), and the permissions registry.
+    - The invitation-expiry doc described Control DB SQL that is gone, so only the coded behaviour was carried.
+  - **Deletions (7.4, 7.5):**
+    - 113 files in one commit, separate from the moves.
+    - `issues/` went with its CI items in #69 and onboarding in #34.
+    - The two kept Control DB scripts got a README with #66 and #67.
+    - Comments that called the shared database "control DB" were reworded in 7 places in `api/` and `src/`; only comments changed, and ESLint passes on them.
+  - **7.7:**
+    - The empty `implementations/` folders were removed. The ignored root `supabase/` folder holds only local CLI state and stays.
+    - `README.md` was rewritten as a short entry point (what Reinex is, where each kind of thing lives, how to run and check it).
+    - `SECURITY.md` now names Reinex.
+  - **Acceptance:**
+    - **Repository-wide link check:** every tracked `.md` file, run with the repository's own link extractor (`$env:TEMP\…\scratchpad\repo-links.mjs`). Before stage 7 (`e574aa6`): 11 broken links in 165 files. After the moves and deletions: 4, all in the archived refactor plan (3 pre-existing, 1 to the deleted `ProjectDoc/Eng.md`). After fixing those four links: **0 broken in 97 files**.
+    - **`lint:doc-links`:** OK, 354 links in 24 files.
+    - **`lint:plans`:** OK, 27 plans.
+    - **Standard checks:** match the previous stage.
+      - `test:finance-calendar` exit 0, identity `372E8541…`, the same as after stages 5 and 6.
+      - `npx eslint .` 0 problems; `lint:api`, `lint:upsert-conflicts` and `lint:sql` exit 0 (0 errors, 21 warnings).
+      - `npm run build` exit 0: 3563 modules, 276 error-tracking warnings, 3064 type issues.
+  - **Structural exceptions left, each tracked:**
+    - `scripts/archive/control-db/` (2 files): #66, #67.
+    - The root `supabase/` folder: ignored local CLI state, not in the Git tree.
+    - F3.2–F3.6: [`api/strict-error-tracking.md`](../api/strict-error-tracking.md).
+  - **Evidence:** in `$env:TEMP\reinex-restructure\stage7\`.
+  - **Next:** stage 8.
 
 ---
 

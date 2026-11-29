@@ -1,6 +1,6 @@
 # Stage 7.1 triage table
 
-Supporting file of [`../directory-restructure.md`](../directory-restructure.md), stage 7.1. One row per file in scope, at `6f354f7`. "Inbound" counts tracked files (outside the restructure plan) that name the file; the first four are listed. **Proposed, for the joint review: nothing here has been moved or deleted yet.**
+Supporting file of [`../directory-restructure.md`](../directory-restructure.md), stage 7.1. One row per file in scope, at `6f354f7`. "Inbound" counts tracked files (outside the restructure plan) that name the file; the first four are listed. **Approved by the owner and applied on 2026-11-29**, with two changes: `scripts/archive/control-db/control-db-auth-utils.sql` and `control-db-audit-log.sql` are kept as documented exceptions ([#66](https://github.com/yosefshaked/Reinex/issues/66), [#67](https://github.com/yosefshaked/Reinex/issues/67)), and the `issues/github-workflows/` items went into [#69](https://github.com/yosefshaked/Reinex/issues/69). Paths in the table are the paths before the moves.
 
 Totals: delete 88 · move 8 · move (completed) 18 · extract + delete 7 · move (supporting) 35 · move (active) 3 · move (7.3) 3 · move (planned) 1 · 7.4 7 · delete (Q5) 13 · rewrite 1 · move (Q8) 1 · edit 1 · stay 2 · 188 files.
 
