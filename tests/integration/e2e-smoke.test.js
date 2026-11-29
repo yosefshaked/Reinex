@@ -16,14 +16,14 @@
  *   SMOKE_TEST_ORG_ID        — reuse an existing org (skip org creation)
  *
  * Usage:
- *   node --test implementations/database/one-db-refactor/e2e-smoke.test.js
+ *   node --test tests/integration/e2e-smoke.test.js
  */
 /* eslint-disable no-restricted-imports, no-undef */
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
-import { addDays, todayKey } from '../../../api/_shared/local-time.js';
+import { addDays, todayKey } from '../../api/_shared/local-time.js';
 
 // ---------------------------------------------------------------------------
 // Config

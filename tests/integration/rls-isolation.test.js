@@ -10,7 +10,7 @@
  *   SUPABASE_ANON_KEY
  *
  * Usage:
- *   node --test implementations/database/one-db-refactor/rls-isolation.test.js
+ *   node --test tests/integration/rls-isolation.test.js
  */
 
 /* eslint-disable no-restricted-imports, no-undef */

@@ -15,7 +15,7 @@
  *   API_BASE_URL (defaults to http://localhost:7071/api)
  *
  * Run:
- *   node --test implementations/database/one-db-refactor/isolation-stress-test.js
+ *   node --test tests/integration/isolation-stress-test.js
  */
 
 /* eslint-disable no-restricted-imports */
