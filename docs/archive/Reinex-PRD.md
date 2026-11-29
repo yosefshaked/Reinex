@@ -1,3 +1,5 @@
+> **Archived founding document.** This is the original product plan (PRD v1.0, "Extended MVP"), kept unchanged below as the record of what Reinex set out to build. It is not the current requirements: those are in [`docs/product/`](../product/README.md), and later decisions changed parts of it (for example a single shared database instead of a Control DB, a ledger instead of commitments, and pay computed live). How the product stands against this plan: the PRD comparison in [`docs/plans/repository/directory-restructure.md`](../plans/repository/directory-restructure.md) (stage 7.5).
+
 Product Requirements Document (PRD)
 Therapeutic Riding & Clinic Management System
 Version: 1.0 (Extended MVP)

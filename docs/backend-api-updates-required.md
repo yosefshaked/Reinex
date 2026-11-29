@@ -853,5 +853,5 @@ Backend updates needed:
 - **Validation helpers**: Complete (see `student-validation.js`)
 - **Guardian API**: Complete (see `api/guardians/index.js`)
 - **Database schema**: Ready (see `scripts/tenant-db-guardians-schema.sql`)
-- **Integration guide**: [docs/guardian-integration-guide.md](./guardian-integration-guide.md)
-- **Implementation summary**: [docs/guardian-integration-implementation-summary.md](./guardian-integration-implementation-summary.md)
+- **Integration guide**: [docs/guardian-integration-guide.md](guardian-integration-guide.md)
+- **Implementation summary**: [docs/guardian-integration-implementation-summary.md](guardian-integration-implementation-summary.md)

@@ -9,7 +9,7 @@ Guiding rules:
 - Control DB is shared with TutTiud (organizations, memberships, auth).
 
 Start here:
-- MVP scope and acceptance: [MVP.md](MVP.md)
+- MVP scope and acceptance: [MVP.md](../docs/archive/MVP.md)
 - Environments (dev/prod + staging recommendation): [ENVIRONMENTS.md](ENVIRONMENTS.md)
 - API naming + route conventions: [API-NAMING.md](API-NAMING.md)
 - Tenant DB schema notes + collision rules: [DB-NOTES.md](DB-NOTES.md)

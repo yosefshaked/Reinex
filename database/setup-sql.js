@@ -1,9 +1,10 @@
 export const SETUP_SQL_SCRIPT = String.raw`-- =================================================================
 -- Reinex Tenant Database Setup Script (SSOT)
--- Version: Aligned with Reinex-PRD.md (Therapeutic Riding & Clinic Management System)
+-- Current requirements: docs/product/. The original PRD (v1.0) is kept as history in
+-- docs/archive/Reinex-PRD.md; where they differ, docs/product/ and the domain rules win.
 -- =================================================================
 --
--- This script implements the complete Reinex domain as described in the PRD:
+-- This script implements the Reinex domain, first described in the PRD:
 -- 1. Lessons & Scheduling (Templates, Instances, Overrides, Participants)
 -- 2. Client Profiles, Students & Guardians
 --    - client_profiles is the canonical human/customer root

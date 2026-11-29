@@ -458,7 +458,7 @@ WHERE is_active = true
 ## References
 
 ### Documentation
-- [Guardian Integration Guide](./guardian-integration-guide.md) - Complete reference
+- [Guardian Integration Guide](guardian-integration-guide.md) - Complete reference
 - [Reinex PRD](./Reinex-PRD.md) - Section 5: Students & Guardians
 - [Reinex Migration Plan](./reinex-migration-plan.md) - Section 4.2.1: Students table
 

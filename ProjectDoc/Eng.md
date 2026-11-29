@@ -3,7 +3,7 @@
 **Version: 1.6.2**
 **Last Updated: 2025-12-15**
 
-> **Developer Conventions:** For folder structure, naming rules, API patterns, and feature organization, refer to [Conventions.md](./Conventions.md).
+> **Developer Conventions:** For folder structure, naming rules, API patterns, and feature organization, refer to [Conventions.md](Conventions.md).
 
 ## 1. Vision & Purpose
 

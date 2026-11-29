@@ -286,7 +286,7 @@ Prefer **validation errors (4xx)** with precise, machine-readable message codes:
 
 ## 11. References
 
-- **Main engineering docs:** [Eng.md](./Eng.md), [Heb.md](./Heb.md)
+- **Main engineering docs:** [Eng.md](Eng.md), [Heb.md](Heb.md)
 - **Agent instructions:** [AGENTS.md](../AGENTS.md)
 - **Schema setup script:** [src/lib/setup-sql.js](../src/lib/setup-sql.js)
 

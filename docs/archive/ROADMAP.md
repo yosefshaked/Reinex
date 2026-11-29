@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-01-05
 
-This roadmap tracks Reinex progress against the PRD ([Reinex-PRD.md](../Reinex-PRD.md)).
+This roadmap tracks Reinex progress against the PRD ([Reinex-PRD.md](Reinex-PRD.md)).
 
 ## Status legend
 - ✅ Done (in repo)
