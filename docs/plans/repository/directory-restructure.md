@@ -115,6 +115,7 @@ root/
 │   ├── product/              # valid business behaviour + the decisions that explain it
 │   ├── research/             # findings worth finding again
 │   │   └── README.md
+│   ├── archive/              # founding documents kept as history (the original PRD; Q8, stage 7)
 │   └── plans/
 │       ├── index.csv         # path,title,status — the only place for overall plan status
 │       ├── repository/
