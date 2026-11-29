@@ -1,7 +1,7 @@
 # Reinex — User-Facing Workflow Tree
 
 Full navigation and interaction map from a user's perspective.
-Verified against the live pre-production environment (May 2026).
+Verified against the live pre-production environment in May 2026; screens built since then may be missing. When a change adds or moves a page, action or dialog, update this tree in the same change.
 Intended as the skeleton for the user guide page post-shadow deployment.
 
 > **Layout note:** The app is RTL (Hebrew). The sidebar is on the **right** side of the screen.

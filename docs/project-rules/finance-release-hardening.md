@@ -1,9 +1,9 @@
 # Finance Workflow Release Hardening v1
 
-Status: active baseline for Mission Step 10
+Status: in force for every change to finance workflow behaviour and every finance rollout (`AGENTS.md` routing). It was written as step 10 of the finance ledger plan ([`../plans/finance/finance-ledger.md`](../plans/finance/finance-ledger.md)); "Mission Steps" below are that plan's steps.
 Depends on:
-- docs/product/finance-workflow-contract.md
-- docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md
+- [`../product/finance-workflow-contract.md`](../product/finance-workflow-contract.md)
+- [`../plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md`](../plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md)
 Date: 2026-04-15
 
 ## Objective

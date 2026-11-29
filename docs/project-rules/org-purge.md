@@ -3,7 +3,7 @@
 **Version:** manifest-v1.2  
 **Scope:** System-admin console (`/system-admin/*`)  
 **Access gate:** AAL2 + `profiles.is_system_admin = true` + service-role key  
-**SSOT for schema:** `src/lib/setup-sql.js`
+**SSOT for schema:** `database/setup-sql.js`
 
 ---
 
@@ -469,7 +469,7 @@ This prevents two concurrent execute calls for the same org.
 
 **Auth:** Bearer token → `resolveBearerAuthorization(req)` → `supabase.auth.getUser(token)` → verify `profiles.is_system_admin = true`  
 **Client:** `createSingleClient(env)` (service-role)  
-**Route:** `api/org-purge/index.js` with `method === 'POST'` + `action === 'prepare'`
+**Function:** `api/org-purge/prepare/index.js` (route `org-purge/prepare`)
 
 #### Request body
 
@@ -573,7 +573,8 @@ This prevents two concurrent execute calls for the same org.
 ### `POST /api/org-purge/execute`
 
 **Auth:** Same as prepare — Bearer + `is_system_admin = true`  
-**Client:** service-role
+**Client:** service-role  
+**Function:** `api/org-purge/execute/index.js` (route `org-purge/execute`)
 
 #### Request body
 
@@ -761,28 +762,31 @@ The `plan_id` and `row_counts` from prepare are stored **in memory / process-loc
 
 | File | Purpose |
 |------|---------|
-| `api/org-purge/index.js` | Azure Function handler. Routes `prepare` and `execute` sub-actions. |
+| `api/org-purge/prepare/index.js` | Azure Function `org-purge/prepare`: drift checks C1–C7, row counts, challenge token. |
+| `api/org-purge/execute/index.js` | Azure Function `org-purge/execute`: challenge check, advisory lock, phases, storage, audit. |
 | `api/org-purge/purge-manifest.js` | Exports `PURGE_MANIFEST` array (ordered phase/table records) and `PLATFORM_TABLES` set. |
 | `api/org-purge/drift-check.js` | Exports `runDriftChecks(client, orgId, options)` → `{ passed, errors, warnings }`. |
 | `api/org-purge/execute-phases.js` | Exports `executePhases(client, orgId, manifest)` → `{ deletedCounts, errors }`. |
 | `api/org-purge/storage-handler.js` | Exports `deleteOrgStorageFiles(client, orgId, env)` → `{ attempted, deleted, failed, failedPaths }`. |
 | `api/org-purge/challenge.js` | Exports `generateChallenge`, `verifyChallenge`. |
-| `src/features/system-admin/pages/OrgNukePage.jsx` | Admin UI: two-step form (prepare → review counts → confirm org name → execute). |
+| `src/admin/modules/OrgPurgeView.jsx` | Admin UI at `/system-admin/org-purge`: two-step form (prepare → review counts → confirm org name → execute). |
+| `api/org-purge/purge-manifest.test.js` | Static coverage test: every `org_id` table in `database/setup-sql.js` must be in the manifest or the platform list. |
 
 ---
 
-## 13. Implementation Milestones
+## 13. Maintaining the purge
 
-- [ ] **M1 — Purge manifest module:** Create `api/org-purge/purge-manifest.js` with the exact ordered table array from Section 3. Include `phase`, `table`, `schema_quoted` (e.g. `'"Documents"'`), `strategy`, `org_id_column` fields.
-- [ ] **M2 — Drift check module:** Create `api/org-purge/drift-check.js` implementing checks C1–C7 using the SQL from Section 5.2.
-- [ ] **M3 — Challenge module:** Create `api/org-purge/challenge.js` with HMAC generate/verify using constant-time comparison.
-- [ ] **M4 — Execute phases module:** Create `api/org-purge/execute-phases.js`. Runs phases 1–14 sequentially. Phases 1–14.3 use `supabase.from(table).delete().eq('org_id', orgId)`. Phase 14.4 issues the tombstone UPDATE from Section 14.5 via `supabase.rpc` or a raw query. Collects deleted counts + tombstone result.
-- [ ] **M5 — Storage handler module:** Create `api/org-purge/storage-handler.js` implementing the algorithm from Section 8.
-- [ ] **M6 — Azure Function handler:** Create `api/org-purge/index.js`. Wire prepare (C1–C7 + row counts + challenge) and execute (verify challenge + advisory lock + phases + storage + audit log) sub-actions. Use `respond(context, ...)` and `resolveBearerAuthorization(req)`.
-- [ ] **M7 — Admin UI:** Create `OrgNukePage.jsx` in `/system-admin`. Show org lookup, row count table, warning banners, org-name confirmation field, and phased progress indicator during execute.
-- [ ] **M8 — Environment variables:** Add `ORG_PURGE_CHALLENGE_SECRET` to `api/local.settings.example.json` and Azure Function App settings.
-- [ ] **M9 — Test:** Write an integration test in `tests/` that creates a test org, seeds ≥1 row per manifest table, runs prepare, verifies counts, runs execute, and verifies all tables return 0 rows for the org.
-- [ ] **M10 — Doc update:** After implementation, update `docs/project-rules/95-system-admin-console.md` to document the org-purge endpoints and link to this README.
+The tool is built (files in Section 12; endpoints also listed in [`95-system-admin-console.md`](95-system-admin-console.md) "Org Purge"). What a change must keep:
+
+- **A new org-scoped table** in `database/setup-sql.js` goes into `PURGE_MANIFEST` (its phase follows its foreign keys, Section 3) or into `PLATFORM_TABLES` with the reason, in the same change. Bump the manifest version and add a row to Section 14. Otherwise drift check C1 blocks every purge.
+- **After any manifest or schema change,** run `node --test api/org-purge/purge-manifest.test.js`. It is in no npm script, so nothing runs it for you.
+- **The drift checks (Section 5) run on every `prepare`.** Only C7 can be bypassed, and only through the explicit `force_skip_backup_check` request field; do not add other bypasses. The C7 backup guard reads `organizations.backup_history` through `api/_shared/backup-history.js` and checks the encrypted object in managed storage.
+- **`ORG_PURGE_CHALLENGE_SECRET`** must be set (Section 11); it is in `api/local.settings.example.json`.
+- **Routes stay under `org-purge/*`** (never `admin*`, Section 9).
+
+**Known gaps** ([#71](https://github.com/yosefshaked/Reinex/issues/71)):
+- six tables are missing from the manifest today (`purge-manifest.test.js` names them);
+- there is no end-to-end integration test (seed one row per table, `prepare`, `execute`, verify zero rows).
 
 ---
 
@@ -794,4 +798,4 @@ The `plan_id` and `row_counts` from prepare are stored **in memory / process-loc
 | v1.1 | 2026-05-03 | **Tombstone pivot.** Phase 14.4 changed from `hard_delete` to `tombstone` UPDATE on organizations row. UUID preserved for FK integrity. Added Phase 14.5 (tombstone SQL contract). Updated platform table classification for audit_log and impersonation_sessions (FK → tombstone, not SET NULL). Added self-identifying archive requirement (original org name in export, filename, and audit entry). Updated API execute response shape (tombstoned_org field). |
 | v1.2 | 2026-05-14 | Added `lesson_template_participants` to Phase 5 as the multi-student template membership table. Classified `error_events` as retained platform/support data pointing to the tombstone while retained. Coverage is now 54 tables: 46 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 
-> **Important:** When a new org-scoped table is added to `src/lib/setup-sql.js`, this manifest **must be updated before the table ships to production**. Failure to do so will cause the drift check (C1) to block all future org purge operations until the manifest is updated.
+> **Important:** When a new org-scoped table is added to `database/setup-sql.js`, this manifest **must be updated before the table ships to production**. Failure to do so will cause the drift check (C1) to block all future org purge operations until the manifest is updated.

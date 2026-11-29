@@ -1,6 +1,8 @@
 # Business Process Map — the riding-farm cycle
 
-**Source:** the owner's description of the business cycle (2026-09-15), mapped to what Reinex does today. The owner answered D1–D9 on 2026-09-15; the scenarios below reflect those answers.
+**Source:** the owner's description of the business cycle (2026-09-15), mapped to what Reinex did on that date. The owner answered D1–D9 on 2026-09-15; the scenarios below reflect those answers.
+
+> **Read the status marks as of 2026-09-15.** Later decisions win where they differ: for pay and leave, [`payroll.md`](payroll.md) (in particular PD21: pay is live for every month and a month is never closed, which replaces the closing in S5.5 and P3/P4 below); for finance behaviour, [`finance-workflow-contract.md`](finance-workflow-contract.md).
 
 **How to use it:**
 1. Every scenario is a plain-language acceptance test. The owner approves or edits it.
@@ -96,7 +98,7 @@ The hiring pipeline (CV, interview) is out of scope.
 | S5.2 | The office creates and submits a claim batch per provider. Lessons in a submitted batch are locked. | ✅ `hmo-claiming` |
 | S5.3 | Claims reach each HMO through its API. HMO sites don't accept uploaded files. Until API access is granted, the office enters claims on the HMO site by hand, using Reinex's per-provider list. | ❌ The API integration waits for access (**D8**). The per-provider list ✅ (S5.1) |
 | S5.4 | When an approval is about to run out (lessons used up or the date passing), the office is reminded to renew it. | 🟡 The expiry is tracked; no reminder |
-| S5.5 | Monthly instructor pay: each instructor's lessons and pay for the month, reviewed, approved and closed. After closing, the month can't change silently. | ❌ See [payroll-prerequisites.md](../plans/payroll/payroll-prerequisites.md) and the pay rules in [payroll-scenarios.md](../plans/payroll/payroll-scenarios.md) (**D9**, #49) |
+| S5.5 | Monthly instructor pay: each instructor's lessons and pay for the month, reviewed. (Approving and closing the month was retired by PD21 on 2026-11-26: pay stays live.) | ❌ See [payroll-prerequisites.md](../plans/payroll/payroll-prerequisites.md) and the pay rules in [payroll-scenarios.md](../plans/payroll/payroll-scenarios.md) (**D9**, #49) |
 
 ## Stage 6 — Student leaves
 
