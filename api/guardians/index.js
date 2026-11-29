@@ -46,7 +46,7 @@ export default async function handler(context, req) {
   }
   const token = authorization.token;
 
-  // Create Supabase admin client for control DB with cache control
+  // Create the Supabase admin (service-role) client, with cache control
   const supabase = createSupabaseAdminClient(adminConfig, {
     global: { headers: { 'Cache-Control': 'no-store' } }
   });

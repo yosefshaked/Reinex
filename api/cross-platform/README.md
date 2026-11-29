@@ -13,7 +13,7 @@ to TutTiud or any single application.
    - Logic should operate on organizational context, not per-application context.
 
 3. **Single Source of Truth**
-   - Configuration should rely on shared org-level settings (e.g., org_settings in control DB).
+   - Configuration should rely on shared org-level settings (e.g., `organizations.storage_profile` in the shared database).
 
 4. **No Infrastructure Provisioning**
    - These modules must NOT create cloud resources (Azure, Supabase projects, Cloudflare buckets).
