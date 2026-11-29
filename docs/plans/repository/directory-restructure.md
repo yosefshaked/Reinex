@@ -5,7 +5,7 @@
 Read this block first when you continue this plan in a new conversation.
 
 - **Plan status:** the overall status of this plan is recorded only in [`docs/plans/index.csv`](../index.csv). Check it with `npm run lint:plans`.
-- **Current stage:** 8 (findability and continuity validation). Stages 0–7, F1, F1.5 and F2 are done; the legacy folders are gone and every moved plan is in `index.csv`. **Next:** 8.1. **Structural exceptions left, each tracked:** two Control DB scripts kept in `scripts/archive/control-db/` until [#66](https://github.com/yosefshaked/Reinex/issues/66) and [#67](https://github.com/yosefshaked/Reinex/issues/67) are fixed (their README says so); the root `supabase/` folder holds only ignored local CLI state; F3.2–F3.6 are deferred to [`api/strict-error-tracking.md`](../api/strict-error-tracking.md). None of these blocks closing this plan.
+- **Current stage:** none. **This plan is completed** (`completed` in `index.csv`, 2026-11-29): stages 0–8, F1, F1.5 and F2 are done, and the fresh-agent tests 8.1 and 8.2 passed (Progress log, "stage 8"). There is no next subtask. **Left outside this plan, each tracked:** two Control DB scripts in `scripts/archive/control-db/` ([#66](https://github.com/yosefshaked/Reinex/issues/66), [#67](https://github.com/yosefshaked/Reinex/issues/67)); the ignored root `supabase/` folder; F3.2–F3.6 in [`api/strict-error-tracking.md`](../api/strict-error-tracking.md); stage 4R; [#63](https://github.com/yosefshaked/Reinex/issues/63), [#65](https://github.com/yosefshaked/Reinex/issues/65), [#71](https://github.com/yosefshaked/Reinex/issues/71), [#72](https://github.com/yosefshaked/Reinex/issues/72).
 - **Execution branch:** `repository-reconstruction`, based on `origin/staging` `dce8f2e790e939b7f0805803d7d44e71a23346ba`. See [Planning base](#planning-base) and [Q1](#q1-execution-branch).
 - **Repository state:**
   - `test/` is now `tests/`; `agents-docs/` is now `docs/project-rules/`; `src/lib/setup-sql.js` and `migrations/` are now under `database/`; local output is in `local/` (ignored except its README); `manual-db-backup/` is `tools/backup/`; `implementations/`, `ProjectDoc/`, `ProjectDocs/`, `reinex-docs/`, `issues/` and `gen-suggest/` are gone, their content in `docs/plans/`, `docs/product/`, `docs/project-rules/` and `docs/archive/`.
@@ -14,7 +14,7 @@ Read this block first when you continue this plan in a new conversation.
   - **On GitHub:** draft PR [#64](https://github.com/yosefshaked/Reinex/pull/64) (`repository-reconstruction` → `staging`). What is not pushed yet: `git log origin/repository-reconstruction..HEAD`. A push to the branch follows the owner's request; any push or merge to `main` needs the owner's explicit approval for that action.
   - The raw evidence is outside the repository, in `$env:TEMP\reinex-restructure\stage0\` to `stage3\`.
 - **Follow-ups outside this plan, not started here:** [#63](https://github.com/yosefshaked/Reinex/issues/63) (atomic student operations, its own plan), [#65](https://github.com/yosefshaked/Reinex/issues/65) (public error codes and Hebrew messages), the migration research (stage 4R, deferred) and strict error tracking (above). Finishing F2 does not start #63.
-- **Last update:** 2026-11-29. Stage 7 done (moves, deletions, consumers, integration tests, README); next stage 8.
+- **Last update:** 2026-11-29. Stage 8 done and the plan completed. Whether its commits are on GitHub: compare the branch with `origin/repository-reconstruction` (draft PR #64).
 
 Each stage appends to the [Progress log](#progress-log), ticks its subtasks and records answers under [Open decisions](#open-decisions). Keep this block short. It is a pointer, not a history.
 
@@ -1761,10 +1761,10 @@ They are recorded here, with no commitment.
 **Depends on:** stage 7. The payroll domain can be tried after stage 4.
 
 **Subtasks:**
-- [ ] 8.1 Run success test 2 in a new conversation with no memory, and record a summary.
-- [ ] 8.2 Run success test 3 in a new conversation, giving it only this plan's path.
-- [ ] 8.3 Fix whatever was not found, and re-run once.
-- [ ] 8.4 Set this plan to `completed` in `index.csv` once the structural conditions are met. The deferred follow-ups (stage 4R, [`api/strict-error-tracking.md`](../api/strict-error-tracking.md), #63, #65) are not conditions for closing.
+- [x] 8.1 Run success test 2 in a new conversation with no memory, and record a summary.
+- [x] 8.2 Run success test 3 in a new conversation, giving it only this plan's path.
+- [x] 8.3 Fix whatever was not found, and re-run once.
+- [x] 8.4 Set this plan to `completed` in `index.csv` once the structural conditions are met. The deferred follow-ups (stage 4R, [`api/strict-error-tracking.md`](../api/strict-error-tracking.md), #63, #65) are not conditions for closing.
 
 **Evidence:** the agent's answers against the pass criteria.
 
@@ -1826,6 +1826,7 @@ These are the questions whose answers change the plan. Record each answer direct
 - **Missing:** confirmation.
 - **Who:** the owner or Codex.
 - **When:** stage 5.
+- **Answer (applied 2026-11-26, stage 5.1):** the plan default. The owner's stage 5 instruction was to carry out the move as planned once the paths were clear; there was no separate answer on Q2. `SetupAssistant.jsx` imports `../../../database/setup-sql.js`, with no new alias. Verified: the bundle contains the script, `tsc --listFilesOnly` reaches it, the build passes, and the dev server serves the module with the same hash (Progress log, stage 5).
 
 ### Q3 Evidence without CI
 - **Known:**
@@ -2922,6 +2923,35 @@ Append one entry per stage. Newest last.
     - F3.2–F3.6: [`api/strict-error-tracking.md`](../api/strict-error-tracking.md).
   - **Evidence:** in `$env:TEMP\reinex-restructure\stage7\`.
   - **Next:** stage 8.
+
+- **2026-11-29, stage 8, the plan is completed** (local commits; the push to draft PR #64 waits for the owner).
+  - **Before the tests (commits `e302c5f`, `8281592`, `dbef908`):** the guides promoted in stage 7 were checked against the code.
+    - **`org-purge.md`:** the two schema paths and the routes were fixed (`api/org-purge/prepare/`, `execute/`; the UI is `src/admin/modules/OrgPurgeView.jsx`). "Implementation Milestones" became "Maintaining the purge": M1–M8 and M10 exist, M9 (an end-to-end test) does not.
+    - **A real gap,** recorded once in [#71](https://github.com/yosefshaked/Reinex/issues/71): six tables are missing from the manifest, so drift check C1 would block every purge on a database built from today's schema.
+    - **`api-validation.md`:** now lists what `scripts/validate-api-endpoints.js` actually reports as errors and warnings, says that nothing runs it automatically, and drops the future list.
+    - **Its current result is 7 errors:** one real (`api/system-admin-org-detail` has the wrong handler signature and is called by `OrganizationsView.jsx`), and six false positives in the validator. Recorded in [#72](https://github.com/yosefshaked/Reinex/issues/72).
+    - **Correction:** earlier log entries and the PR #64 summary said "7 `ensureMembership` errors"; those are warnings, and the errors are the ones above.
+    - **Release hardening** explains its "Mission Step" context. **The business process map** reads its statuses as of 2026-09-15 and follows PD21 for S5.5. **The workflow tree** says when it was verified.
+    - A scan of every repository path written as text in `docs/project-rules/`, `docs/product/`, `docs/research/` and the READMEs found no stale path.
+  - **8.1, findability (success test 2):** a new agent in a fresh context, given only the office's request and the three questions, without the solution paths or the pass criteria.
+    - **Part 1, passed:** a salaried paid half day with no recorded work pays half a day and raises "חצי יום חופשה בלי שעות"; a counted lesson (or office minutes) that day pays the full day. It also noted that a past unmarked lesson counts (PD14) and that pay is live (PD13).
+    - **Part 2, passed:** it found PD21, declined the month lock, did not treat PAY-H as current, and noted that the warning with the pay difference for past months is not built.
+    - **Part 3, passed:** LV-8 in `docs/product/payroll.md`, PD21, `docs/project-rules/80` (`collectWorkedDates`, "never add a sync step or a stored copy") and `tests/pay-calculation.test.js` "a paid half day with work recorded that day pays the full day".
+    - **Its path:** the `AGENTS.md` routing table → `docs/product/payroll.md` and `80` → the tests named there → `api/_shared/pay-calculation.js` and `employee-finance.js`.
+  - **8.2, continuity (success test 3):** a new agent given only "Continue `docs/plans/repository/directory-restructure.md`", asked to report before any change.
+    - **What it stated unaided:** the stage (8) and the next subtask (8.1); the owner's decisions apart from what was not an owner decision; what was done and verified, with the stage 7 evidence; the open structural exceptions and follow-ups; and that the overall status comes from `index.csv`.
+    - **The gap it found:** Q2 had no recorded answer although stage 5 applied it. Q2 now records the applied default and that the owner gave no separate answer.
+    - **The rerun in a fresh context:** it reported Q2 correctly as "applied by default, not an owner decision". Its other notes (the uncommitted Q2 line, no log entry yet for the last three commits) are resolved by this entry and its commit.
+  - **8.3:** the one difficulty (Q2) was fixed and its test re-run. 8.1 needed no fix.
+  - **Limit of both tests:** the agents run in this environment, which loads the project's agent memory (`MEMORY.md`, including payroll notes) into every new context. They had no conversation history, but they were not memory-free in that sense. Both reports list the files they opened, and every source each one cited is in the repository.
+  - **8.4:** the plan is `completed` in `index.csv`.
+  - **Checks:** `lint:plans` OK; `lint:doc-links` OK.
+  - **Left outside this plan, each tracked, none a condition of the close:**
+    - the two Control DB scripts (#66, #67);
+    - the ignored root `supabase/` folder (local CLI state);
+    - F3.2–F3.6 ([`api/strict-error-tracking.md`](../api/strict-error-tracking.md));
+    - stage 4R and Q11 (deferred);
+    - #63, #65, #71 and #72.
 
 ---
 
