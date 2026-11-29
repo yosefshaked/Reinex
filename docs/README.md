@@ -14,7 +14,7 @@ A comprehensive 4-document analysis of code duplication across the codebase, wit
 - **5-min summary:** [`code-duplication-summary.md`](code-duplication-summary.md) - Numbers, priorities, quick wins
 - **Visual guide:** [`code-duplication-visual.md`](code-duplication-visual.md) - Diagrams and architecture
 - **Full analysis:** [`code-duplication-analysis.md`](code-duplication-analysis.md) - Complete technical details
-- **Progress tracking:** [`feature-loose-reports-progress.md`](feature-loose-reports-progress.md) - Implementation status
+- **Progress tracking:** [`feature-loose-reports-progress.md`](plans/session-reports/loose-reports.md) - Implementation status
 
 **Key Findings:**
 - 950+ lines of duplicated code identified
@@ -29,7 +29,7 @@ A comprehensive 4-document analysis of code duplication across the codebase, wit
 ### Feature Implementation
 
 #### Loose Session Reports (2025-01)
-- [`feature-loose-reports-progress.md`](feature-loose-reports-progress.md) - Complete feature tracker with phases 0-6 and edge cases
+- [`feature-loose-reports-progress.md`](plans/session-reports/loose-reports.md) - Complete feature tracker with phases 0-6 and edge cases
 
 #### Document Management (Phase 2)
 - [`phase2-document-management.md`](phase2-document-management.md) - Polymorphic documents table architecture and implementation
@@ -63,7 +63,7 @@ A comprehensive 4-document analysis of code duplication across the codebase, wit
 ### Development Tools & Processes
 
 #### API Validation
-- [`api-validation-tool.md`](api-validation-tool.md) - API endpoint validation tool documentation
+- [`api-validation-tool.md`](project-rules/api-validation.md) - API endpoint validation tool documentation
 - [`api-validation-quick-reference.md`](api-validation-quick-reference.md) - Quick reference for validation patterns
 - [`api-validator-enhancement-summary.md`](api-validator-enhancement-summary.md) - Enhancement history
 

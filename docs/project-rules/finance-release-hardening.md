@@ -2,16 +2,16 @@
 
 Status: active baseline for Mission Step 10
 Depends on:
-- implementations/finance/ledger/finance-workflow-contract-v1.md
-- implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md
+- docs/product/finance-workflow-contract.md
+- docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md
 Date: 2026-04-15
 
 ## Objective
 Define an enforceable two-pass AI review protocol and staged rollout checklist for finance workflow changes, minimizing hallucinated regressions across billing, attendance, generation, and claims.
 
 ## Bounded File Set
-- implementations/finance/ledger/finance-workflow-contract-v1.md
-- implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md
+- docs/product/finance-workflow-contract.md
+- docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md
 - api/calendar-attendance/index.js
 - api/calendar-generate/index.js
 - api/billing/index.js
@@ -158,4 +158,4 @@ Checks:
    - AC-REL-002
 
 ## Rollback Note
-Documentation-only step. Rollback by reverting this file and resetting Step 10 status in implementations/finance/ledger/implementation-to-do.md.
+Documentation-only step. Rollback by reverting this file and resetting Step 10 status in docs/plans/finance/finance-ledger.md.

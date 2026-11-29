@@ -24,14 +24,14 @@ From the repository docs and code structure:
   - `tuttiud."SessionRecords"` (documentation after sessions) and special flows like “loose” unassigned reports.
   - `tuttiud."Settings"` as a JSON configuration store.
   - `tuttiud."Documents"` (polymorphic document storage) in later phases.
-- **Backend architecture:** Azure Functions act as a BFF under `/api/*`, with a shared helper [api/_shared/org-bff.js](api/_shared/org-bff.js):
+- **Backend architecture:** Azure Functions act as a BFF under `/api/*`, with a shared helper [api/_shared/org-bff.js](../../../api/_shared/org-bff.js):
   - Validate user JWT.
   - Check org membership in control DB.
   - Decrypt stored dedicated tenant key.
   - Create a privileged tenant Supabase client (now supports `db.schema = 'tuttiud'` or `db.schema = 'public'`).
 - **Frontend architecture:** React + Vite + Tailwind + shadcn UI; feature-sliced under `src/features/`.
-  - App navigation shell in [src/components/layout/AppShell.jsx](src/components/layout/AppShell.jsx) (mobile bottom tabs + desktop sidebar).
-  - Routes defined in [src/main.jsx](src/main.jsx) (HashRouter).
+  - App navigation shell in [src/components/layout/AppShell.jsx](../../../src/components/layout/AppShell.jsx) (mobile bottom tabs + desktop sidebar).
+  - Routes defined in [src/main.jsx](../../../src/main.jsx) (HashRouter).
 
 ### 1.2 What Reinex needs to do (based on the PRD)
 
@@ -168,7 +168,7 @@ Keep the existing “BFF + shared helpers” model, but introduce Reinex as a pa
 
 ### 3.1 What can be reused from TutTiud (conceptually and technically)
 
-- **Control-plane integration + tenant resolution:** the pattern in [api/_shared/org-bff.js](api/_shared/org-bff.js) is exactly the right base for Reinex.
+- **Control-plane integration + tenant resolution:** the pattern in [api/_shared/org-bff.js](../../../api/_shared/org-bff.js) is exactly the right base for Reinex.
 - **Permission registry:** already implemented in control DB scripts; extend with Reinex flags.
 - **Audit logging:** already standardized across endpoints (per AGENTS.md). Reuse for schedule/OTP/charging events.
 - **Frontend AppShell + mobile-first UI primitives:** reuse the layout system, dialog footer pattern, RTL form components.
@@ -772,7 +772,7 @@ This is designed to be incremental and non-breaking.
   - Update `AppShell` branding to “Reinex” and add Reinex routes.
 - Create/modify (backend):
   - Add schema routing utility so Reinex endpoints target `public` schema while existing ones remain `tuttiud`.
-    - Implemented in [api/_shared/org-bff.js](api/_shared/org-bff.js) via `resolveTenantClient(..., { schema })` and helpers `resolveTenantPublicClient()` / `resolveTenantTuttiudClient()`.
+    - Implemented in [api/_shared/org-bff.js](../../../api/_shared/org-bff.js) via `resolveTenantClient(..., { schema })` and helpers `resolveTenantPublicClient()` / `resolveTenantTuttiudClient()`.
 - Reuse: auth, org selection, permissions init.
 - Risks:
   - Accidentally changing shared helper behavior used by TutTiud.
@@ -864,6 +864,6 @@ This is designed to be incremental and non-breaking.
 
 ## Appendix: Notes about the current repo snapshot
 
-- The current repo is still branded and structured as TutTiud (see [README.md](README.md) and [ProjectDoc/Eng.md](ProjectDoc/Eng.md)).
-- The existing tenant client creation in [api/_shared/org-bff.js](api/_shared/org-bff.js) sets `db.schema = 'tuttiud'` today; Reinex requires a parallel client targeting `public`.
+- The current repo is still branded and structured as TutTiud (see [README.md](../../../README.md) and [ProjectDoc/Eng.md](../../../ProjectDoc/Eng.md)).
+- The existing tenant client creation in [api/_shared/org-bff.js](../../../api/_shared/org-bff.js) sets `db.schema = 'tuttiud'` today; Reinex requires a parallel client targeting `public`.
 - Payroll-related public tables are referenced by schema verification scripts, but their creation SQL is not present in this snapshot (they likely come from TutRate’s deployment/migrations).

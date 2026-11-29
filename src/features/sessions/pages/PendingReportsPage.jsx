@@ -42,7 +42,7 @@ function formatLessonDateTime(isoString) {
  * form assigned, with no non-legacy report yet — see
  * GET /api/session-reports?mode=pending in api/session-reports/index.js.
  * There is no more loose-report / unassigned-student workflow (Decision #4 in
- * implementations/session-reports/implementation-plan.md) — every row here is
+ * docs/plans/session-reports/session-reports.md) — every row here is
  * already anchored to a real lesson_participants row, so the only action is
  * "open the report drawer" (via SessionModalContext), never assign/reject.
  *

@@ -129,4 +129,4 @@ npm run lint:api && node scripts/validate-api-endpoints.js || exit 1
 
 ## Need Help?
 
-See full documentation: `docs/api-validation-tool.md`
+See full documentation: `docs/project-rules/api-validation.md`

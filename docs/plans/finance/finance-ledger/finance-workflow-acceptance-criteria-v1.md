@@ -1,14 +1,14 @@
 # Finance Workflow Acceptance Criteria v1
 
 Status: active baseline for Mission Step 2
-Depends on: implementations/finance/ledger/finance-workflow-contract-v1.md
+Depends on: docs/product/finance-workflow-contract.md
 Date: 2026-04-15
 
 ## Objective
 Define machine-checkable Given/When/Then acceptance criteria for finance workflow behavior, without changing implementation behavior.
 
 ## Bounded File Set
-- implementations/finance/ledger/finance-workflow-contract-v1.md
+- docs/product/finance-workflow-contract.md
 - api/_shared/BillingLedgerService.js
 - api/calendar-attendance/index.js
 - api/hmo-authorizations/index.js

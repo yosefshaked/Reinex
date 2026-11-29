@@ -14,8 +14,8 @@ import SessionCardList from './SessionCardList.jsx'
 // NOTE: this heatmap's "quick documentation" affordance predates the
 // anchored report model (Session Reports Phase 3). NewSessionModal now
 // requires an anchored lessonParticipantId and no longer accepts loose
-// student/date fill (see implementations/session-reports/
-// implementation-plan.md, Decision #4). This drawer only carries a
+// student/date fill (see docs/plans/session-reports/
+// session-reports.md, Decision #4). This drawer only carries a
 // studentId/date pair, not a lesson_participant_id, so it cannot supply a
 // valid anchor today. Rewiring this heatmap to real lesson/participant data
 // is Phase 5 scope ("pending reports" redefinition) — until then the

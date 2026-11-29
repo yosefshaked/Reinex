@@ -62,13 +62,13 @@ At the end of this implementation:
 
 ## Phase Index
 
-1. [Phase 1 - Foundation](/C:/dev/Reinex/implementations/calendar/workflow/phase-01-foundation.md)
-2. [Phase 2 - Participant Financial Decisions](/C:/dev/Reinex/implementations/calendar/workflow/phase-02-participant-financial-decisions.md)
-3. [Phase 3 - Artifact Sync and Revert Symmetry](/C:/dev/Reinex/implementations/calendar/workflow/phase-03-artifact-sync-and-revert-symmetry.md)
-4. [Phase 4 - Closure and Locking](/C:/dev/Reinex/implementations/calendar/workflow/phase-04-closure-and-locking.md)
-5. [Phase 5 - UI Completion and Operational Visibility](/C:/dev/Reinex/implementations/calendar/workflow/phase-05-ui-completion-and-operational-visibility.md)
-6. [Phase 6 - Verification and Migration Hardening](/C:/dev/Reinex/implementations/calendar/workflow/phase-06-verification-and-migration-hardening.md)
-7. [Phase 7 - Review and Anti-Hallucination Sweep](/C:/dev/Reinex/implementations/calendar/workflow/phase-07-review-and-anti-hallucination-sweep.md)
+1. [Phase 1 - Foundation](/C:/dev/Reinex/docs/plans/calendar/calendar-workflow/phase-01-foundation.md)
+2. [Phase 2 - Participant Financial Decisions](/C:/dev/Reinex/docs/plans/calendar/calendar-workflow/phase-02-participant-financial-decisions.md)
+3. [Phase 3 - Artifact Sync and Revert Symmetry](/C:/dev/Reinex/docs/plans/calendar/calendar-workflow/phase-03-artifact-sync-and-revert-symmetry.md)
+4. [Phase 4 - Closure and Locking](/C:/dev/Reinex/docs/plans/calendar/calendar-workflow/phase-04-closure-and-locking.md)
+5. [Phase 5 - UI Completion and Operational Visibility](/C:/dev/Reinex/docs/plans/calendar/calendar-workflow/phase-05-ui-completion-and-operational-visibility.md)
+6. [Phase 6 - Verification and Migration Hardening](/C:/dev/Reinex/docs/plans/calendar/calendar-workflow/phase-06-verification-and-migration-hardening.md)
+7. [Phase 7 - Review and Anti-Hallucination Sweep](/C:/dev/Reinex/docs/plans/calendar/calendar-workflow/phase-07-review-and-anti-hallucination-sweep.md)
 
 ## Progress Tracker
 

@@ -305,7 +305,7 @@ After refactoring:
 ## References
 
 - **Full Analysis:** `docs/code-duplication-analysis.md`
-- **Progress Tracker:** `docs/feature-loose-reports-progress.md` (updated with #12)
+- **Progress Tracker:** `docs/plans/session-reports/loose-reports.md` (updated with #12)
 - **Existing Hooks:** `src/features/admin/hooks/useStudentDeduplication.js`
 - **Existing Form:** `src/features/admin/components/AddStudentForm.jsx`
 - **Existing Utilities:** `src/features/students/utils/form-state.js`

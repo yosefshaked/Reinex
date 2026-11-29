@@ -107,7 +107,7 @@ async function validateAzureFunctionConfig(endpointDir, dirName) {
 - Added all three new checks to documentation
 - Emphasized running both ESLint and custom validator
 
-### 3. `docs/api-validation-tool.md`
+### 3. `docs/project-rules/api-validation.md`
 **Changes:**
 - Reorganized "What It Checks" into "Azure Functions Configuration" and "Import/Export Validation"
 - Added "Common Issues Detected" section with fix examples for all three issues
@@ -179,7 +179,7 @@ npm run test:validator
 See: `docs/api-validation-quick-reference.md`
 
 ### Full Documentation
-See: `docs/api-validation-tool.md`
+See: `docs/project-rules/api-validation.md`
 
 ## Impact
 

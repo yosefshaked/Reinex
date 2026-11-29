@@ -39,7 +39,7 @@ Every implementer must read these files before editing code:
 - `docs/project-rules/40-students-and-clients.md`
 - `docs/project-rules/60-calendar-and-sessions.md`
 - `docs/project-rules/80-finance-billing-payroll.md`
-- `implementations/finance/ledger/finance-workflow-contract-v1.md`
+- `docs/product/finance-workflow-contract.md`
 - `src/features/students/components/StudentBillingWorkspace.jsx`
 - `api/billing/index.js`
 - `api/_shared/commitment-behavior.js`

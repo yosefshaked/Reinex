@@ -1109,7 +1109,7 @@ ALTER TABLE public."Services"
   ADD COLUMN IF NOT EXISTS required_forms jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 -- Migration: add report_form_id (per-service session-report template) to Services
--- (Session Reports Phase 2; see implementations/session-reports/implementation-plan.md)
+-- (Session Reports Phase 2; see docs/plans/session-reports/session-reports.md)
 -- NOTE: the foreign key to forms(id) is added later via ALTER TABLE, after the
 -- forms table is defined (forms is created after Services in this file).
 ALTER TABLE public."Services"
@@ -2427,7 +2427,7 @@ WHERE form_usage IS NULL OR form_usage = '';
 -- Migration: expand form_usage to the current set (required_form, then session_report).
 -- Only ONE re-creation of this constraint may exist in this file: an older, narrower
 -- re-creation before this one fails on databases that already hold session_report forms.
--- (Session Reports Phase 2; see implementations/session-reports/implementation-plan.md)
+-- (Session Reports Phase 2; see docs/plans/session-reports/session-reports.md)
 UPDATE public.forms
 SET form_usage = COALESCE(NULLIF(form_usage, ''), 'general')
 WHERE form_usage IS NULL OR form_usage = '';
@@ -2564,7 +2564,7 @@ CREATE INDEX IF NOT EXISTS form_submissions_service_id_idx
   ON public.form_submissions (org_id, service_id) WHERE service_id IS NOT NULL;
 
 -- Migration: session-report anchoring — lesson_participant_id, form_version, is_legacy
--- (Session Reports Phase 2; see implementations/session-reports/implementation-plan.md)
+-- (Session Reports Phase 2; see docs/plans/session-reports/session-reports.md)
 ALTER TABLE public.form_submissions
   ADD COLUMN IF NOT EXISTS lesson_participant_id uuid NULL
     REFERENCES public.lesson_participants(id);

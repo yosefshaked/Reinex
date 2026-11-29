@@ -14,7 +14,7 @@ What Reinex must do for the business, and why. A **product rule** stays true eve
 
 **Adding a domain** (the order: billing and HMO, calendar, students and clients, forms, settings):
 
-1. Read the domain's file in `../project-rules/` and its specs in `implementations/`.
+1. Read the domain's file in `../project-rules/` and its plans and specs in `../plans/<topic>/`.
 2. Extract the rules that are true for the business; leave function names and file paths in `project-rules`.
 3. Give each rule an ID with a domain prefix, and link the tests that prove it (`git grep` the behaviour in `tests/` and `api/**/*.test.js`).
 4. Write each owner decision with its date and source; anything without one goes under "Needs confirmation".

@@ -93,7 +93,7 @@ Do not add Amir table/query names or field assumptions to the core importer.
   - existing student validation helpers
 
 ## Documents
-- [workflow.md](workflow.md): user-facing import workspace flow.
-- [data-model.md](data-model.md): proposed staging tables and state machines.
-- [phases.md](phases.md): implementation phases.
-- [acceptance-criteria.md](acceptance-criteria.md): behavioral checks before release.
+- [workflow.md](onboarding-import/workflow.md): user-facing import workspace flow.
+- [data-model.md](onboarding-import/data-model.md): proposed staging tables and state machines.
+- [phases.md](onboarding-import/phases.md): implementation phases.
+- [acceptance-criteria.md](onboarding-import/acceptance-criteria.md): behavioral checks before release.

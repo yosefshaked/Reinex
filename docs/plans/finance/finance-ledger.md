@@ -14,7 +14,7 @@ Why: Without a frozen contract, multiple AI agents will each “correct” logic
 Why not another way: Jumping straight into edits causes accidental behavior changes that look like fixes but break hidden dependencies.
 - Status: Completed (verified).
 - Summary:
-	- Created contract artifact: implementations/finance/ledger/finance-workflow-contract-v1.md.
+	- Created contract artifact: docs/product/finance-workflow-contract.md.
 	- Captured current source-of-truth behavior for:
 		- billing decision rules (direct client, student standard, HMO split, blocked reasons),
 		- ledger mutation model (append-only + reverse-then-append),
@@ -38,7 +38,7 @@ Why: AI agents perform better with concrete examples than abstract goals.
 Why not another way: “Improve preview” style goals are too vague and produce hallucinated UX/data fields.
 - Status: Completed (verified).
 - Summary:
-	- Created acceptance criteria artifact: implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md.
+	- Created acceptance criteria artifact: docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md.
 	- Defined machine-checkable Given/When/Then criteria for:
 		- billing decision and ledger mutation rules,
 		- attendance preview contract,
@@ -71,7 +71,7 @@ Why not another way: Editing frontend first creates fake UI placeholders and mis
 		- hmo_student_copay_amount,
 		- hmo_insurer_claim_amount.
 	- Added explicit `hmo_split_detail` preview impact containing authorization id, provider summary, student copay amount, and insurer claim amount.
-	- Extended acceptance criteria with AC-PREVIEW-004 in implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md.
+	- Extended acceptance criteria with AC-PREVIEW-004 in docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md.
 	- Verification pass 1 completed: required new projected fields and impact token exist in backend preview code.
 	- Verification pass 2 completed: acceptance criteria updated to include machine-checkable assertions for the new preview schema.
 - What to expect:
@@ -92,7 +92,7 @@ Why not another way: Recomputing split amounts in frontend will diverge from led
 	- Rendered structured HMO detail lines from server payload (authorization id, provider, track, student copay, insurer claim, contracted rate).
 	- Added a dedicated “HMO split details” preview panel driven by `preview.projected.hmo_split_applied` and related projected fields.
 	- Kept frontend behavior read-only for billing logic; UI only formats server-sent agorot amounts for display.
-	- Extended acceptance criteria with AC-UI-PREVIEW-003 in implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md.
+	- Extended acceptance criteria with AC-UI-PREVIEW-003 in docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md.
 	- Verification pass 1 completed: UI grouping and rendering anchors exist for the new HMO split fields.
 	- Verification pass 2 completed: acceptance criteria includes machine-checkable frontend assertions for hmo_split_detail rendering.
 - What to expect:
@@ -118,7 +118,7 @@ Why not another way: Manual QA alone will miss edge status combinations and race
 		- hmo_task_resolved appears when restore preview includes HMO task resolution,
 		- hmo_task_resolved is absent when no HMO task exists.
 	- Exported buildAttendanceTransitionAuditChanges from api/calendar-attendance/index.js as a test seam without runtime behavior change.
-	- Extended acceptance criteria with AC-PREVIEW-005 in implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md.
+	- Extended acceptance criteria with AC-PREVIEW-005 in docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md.
 	- Verification pass 1 completed: targeted test suite execution passed.
 	- Verification pass 2 completed: Step 5 criteria tokens and test coverage mapping are present in artifacts.
 - What to expect:
@@ -145,7 +145,7 @@ Why not another way: Hard-blocking generation is operationally risky for MVP and
 		- warnings_notice for schema-unavailable fallback.
 	- Kept generation non-blocking: warnings are informational and do not prevent proposals from entering to_insert_instances.
 	- Added focused tests: tests/calendar-generate-hmo-warning.test.js.
-	- Extended acceptance criteria with AC-GEN-001 and AC-GEN-002 in implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md.
+	- Extended acceptance criteria with AC-GEN-001 and AC-GEN-002 in docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md.
 	- Verification pass 1 completed: focused Step 6 test suite passed (4/4).
 	- Verification pass 2 completed: response schema and criteria artifacts include generation warning fields and assertions.
 - What to expect:
@@ -170,7 +170,7 @@ Why not another way: Hidden console logs or toast-only notifications get ignored
 	- Added detailed warning list rows with reason label, student_id, service_id, and target_date.
 	- Added schema fallback notice rendering for `warnings_notice === 'hmo_authorization_schema_missing'`.
 	- Kept apply behavior unchanged: warnings alone do not disable apply action.
-	- Extended acceptance criteria with AC-GEN-003 in implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md.
+	- Extended acceptance criteria with AC-GEN-003 in docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md.
 	- Verification pass 1 completed: UI anchors for warning count, grouped reasons, and warning rows exist.
 	- Verification pass 2 completed: acceptance criteria includes explicit UI assertions for generation warning visibility.
 - What to expect:
@@ -202,7 +202,7 @@ Why not another way: Implementing claim actions first without a trusted list/sum
 		- claim task list,
 		- provider receivables panel.
 	- Kept step read-only: no payment or claim mutation actions were introduced.
-	- Extended acceptance criteria with AC-CLAIMS-001 and AC-CLAIMS-002 in implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md.
+	- Extended acceptance criteria with AC-CLAIMS-001 and AC-CLAIMS-002 in docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md.
 	- Verification pass 1 completed: API and UI anchors for claims read model are present.
 	- Verification pass 2 completed: diagnostics report no errors in changed files.
 - What to expect:
@@ -231,7 +231,7 @@ Why not another way: Ad-hoc updates or mixed write paths will break reconciliati
 		- amount/effective date/notes,
 		- optional “resolve open tasks” toggle.
 	- On successful payment mutation, claims read model is refreshed to reflect updated receivables and task counts.
-	- Extended acceptance criteria with AC-CLAIMS-003 and AC-CLAIMS-004 in implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md.
+	- Extended acceptance criteria with AC-CLAIMS-003 and AC-CLAIMS-004 in docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md.
 	- Verification pass 1 completed: API and UI mutation anchors are present and wired.
 	- Verification pass 2 completed: diagnostics report no errors in changed files.
 - What to expect:
@@ -247,7 +247,7 @@ Why: Your team is AI-agent based; enforced dual review is your best defense agai
 Why not another way: Single-agent “looks good” approvals are exactly where cross-feature finance defects slip through.
 - Status: Completed (verified).
 - Summary:
-	- Created release hardening artifact: implementations/finance/ledger/finance-workflow-release-hardening-v1.md.
+	- Created release hardening artifact: docs/project-rules/finance-release-hardening.md.
 	- Defined enforceable two-pass protocol:
 		- Pass 1: implementation-to-acceptance mapping and evidence checks.
 		- Pass 2: independent non-goal and regression/coupling review.
@@ -257,7 +257,7 @@ Why not another way: Single-agent “looks good” approvals are exactly where c
 		- Stage 2 limited,
 		- Stage 3 general availability.
 	- Added AC-to-evidence mapping for missions 1 to 3 and release gates.
-	- Added release acceptance criteria in implementations/finance/ledger/finance-workflow-acceptance-criteria-v1.md:
+	- Added release acceptance criteria in docs/plans/finance/finance-ledger/finance-workflow-acceptance-criteria-v1.md:
 		- AC-REL-001,
 		- AC-REL-002.
 	- Wired discoverability into instruction hubs:

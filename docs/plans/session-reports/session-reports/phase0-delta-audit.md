@@ -1,6 +1,6 @@
 # Session Reports — Phase 0 Delta Audit
 
-> Companion to `implementations/session-reports/implementation-plan.md`. Produced during
+> Companion to `docs/plans/session-reports/session-reports.md`. Produced during
 > Phase 0 (audit) + Phase 1 (permission gate) execution. No Phase 2 schema/code was written;
 > this document only classifies existing code and specifies the Phase 2 migration SQL for a
 > follow-on agent.

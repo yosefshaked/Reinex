@@ -38,7 +38,7 @@ function formatLessonDateTime(isoString) {
 /**
  * Session Reports Phase 5 — instructor's own "pending reports" dashboard card.
  *
- * "Pending" is redefined (see implementations/session-reports/implementation-plan.md,
+ * "Pending" is redefined (see docs/plans/session-reports/session-reports.md,
  * Phase 5) as lesson_participants on past lessons that still have no report —
  * driven by GET /api/session-reports?mode=pending&scope=mine, not the retired
  * loose-report workflow. Each item opens the same anchored report drawer

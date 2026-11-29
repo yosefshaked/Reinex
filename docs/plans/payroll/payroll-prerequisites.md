@@ -2,14 +2,14 @@
 
 > **Completed plan (moved here on 2026-11-26).** P2 (dated rates) and the live-pay model were built; the rules are in [`docs/product/payroll.md`](../../product/payroll.md). P3 and P4 (frozen months and a pay-period cycle) were dropped with month closing on 2026-11-26 (PD21). This file is kept as the historical technical plan.
 
-This is the answer to D9 in [business-process-map.md](../../../implementations/business-process/business-process-map.md), which asked for an investigation and a decision on what must be true technically before the monthly instructor-pay cycle (S5.5) is built.
+This is the answer to D9 in [business-process-map.md](../../product/business-process-map.md), which asked for an investigation and a decision on what must be true technically before the monthly instructor-pay cycle (S5.5) is built.
 
 ## What exists today (verified in code, 2026-09-15)
 
 | Area | Today | Problem |
 |---|---|---|
 | Per-lesson pay | `syncLessonInstructorEarnings` (`api/_shared/employee-finance.js`) writes one `lesson_earnings` row per lesson and instructor: rate × lesson hours, counted once or per student (`fixed_rate` / `per_student`). Excused ("grace") participants are skipped, and absences follow the compensation decision. | The rate is the instructor's **current** `instructor_service_capabilities.base_rate`. Any later re-sync of an old lesson (an edit, attendance fix or correction) recalculates it with today's rate. |
-| Rate history | A `RateHistory` table exists: employee, optional service, rate, `effective_date`. It came over from TutRate, and `implementations/finance/PLAN.md` kept it as "the effective-dated rate history table". | **No logic uses it**; only backup, export and purge touch it. Pay reads `current_rate` and `base_rate` instead. |
+| Rate history | A `RateHistory` table exists: employee, optional service, rate, `effective_date`. It came over from TutRate, and `docs/plans/finance/finance-attendance-leaves.md` kept it as "the effective-dated rate history table". | **No logic uses it**; only backup, export and purge touch it. Pay reads `current_rate` and `base_rate` instead. |
 | Hourly and monthly employees | `api/payroll` computes hourly pay from attendance minutes × `current_rate`, and monthly salary pro-rated over working days, plus leave pay and corrections. | Also uses the current rate, so past months change when a rate changes. |
 | Pay period | A `payroll_runs` table (`draft → finalized → cancelled`) exists. | **Nothing creates a run.** There's no review, approval or close step. |
 | Protection of paid months | Lesson locks exist for claim batches. | No payroll locks are ever written (#49). Past months stay editable, and lessons that owe pay never close ("נותר לסגירה: שכר מדריך/ה"). |

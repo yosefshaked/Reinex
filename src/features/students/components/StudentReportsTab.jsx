@@ -31,7 +31,7 @@ function formatReportDate(isoString) {
  * a read-only ReportView.jsx dialog, which renders from the report's own
  * captured metadata.form_schema_snapshot so it always displays correctly even
  * if the service's report form has since changed (see
- * implementations/session-reports/implementation-plan.md, Phase 3
+ * docs/plans/session-reports/session-reports.md, Phase 3
  * "Schema-snapshot decision").
  */
 export default function StudentReportsTab({ studentId }) {

@@ -150,7 +150,7 @@ service's report template; do NOT overload `Services.required_forms`).
 
 - [x] Write the exact column migration list for `form_submissions` + `Services` + `form_usage`
       + the `session_reports_enabled` registry entry (see below), reviewed against `setup-sql.js`.
-      See `implementations/session-reports/phase0-delta-audit.md` §3.
+      See `docs/plans/session-reports/session-reports/phase0-delta-audit.md` §3.
 - [x] Catalogue the ported `src/features/sessions/*` and `api/session-*` code into **reuse /
       rewrite / delete** given Option 2 + Decision #4:
       - **Reuse (adapt):** `NewSessionModal.jsx` / `NewSessionForm.jsx` (fill shell),
@@ -165,20 +165,20 @@ service's report template; do NOT overload `Services.required_forms`).
         Reject/Resubmit if not repurposed), `utils/form-config.js|version-helpers.js|
         version-lookup.js` (replaced by Forms versioning), and the Settings
         `session_form_config` questionnaire path in `api/settings/index.js`.
-      See `implementations/session-reports/phase0-delta-audit.md` §1 for the full file-by-file
+      See `docs/plans/session-reports/session-reports/phase0-delta-audit.md` §1 for the full file-by-file
       catalogue (including a finding that `NewSessionModal` mounting in `AppShell.jsx` /
       `SessionListDrawer.jsx` / `ComplianceHeatmap.jsx` was never gated by the old flag).
 - [x] Confirm the Forms submit path can run **internal, tokenless** (`source='internal'`) — read
       `api/form-submissions/*` + `src/pages/SubmitFormPage.jsx` submit calls; identify where OTP
       is required and add/confirm an authenticated internal branch.
-      See `implementations/session-reports/phase0-delta-audit.md` §2: confirmed today's
+      See `docs/plans/session-reports/session-reports/phase0-delta-audit.md` §2: confirmed today's
       `verify`/`submit` actions are fully OTP-based with **no** authenticated internal branch;
       `source='internal'` is already legal in the DB CHECK but unused by any code path. Phase 2
       must add a new authenticated branch — exact checks-to-reuse/skip/add are documented there.
       No `api/form-submissions/*` code was changed (out of scope for this pass).
 
 Verification: a short reuse/rewrite/delete doc + a final column-migration list. No code changes.
-`implementations/session-reports/phase0-delta-audit.md` delivered; no files under `api/` or
+`docs/plans/session-reports/session-reports/phase0-delta-audit.md` delivered; no files under `api/` or
 `src/features/sessions/**` behavior were changed as part of Phase 0 (Phase 1 below made the
 permission-gate edits).
 
@@ -193,7 +193,7 @@ permission-gate edits).
       `organizations.permissions` (both layers must be filled — registry = default, org row =
       effective grant, which may differ from the default in either direction).
       `npm run lint:sql` passes. Backfill mechanism documented in
-      `implementations/session-reports/phase0-delta-audit.md` §5 (merge-missing-keys-only
+      `docs/plans/session-reports/session-reports/phase0-delta-audit.md` §5 (merge-missing-keys-only
       semantics, triggered via the `initialize_org_permissions` RPC from `Settings.jsx` or
       `api/_shared/permissions-utils.js`, not automatically on every request).
 - [x] Frontend gate: read `useOrg().orgSettings.permissions.session_reports_enabled`
@@ -206,7 +206,7 @@ permission-gate edits).
       permission is off (moved out of module-scope route gating, since `App()` is not inside
       `OrgProvider`'s consumer subtree). No "דוחות" nav entry exists yet in `Sidebar.jsx` — that's
       still Phase 5 scope. `config/session-records.js` deleted; zero remaining imports (grep
-      verified). See `implementations/session-reports/phase0-delta-audit.md` §6 for full
+      verified). See `docs/plans/session-reports/session-reports/phase0-delta-audit.md` §6 for full
       per-call-site notes, including the deliberate choice to leave
       `src/features/sessions/api/loose-sessions.js` self-guarding via a local
       `LOOSE_SESSIONS_RETIRED` constant rather than wiring it to the new permission (it's

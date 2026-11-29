@@ -34,8 +34,8 @@ Every agent working on this implementation must read these files before touching
 - `docs/project-rules/00-core-rules.md`
 - `docs/project-rules/60-calendar-and-sessions.md`
 - `docs/project-rules/80-finance-billing-payroll.md`
-- `implementations/finance/ledger/finance-workflow-contract-v1.md`
-- `implementations/finance/ledger/finance-workflow-release-hardening-v1.md`
+- `docs/product/finance-workflow-contract.md`
+- `docs/project-rules/finance-release-hardening.md`
 - `src/lib/setup-sql.js`
 - `api/_shared/BillingLedgerService.js`
 - `api/_shared/hmo.js`
@@ -1067,12 +1067,12 @@ Update:
 
 - `docs/project-rules/80-finance-billing-payroll.md`
 - `docs/project-rules/60-calendar-and-sessions.md` if lock/calendar behavior changes
-- `implementations/finance/ledger/finance-workflow-contract-v1.md` if existing baseline behavior changes
+- `docs/product/finance-workflow-contract.md` if existing baseline behavior changes
 - this document when implementation details change
 
 Add after implementation:
 
-- `implementations/finance/hmo-claims/release-evidence.md`
+- `docs/plans/finance/hmo-claims-v2/release-evidence.md`
 
 ## 17. Open Questions
 
@@ -1192,7 +1192,7 @@ Known remaining work:
 - Add provider policy UI and enforce provider-specific reference/tolerance rules where needed.
 - Add UI grouping by provider so “select all” does not accidentally mix providers.
 - Add cancellation/reopen behavior for draft/submitted batches.
-- Add release evidence in `implementations/finance/hmo-claims/release-evidence.md` before rollout.
+- Add release evidence in `docs/plans/finance/hmo-claims-v2/release-evidence.md` before rollout.
 
 ### 2026-04-23 - Phase 2 operational controls continued
 
@@ -1241,7 +1241,7 @@ Remaining work after this phase:
 - Add a richer reconciliation view for partial/disputed payments.
 - Add provider period granularity to the UI if users need non-monthly operational filtering.
 - Add explicit reopen/resubmit workflow if real operations require it; do not silently reopen cancelled batches.
-- Add release evidence in `implementations/finance/hmo-claims/release-evidence.md` before rollout.
+- Add release evidence in `docs/plans/finance/hmo-claims-v2/release-evidence.md` before rollout.
 
 ### 2026-04-23 - Pre-prod claim id and HMO ledger-account hardening
 
