@@ -19,7 +19,7 @@ Database naming rule (critical): The tenant database is a **shared, product-agno
 From the repository docs and code structure:
 
 - **Product focus:** TutTiud is a multi-tenant “student support / session documentation” product. Its primary workflow is: instructors/admins log session reports (`SessionRecords`) for students.
-- **Tenant data:** Tenant DB schema is **`tuttiud`** created via the setup wizard script in [src/lib/setup-sql.js](src/lib/setup-sql.js). Core tables include:
+- **Tenant data:** Tenant DB schema is **`tuttiud`** created via the setup wizard script in `src/lib/setup-sql.js` (now [`database/setup-sql.js`](../../../database/setup-sql.js)). Core tables include:
   - `tuttiud."Students"` with assignment to `tuttiud."Instructors"`.
   - `tuttiud."SessionRecords"` (documentation after sessions) and special flows like “loose” unassigned reports.
   - `tuttiud."Settings"` as a JSON configuration store.
@@ -780,7 +780,7 @@ This is designed to be incremental and non-breaking.
 ### Phase 1 — Core public schema tables (students/guardians/scheduling)
 
 - Add SQL migrations for the `public.*` domain tables.
-  - Implemented as [scripts/tenant-public-core-domain.sql](scripts/tenant-public-core-domain.sql).
+  - Implemented as `scripts/tenant-public-core-domain.sql` (no longer in the repository).
 - Establish tenant public Students as SSOT:
   - Create `public.students` (physical table SSOT).
   - Plan the import/mapping path from TutTiud `tuttiud."Students"` into the SSOT.
@@ -847,7 +847,7 @@ This is designed to be incremental and non-breaking.
 
 ### 9.1 Assumptions
 
-- Tenant `public` schema already contains payroll-related tables (at least WorkSessions and LeaveBalances) as implied by [scripts/checkSchema.js](scripts/checkSchema.js).
+- Tenant `public` schema already contains payroll-related tables (at least WorkSessions and LeaveBalances) as implied by `scripts/checkSchema.js` (removed in the repository restructure, stage 6).
 - Control DB already supports permission registry and audit log.
 - Reinex will be deployed under `reinex.thepcrunners.com` (domain routing and environment config will be handled in deployment phase).
 
@@ -864,6 +864,6 @@ This is designed to be incremental and non-breaking.
 
 ## Appendix: Notes about the current repo snapshot
 
-- The current repo is still branded and structured as TutTiud (see [README.md](../../../README.md) and [ProjectDoc/Eng.md](../../../ProjectDoc/Eng.md)).
+- The current repo is still branded and structured as TutTiud (see [README.md](../../../README.md) and `ProjectDoc/Eng.md` (removed in the repository restructure, stage 7)).
 - The existing tenant client creation in [api/_shared/org-bff.js](../../../api/_shared/org-bff.js) sets `db.schema = 'tuttiud'` today; Reinex requires a parallel client targeting `public`.
 - Payroll-related public tables are referenced by schema verification scripts, but their creation SQL is not present in this snapshot (they likely come from TutRate’s deployment/migrations).
