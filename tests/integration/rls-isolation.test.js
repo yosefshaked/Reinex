@@ -13,7 +13,6 @@
  *   node --test tests/integration/rls-isolation.test.js
  */
 
-/* eslint-disable no-restricted-imports, no-undef */
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';

@@ -18,7 +18,6 @@
  *   node --test tests/integration/isolation-stress-test.js
  */
 
-/* eslint-disable no-restricted-imports */
 
 import { spawn } from 'node:child_process';
 import path from 'node:path';
