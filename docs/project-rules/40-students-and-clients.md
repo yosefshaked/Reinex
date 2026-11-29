@@ -29,6 +29,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - `describeSchedule`, `formatDefaultTime`, `formatStudentName`
 
 ## Known patterns / do not reinvent
+- **Contact rule.** A student needs their own phone unless a guardian is linked: `api/students-list` refuses with `phone_required_without_guardian`, and `api/students-bulk-create` reports the same code per row. Email is always optional. A guardian needs a first name, a valid Israeli phone (`invalid_phone` otherwise, `api/guardians`) and a relationship (`missing_guardian_phone` in the bulk import). With a guardian linked, the guardian's phone is the primary contact.
 - Student responses are composed from `students` + `client_profiles` + optional guardian data; keep the merged shape consistent.
 - Student writes are split between student fields and client-profile fields in [`../../api/students-list/index.js`](../../api/students-list/index.js); do not hand-merge updates in a new way.
 - Client-profile-to-student promotion must copy `org_id` from `client_profiles` into `students`; `ensureStudentForClientProfile` in [`../../api/_shared/client-profiles.js`](../../api/_shared/client-profiles.js) is the shared path and must remain tenant-safe.
