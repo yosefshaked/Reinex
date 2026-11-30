@@ -2661,8 +2661,7 @@ AS $function$
   OFFSET GREATEST(COALESCE(p_offset, 0), 0);
 $function$;
 
-REVOKE ALL ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) TO service_role;
+-- Execute privileges: the "Function execute privileges" section at the end of this script.
 
 -- -----------------------------------------------------------------
 -- public.otp_challenges
@@ -4545,11 +4544,7 @@ BEGIN
 END $$;
 
 GRANT USAGE ON SCHEMA public TO app_user;
-GRANT EXECUTE ON FUNCTION public.get_active_org_id() TO authenticated, app_user;
-GRANT EXECUTE ON FUNCTION public.get_my_org_ids() TO authenticated, app_user;
-GRANT EXECUTE ON FUNCTION public.get_public_base_tables() TO service_role;
-GRANT EXECUTE ON FUNCTION public.ensure_my_profile_exists(text, text, text, text) TO authenticated, app_user;
-GRANT EXECUTE ON FUNCTION public.create_organization(text) TO authenticated, app_user;
+-- Execute privileges: the "Function execute privileges" section at the end of this script.
 GRANT EXECUTE ON FUNCTION public.cancel_lesson_instance_with_participants(uuid, uuid, uuid, integer, text) TO app_user;
 GRANT EXECUTE ON FUNCTION public.complete_lesson_instance_with_participants(uuid, uuid, uuid, integer, text) TO app_user;
 GRANT EXECUTE ON FUNCTION public.cancel_selected_scheduled_participants_and_reconcile_instance(uuid, uuid, uuid[], uuid) TO app_user;
@@ -5183,13 +5178,7 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.schema_introspection_v1() FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.schema_run_selects_v1(text[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.schema_execute_statements_v1(text[], boolean, text) FROM PUBLIC;
-
-GRANT EXECUTE ON FUNCTION public.schema_introspection_v1() TO service_role;
-GRANT EXECUTE ON FUNCTION public.schema_run_selects_v1(text[]) TO service_role;
-GRANT EXECUTE ON FUNCTION public.schema_execute_statements_v1(text[], boolean, text) TO service_role;
+-- Execute privileges: the "Function execute privileges" section at the end of this script.
 
 -- =================================================================
 -- Atomic Finance RPCs (Fixes Issues #1, #2, #4 from code review)
@@ -5367,9 +5356,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(
-  uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid
-) TO authenticated, service_role;
+-- Execute privileges: the "Function execute privileges" section at the end of this script.
 
 -- -----------------------------------------------------------------
 -- ensure_hmo_authorization_and_link_commitment
@@ -5484,9 +5471,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(
-  uuid, jsonb, uuid
-) TO authenticated, service_role;
+-- Execute privileges: the "Function execute privileges" section at the end of this script.
 
 -- -----------------------------------------------------------------
 -- create_commitment_and_ledger_entry
@@ -5636,9 +5621,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.create_commitment_and_ledger_entry(
-  uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid
-) TO authenticated, service_role;
+-- Execute privileges: the "Function execute privileges" section at the end of this script.
 
 -- -----------------------------------------------------------------
 -- update_commitment_and_record_delta
@@ -5763,9 +5746,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.update_commitment_and_record_delta(
-  uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb
-) TO authenticated, service_role;
+-- Execute privileges: the "Function execute privileges" section at the end of this script.
 
 -- -----------------------------------------------------------------
 -- batch_sync_lesson_ledger_entries
@@ -5921,9 +5902,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.batch_sync_lesson_ledger_entries(
-  uuid, uuid, uuid, jsonb
-) TO authenticated, service_role;
+-- Execute privileges: the "Function execute privileges" section at the end of this script.
 
 -- -----------------------------------------------------------------
 -- Append-only billing ledger cutover
@@ -6874,4 +6853,43 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS "RateHistory_employee_basis_effective_date_idx"
   ON public."RateHistory" ("org_id", "employee_id", "pay_basis", "effective_date");
+
+-- =================================================================
+-- Function execute privileges (SECURITY DEFINER)
+-- =================================================================
+-- Keep this section last. The default privileges of schema public grant EXECUTE on every new
+-- function to anon, authenticated and service_role directly, and REVOKE ... FROM PUBLIC does not
+-- remove them. anon and authenticated are also members of app_user (GRANT app_user above), so a
+-- grant to app_user reaches anon. Each SECURITY DEFINER function (it runs as its owner and bypasses
+-- RLS) is revoked here from all of these roles by name and granted only to the roles that call it.
+-- The roles and the reason for each are in database/function-privileges.js; npm run lint:sql
+-- (SQL019) checks this section against it. A new SECURITY DEFINER function gets an entry there
+-- and its lines here.
+REVOKE ALL ON FUNCTION public.ensure_my_profile_exists(text, text, text, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.ensure_my_profile_exists(text, text, text, text) TO authenticated;
+REVOKE ALL ON FUNCTION public.create_organization(text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.create_organization(text) TO authenticated;
+REVOKE ALL ON FUNCTION public.get_active_org_id() FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.get_active_org_id() TO authenticated;
+REVOKE ALL ON FUNCTION public.get_my_org_ids() FROM PUBLIC, anon, authenticated, service_role, app_user;
+REVOKE ALL ON FUNCTION public.get_public_base_tables() FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.get_public_base_tables() TO service_role;
+REVOKE ALL ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) TO service_role;
+REVOKE ALL ON FUNCTION public.setup_assistant_diagnostics() FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.setup_assistant_diagnostics() TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.schema_introspection_v1() FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.schema_introspection_v1() TO service_role;
+REVOKE ALL ON FUNCTION public.schema_run_selects_v1(text[]) FROM PUBLIC, anon, authenticated, service_role, app_user;
+REVOKE ALL ON FUNCTION public.schema_execute_statements_v1(text[], boolean, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb) TO service_role;
+REVOKE ALL ON FUNCTION public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb) TO service_role;
 `;

@@ -39,3 +39,7 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
 - `0005_employee_leave_pay_method_dated.sql` - `Employees.leave_pay_method` becomes a dated setting:
   `SettingsHistory` gets `employee_id` (all-zero = the organisation) with a new unique index, each
   employee's current method becomes a first version from 2000-01-01, and the column is dropped.
+- `0006_function_execute_privileges.sql` - each of the 15 `SECURITY DEFINER` functions is revoked
+  from `PUBLIC`, `anon`, `authenticated`, `service_role` and `app_user`, then granted only to the
+  roles listed in [`database/function-privileges.js`](../function-privileges.js). The snapshot ends
+  with the same statements.
