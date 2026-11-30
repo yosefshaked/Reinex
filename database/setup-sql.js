@@ -4008,22 +4008,6 @@ BEGIN
 END;
 $$;
 
--- get_my_org_ids()
--- Returns the set of org UUIDs the authenticated user belongs to.
--- Used for multi-org list views (e.g., org switcher) and control-
--- table RLS policies that need "show all my orgs" semantics.
-CREATE OR REPLACE FUNCTION public.get_my_org_ids()
-RETURNS SETOF uuid
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT org_id
-  FROM public.org_memberships
-  WHERE user_id = auth.uid();
-$$;
-
 -- get_public_base_tables()
 -- Returns all BASE TABLE names from the public schema via SECURITY DEFINER,
 -- so backend RPC callers do not depend on direct information_schema exposure.
@@ -4938,16 +4922,12 @@ END;
 $$;
 
 -- =================================================================
--- Schema Drift Detection & Patch Engine (Bootstrap RPCs)
+-- Schema introspection
 -- =================================================================
--- These functions enable:
--- - Introspection of tenant schema via JSON
--- - Preflight SELECT queries
--- - Execution of SAFE schema patch statements (and optionally destructive when explicitly confirmed)
---
--- Security model:
--- - EXECUTE is granted ONLY to the database role service_role.
--- - SAFE mode rejects destructive keywords and only allows a strict allow-list of statement patterns.
+-- schema_introspection_v1() returns the public schema as JSON for the org purge drift check
+-- (api/org-purge/drift-check.js). Only service_role may execute it. The patch-engine functions that
+-- once sat here (schema_run_selects_v1, schema_execute_statements_v1) are removed by migration
+-- 0006_function_execute_privileges.
 
 CREATE OR REPLACE FUNCTION public.schema_introspection_v1()
 RETURNS jsonb
@@ -5065,116 +5045,6 @@ BEGIN
   );
 
   RETURN result;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.schema_run_selects_v1(queries text[])
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  q text;
-  row jsonb;
-  results jsonb := '[]'::jsonb;
-  upper_q text;
-  result_row record;
-BEGIN
-  IF queries IS NULL OR array_length(queries, 1) IS NULL THEN
-    RETURN results;
-  END IF;
-
-  FOREACH q IN ARRAY queries LOOP
-    upper_q := upper(trim(coalesce(q, '')));
-    IF upper_q = '' THEN
-      CONTINUE;
-    END IF;
-    IF position(';' in q) > 0 THEN
-      RAISE EXCEPTION 'query_contains_semicolon';
-    END IF;
-    IF NOT upper_q LIKE 'SELECT%' THEN
-      RAISE EXCEPTION 'only_select_allowed';
-    END IF;
-
-    BEGIN
-      EXECUTE q INTO result_row;
-      row := jsonb_build_object('query', q, 'ok', true, 'result', to_jsonb(result_row));
-    EXCEPTION WHEN OTHERS THEN
-      row := jsonb_build_object('query', q, 'ok', false, 'error', SQLERRM);
-    END;
-
-    results := results || jsonb_build_array(row);
-  END LOOP;
-
-  RETURN results;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.schema_execute_statements_v1(
-  statements text[],
-  allow_destructive boolean DEFAULT false,
-  confirmation_phrase text DEFAULT null
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  stmt text;
-  upper_stmt text;
-  row jsonb;
-  results jsonb := '[]'::jsonb;
-  safe_ok boolean;
-BEGIN
-  IF statements IS NULL OR array_length(statements, 1) IS NULL THEN
-    RETURN results;
-  END IF;
-
-  IF allow_destructive THEN
-    IF confirmation_phrase IS DISTINCT FROM 'ALLOW DESTRUCTIVE CHANGES' THEN
-      RAISE EXCEPTION 'destructive_confirmation_required';
-    END IF;
-  END IF;
-
-  FOREACH stmt IN ARRAY statements LOOP
-    upper_stmt := upper(trim(coalesce(stmt, '')));
-    IF upper_stmt = '' THEN
-      CONTINUE;
-    END IF;
-
-    IF NOT allow_destructive THEN
-      safe_ok := (
-        upper_stmt LIKE 'CREATE TABLE IF NOT EXISTS %' OR
-        upper_stmt LIKE 'ALTER TABLE % ADD COLUMN IF NOT EXISTS %' OR
-        upper_stmt LIKE 'CREATE INDEX IF NOT EXISTS %' OR
-        upper_stmt LIKE 'CREATE UNIQUE INDEX IF NOT EXISTS %' OR
-        upper_stmt LIKE 'ALTER TABLE % ENABLE ROW LEVEL SECURITY%' OR
-        upper_stmt LIKE 'CREATE POLICY %' OR
-        upper_stmt LIKE 'ALTER TABLE % ADD CONSTRAINT %' OR
-        upper_stmt LIKE 'CREATE EXTENSION IF NOT EXISTS %' OR
-        upper_stmt LIKE 'CREATE OR REPLACE VIEW %'
-      );
-
-      IF NOT safe_ok THEN
-        RAISE EXCEPTION 'statement_not_allowed_in_safe_mode';
-      END IF;
-
-      IF upper_stmt LIKE '%DROP %' OR upper_stmt LIKE '%RENAME %' OR upper_stmt LIKE '%ALTER COLUMN % TYPE %' THEN
-        RAISE EXCEPTION 'statement_contains_destructive_keywords';
-      END IF;
-    END IF;
-
-    BEGIN
-      EXECUTE stmt;
-      row := jsonb_build_object('statement', stmt, 'ok', true);
-    EXCEPTION WHEN OTHERS THEN
-      row := jsonb_build_object('statement', stmt, 'ok', false, 'error', SQLERRM);
-    END;
-
-    results := results || jsonb_build_array(row);
-  END LOOP;
-
-  RETURN jsonb_build_object('statements', results);
 END;
 $$;
 
@@ -6871,7 +6741,6 @@ REVOKE ALL ON FUNCTION public.create_organization(text) FROM PUBLIC, anon, authe
 GRANT EXECUTE ON FUNCTION public.create_organization(text) TO authenticated;
 REVOKE ALL ON FUNCTION public.get_active_org_id() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.get_active_org_id() TO authenticated;
-REVOKE ALL ON FUNCTION public.get_my_org_ids() FROM PUBLIC, anon, authenticated, service_role, app_user;
 REVOKE ALL ON FUNCTION public.get_public_base_tables() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.get_public_base_tables() TO service_role;
 REVOKE ALL ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
@@ -6880,8 +6749,6 @@ REVOKE ALL ON FUNCTION public.setup_assistant_diagnostics() FROM PUBLIC, anon, a
 GRANT EXECUTE ON FUNCTION public.setup_assistant_diagnostics() TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.schema_introspection_v1() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.schema_introspection_v1() TO service_role;
-REVOKE ALL ON FUNCTION public.schema_run_selects_v1(text[]) FROM PUBLIC, anon, authenticated, service_role, app_user;
-REVOKE ALL ON FUNCTION public.schema_execute_statements_v1(text[], boolean, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
 REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
