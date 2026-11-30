@@ -1,0 +1,28 @@
+path,title,status
+repository/directory-restructure.md,Repository directory restructure,completed
+students/atomic-student-operations.md,Prevent partial student creation during imports and lesson scheduling,planned
+api/strict-error-tracking.md,Strict 5xx error tracking as a blocking CI check,planned
+payroll/payroll-prerequisites.md,Instructor pay: technical prerequisites (D9),completed
+payroll/payroll-scenarios.md,Instructor pay: rules as scenarios (P1),completed
+security/pre-beta-security-review.md,Code Review: Pre-Beta Security (SWA + Azure Functions + Supabase),completed
+session-reports/loose-reports.md,Loose Session Reports – Progress,completed
+admin/system-admin-console.md,System Admin Console — Implementation Record,completed
+backup/backup-rebuild.md,Backup Rebuild - Implementation Plan,completed
+calendar/instance-immutability-corrections.md,"Phase 1 Blueprint: Calendar Immutability, Corrections, OCC, and Dual-Layer Audit",completed
+calendar/calendar.md,Calendar Feature - Full Implementation Plan,completed
+calendar/service-duration-lock.md,Service Duration Lock For Calendar Instances,completed
+calendar/calendar-ux-ui.md,Calendar UX/UI Implementation Plan,completed
+calendar/session-modal.md,Session Modal — UX Improvement + Bug Sweep Plan,active
+calendar/calendar-workflow.md,Calendar Workflow Implementation Plan,active
+database/one-db-refactor.md,SaaS Multi-Tenant Refactor: State & Context Tracker,completed
+employees/employees.md,Employees Feature Implementation Plan,completed
+finance/finance-attendance-leaves.md,"Reinex Finance, Attendance, and Leaves Plan",completed
+finance/hmo-claims-v2.md,HMO Claims Lifecycle v2 - Technical Implementation Plan,completed
+finance/finance-ledger.md,Finance ledger workflow: implementation to-do,completed
+import/onboarding-import.md,Onboarding Import Implementation Plan,active
+legal/legal-pages.md,המלצות לעמודים משפטיים עבור Reinex,completed
+privacy/pseudonymization.md,Pseudonymization (Right to be Forgotten) — Architecture Blueprint,completed
+session-reports/session-reports.md,Reinex Session Reports — Implementation Plan,completed
+students/students.md,Students Feature — Implementation Plan,completed
+students/lessons-count.md,Student Lessons Count - Technical Implementation Plan,planned
+repository/tuttiud-to-reinex-refactor.md,Reinex — Refactor & Migration Plan (from TutTiud codebase),completed

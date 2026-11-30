@@ -1087,7 +1087,7 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
 
     // E1 (session-reports LOCKED policy): block late no_show/cancelled_* transitions
     // while a non-legacy report exists for this participant. See
-    // implementations/session-reports/implementation-plan.md.
+    // docs/plans/session-reports/session-reports.md.
     if (
       ['no_show', 'cancelled_student', 'cancelled_clinic'].includes(participantStatus)
       && participant.participant_status !== participantStatus

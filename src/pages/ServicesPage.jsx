@@ -109,8 +109,8 @@ export default function ServicesPage() {
   const [preanswersDialogOpen, setPreanswersDialogOpen] = useState(false);
 
   // Gated specifically by session_form_preanswers_enabled (not the broader
-  // session_reports_enabled) — see Phase 4 in implementations/session-reports/
-  // implementation-plan.md.
+  // session_reports_enabled) — see Phase 4 in docs/plans/session-reports/
+  // session-reports.md.
   const preanswersFeatureEnabled = orgSettings?.permissions?.session_form_preanswers_enabled === true;
   const preanswersCap = Number.isFinite(Number(orgSettings?.permissions?.session_form_preanswers_cap))
     && Number(orgSettings.permissions.session_form_preanswers_cap) > 0

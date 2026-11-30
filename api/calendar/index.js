@@ -1473,7 +1473,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
   if (requestedCancellation) {
     // E2 (session-reports LOCKED policy): block cancelling a lesson while any of its
     // participants has a non-legacy report on file. See
-    // implementations/session-reports/implementation-plan.md.
+    // docs/plans/session-reports/session-reports.md.
     const { data: participantIdRows, error: participantIdRowsError } = await withOrgScope(client, 'lesson_participants', orgId)
       .select('id')
       .eq('lesson_instance_id', body.id);

@@ -618,7 +618,7 @@ export default async function (context, req) {
   // Fetch session reports (Session Reports Phase 2+ — form_submissions rows
   // bound to lesson_participant_id; is_legacy rows are TutTiud/Amir imports).
   // The old SessionRecords table this used to read from was never created
-  // (see implementations/session-reports/phase0-delta-audit.md) — this export
+  // (see docs/plans/session-reports/session-reports/phase0-delta-audit.md) — this export
   // was dead code until now.
   let reports = [];
   try {

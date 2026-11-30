@@ -588,7 +588,7 @@ export default async function (context, req) {
     try {
       const target = payload.find((p) => p.key === 'session_form_config' && Object.prototype.hasOwnProperty.call(p, 'metadata'));
       if (target) {
-        // Read org permissions (from control DB)
+        // Read org permissions (organizations.permissions)
         const permissions = await ensureOrgPermissions(supabase, orgId);
         const enabled = permissions && (permissions.session_form_preanswers_enabled === true || permissions.session_form_preanswers_enabled === 'true');
         const capRaw = permissions && permissions.session_form_preanswers_cap;

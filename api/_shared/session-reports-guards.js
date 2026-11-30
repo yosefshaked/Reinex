@@ -1,6 +1,6 @@
 /* eslint-env node */
 // Shared guard for Session Reports edge cases E1/E2/E3 (see
-// implementations/session-reports/implementation-plan.md — "Anchoring edge cases",
+// docs/plans/session-reports/session-reports.md — "Anchoring edge cases",
 // LOCKED policy: E1/E2 block the transition/cancellation/delete while a
 // non-legacy report exists for the affected participant(s)).
 //

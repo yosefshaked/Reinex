@@ -880,7 +880,7 @@ export default async function lessonInstances(context, req) {
       if (nextStatus === 'cancelled') {
         // E2 (session-reports LOCKED policy): block cancelling a lesson while any of
         // its participants has a non-legacy report on file. See
-        // implementations/session-reports/implementation-plan.md.
+        // docs/plans/session-reports/session-reports.md.
         const { data: guardParticipantRows, error: guardParticipantRowsError } = await withOrgScope(supabase, 'lesson_participants', orgId)
           .select('id')
           .eq('lesson_instance_id', lessonInstanceId);
@@ -1490,7 +1490,7 @@ export default async function lessonInstances(context, req) {
 
     // E1 (session-reports LOCKED policy): block bulk-cancelling any participant that
     // already has a non-legacy report on file. See
-    // implementations/session-reports/implementation-plan.md.
+    // docs/plans/session-reports/session-reports.md.
     let bulkCancelBlockingReportIds;
     try {
       bulkCancelBlockingReportIds = await findBlockingReportParticipantIds(

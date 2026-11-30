@@ -91,7 +91,7 @@ if (!result.valid) {
 ## System Integration
 
 All systems (TutTiud, Farm Management, etc.) must:
-1. Read storage profile from `org_settings.storage_profile`
+1. Read storage profile from `organizations.storage_profile`
 2. Validate profile before use
 3. Route file operations based on mode
 4. Handle missing/invalid profiles with clear error states
