@@ -2,13 +2,12 @@
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
-  fetchMatchingStudentClientProfileIds,
   filterStudentsBySearchTerms,
   parseStudentSearchQuery,
 } from '../_shared/student-search.js';
 import {
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   normalizeString,
   parseRequestBody,
   readEnv,
@@ -16,7 +15,9 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
+import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
+import { buildRosterRpcParams, loadStudentsRoster } from '../_shared/students-roster.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 function respondStudentsSearchError(context, status, message, error, metadata = {}) {
@@ -105,74 +106,85 @@ export default async function (context, req) {
   }
   const searchSpec = parseStudentSearchQuery(query);
 
-  // Build query with role-based filtering
-  let builder = withOrgScope(supabase, 'students', orgId)
-    .select(`
-      id,
-      client_profile_id,
-      client_profile:client_profiles(
-        id,
-        first_name,
-        middle_name,
-        last_name,
-        identity_number,
-        phone,
-        email,
-        is_active
-      )
-    `);
+  // A search made only of characters the search ignores (%, _ and commas) matches nobody.
+  if (!searchSpec.primaryTerm) {
+    return respond(context, 200, []);
+  }
 
-  // Member instructors can only see students from their active templates.
-  if (!isAdminRole(role)) {
-    const { studentIds, error: lessonError } = await fetchStudentIdsForSignedInInstructor(supabase, userId, { orgId });
-    if (lessonError) {
-      context.log?.error?.('students-search failed to fetch instructor lesson templates', {
-        message: lessonError.message,
+  // Managers (admin, owner, office) search every student. An instructor searches the students of
+  // their own active templates; the templates name the employee row, not the user.
+  let instructorEmployeeId = null;
+  if (!isAdminOrOffice(role)) {
+    const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
+    if (instructorError) {
+      context.log?.error?.('students-search failed to resolve the signed-in instructor', {
+        message: instructorError.message,
         orgId,
         userId,
       });
-      return respondStudentsSearchError(context, 500, 'failed_to_search_students', lessonError, {
-        action: 'load_instructor_student_ids',
+      return respondStudentsSearchError(context, 500, 'failed_to_search_students', instructorError, {
+        action: 'resolve_signed_in_instructor',
       });
     }
-
-    if (!studentIds.length) {
+    if (!instructorId) {
       return respond(context, 200, []);
     }
-
-    builder = builder.in('id', studentIds);
+    instructorEmployeeId = instructorId;
   }
 
-  const { ids: matchingClientProfileIds, error: profileSearchError } = await fetchMatchingStudentClientProfileIds(
-    supabase,
+  // The matches, by name, in Postgres (no id list in the request URL): at most 25 candidates, as before.
+  const { rows: rosterRows, error: rosterError } = await loadStudentsRoster(supabase, buildRosterRpcParams({
     orgId,
-    searchSpec,
-    { limit: 250 },
-  );
+    status: 'all',
+    search: searchSpec,
+    instructorEmployeeId,
+    sort: 'name',
+    paginated: true,
+    limit: 25,
+    offset: 0,
+  }));
 
-  if (profileSearchError) {
-    context.log?.error?.('students-search failed to query client profiles', { message: profileSearchError.message, orgId });
-    return respondStudentsSearchError(context, 500, 'failed_to_search_students', profileSearchError, {
-      action: 'search_client_profiles',
+  if (rosterError) {
+    context.log?.error?.('students-search failed to search the roster', { message: rosterError.message, orgId });
+    return respondStudentsSearchError(context, 500, 'failed_to_search_students', rosterError, {
+      action: 'search_students_roster',
       query_length: query.length,
     });
   }
 
-  if (!matchingClientProfileIds.length) {
+  if (!rosterRows.length) {
     return respond(context, 200, []);
   }
 
-  builder = builder.in('client_profile_id', matchingClientProfileIds).limit(25);
-
-  const { data, error } = await builder;
+  const { data: rosterData, error } = await selectInChunks(
+    () => withOrgScope(supabase, 'students', orgId)
+      .select(`
+        id,
+        client_profile_id,
+        client_profile:client_profiles(
+          id,
+          first_name,
+          middle_name,
+          last_name,
+          identity_number,
+          phone,
+          email,
+          is_active
+        )
+      `),
+    'id',
+    rosterRows.map((row) => row.student_id),
+  );
 
   if (error) {
     context.log?.error?.('students-search failed to query roster', { message: error.message, orgId });
     return respondStudentsSearchError(context, 500, 'failed_to_search_students', error, {
       action: 'load_search_roster',
-      matching_client_profile_count: matchingClientProfileIds.length,
+      matching_student_count: rosterRows.length,
     });
   }
+
+  const data = rosterData;
 
   const results = (Array.isArray(data) ? data : []).map((row) => ({
     id: row.id,
