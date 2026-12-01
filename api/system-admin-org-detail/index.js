@@ -1,25 +1,29 @@
+import { respondWithTracking } from '../_shared/error-events.js';
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureSystemAdmin, normalizeString, isValidOrgId, readEnv, respond } from '../_shared/org-bff.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
 
-export default async function handler(req, context) {
+export default async function handler(context, req) {
   const authorization = resolveBearerAuthorization(req);
-  const adminConfig = readSupabaseAdminConfig(readEnv);
+  const adminConfig = readSupabaseAdminConfig(readEnv(context));
+  if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
+    return respondWithTracking(context, req, null, 500, { error: 'server_misconfigured' });
+  }
   const supabase = createSupabaseAdminClient(adminConfig);
 
   const orgId = normalizeString(req.query?.org_id);
 
   if (!isValidOrgId(orgId)) {
-    return respond(400, { error: 'org_id_required' });
+    return respond(context, 400, { error: 'org_id_required' });
   }
 
   try {
     await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (err) {
-    context.log?.error('[system-admin-org-detail] ensureSystemAdmin failed', err);
-    return err;
+    context.log?.error?.('[system-admin-org-detail] ensureSystemAdmin failed', err);
+    return respondWithTracking(context, req, supabase, err.statusCode || 403, { error: err.message || 'forbidden' }, { error: err });
   }
 
   // Step 3: Parallel fetch — org, members, recent audit
@@ -53,13 +57,13 @@ export default async function handler(req, context) {
     memberRows = membersResult.data ?? [];
     auditRows = auditResult.data ?? [];
   } catch (err) {
-    context.log?.error('[system-admin-org-detail] parallel fetch failed', err);
-    return respond(500, { error: 'fetch_failed', message: err.message });
+    context.log?.error?.('[system-admin-org-detail] parallel fetch failed', err);
+    return respondWithTracking(context, req, supabase, 500, { error: 'fetch_failed' }, { error: err, orgId });
   }
 
   // Step 4: Org not found
   if (!orgRow) {
-    return respond(404, { error: 'org_not_found' });
+    return respond(context, 404, { error: 'org_not_found' });
   }
 
   // Step 5: Enrich members with email and full_name
@@ -83,8 +87,8 @@ export default async function handler(req, context) {
         if (users.length < 200) break;
       }
     } catch (err) {
-      context.log?.error('[system-admin-org-detail] listUsers failed', err);
-      return respond(500, { error: 'list_users_failed', message: err.message });
+      context.log?.error?.('[system-admin-org-detail] listUsers failed', err);
+      return respondWithTracking(context, req, supabase, 500, { error: 'list_users_failed' }, { error: err, orgId });
     }
 
     // Fetch profiles for display names
@@ -99,8 +103,8 @@ export default async function handler(req, context) {
         profilesById[p.id] = p;
       }
     } catch (err) {
-      context.log?.error('[system-admin-org-detail] profiles fetch failed', err);
-      return respond(500, { error: 'profiles_fetch_failed', message: err.message });
+      context.log?.error?.('[system-admin-org-detail] profiles fetch failed', err);
+      return respondWithTracking(context, req, supabase, 500, { error: 'profiles_fetch_failed' }, { error: err, orgId });
     }
 
     members = memberRows.map((m) => ({
@@ -115,7 +119,7 @@ export default async function handler(req, context) {
     }));
   }
 
-  return respond(200, {
+  return respond(context, 200, {
     org: orgRow,
     members,
     recent_audit: auditRows,

@@ -2,7 +2,7 @@
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureSystemAdmin, normalizeString, parseRequestBody, readEnv, respond } from '../_shared/org-bff.js';
-import { respondTrackedError } from '../_shared/error-events.js';
+import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import {
@@ -100,7 +100,7 @@ export default async function systemAdminAdminTools(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-admin-tools: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -114,7 +114,7 @@ export default async function systemAdminAdminTools(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (err) {
-    return respond(context, err.statusCode || 403, { message: err.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, err.statusCode || 403, { message: err.message || 'forbidden' }, { error: err });
   }
 
   if (method === 'POST') {

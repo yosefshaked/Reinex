@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureSystemAdmin, parseRequestBody, readEnv, respond } from '../_shared/org-bff.js';
@@ -77,7 +78,7 @@ export default async function systemAdminGlobalSettings(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-global-settings: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -91,7 +92,7 @@ export default async function systemAdminGlobalSettings(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   if (method === 'POST') {
@@ -109,7 +110,7 @@ export default async function systemAdminGlobalSettings(context, req) {
           code: error?.code,
           userId: admin.userId,
         });
-        return respond(context, 500, { message: 'failed_to_save_settings' });
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_settings', error });
       }
     }
   }
@@ -125,7 +126,7 @@ export default async function systemAdminGlobalSettings(context, req) {
       code: error?.code,
       userId: admin.userId,
     });
-    return respond(context, 500, { message: 'failed_to_load_settings' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_settings', error });
   }
 
   const flags = extractFlagsFromRegistry(Array.isArray(data) ? data : []);

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -105,15 +106,15 @@ async function updateBackupPermission(supabase, orgId, enabled, admin) {
   return summarizeOrganization({ ...orgRow, permissions: updatedPermissions });
 }
 
-async function proxyBackupRun(env) {
+async function proxyBackupRun(context, env) {
   const serviceKey = env?.BACKUP_SERVICE_KEY;
   if (!serviceKey) {
     throw new Error('missing_backup_service_key');
   }
 
-  const context = { env, log: console };
   const req = {
     method: 'POST',
+    url: '/api/backup',
     headers: {
       'x-backup-service-key': serviceKey,
     },
@@ -121,12 +122,8 @@ async function proxyBackupRun(env) {
   };
 
   await backupRun(context, req);
-  const response = context.res || { status: 500, body: '{}' };
-
-  return {
-    status: response.status || 500,
-    body: typeof response.body === 'string' ? JSON.parse(response.body) : response.body,
-  };
+  if (!context.res) throw new Error('backup_response_missing');
+  return typeof context.res.body === 'string' ? JSON.parse(context.res.body) : context.res.body;
 }
 
 async function restoreBackupForOrg(supabase, env, orgId, filename, admin) {
@@ -178,7 +175,7 @@ export default async function systemAdminBackups(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-backups: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -192,7 +189,7 @@ export default async function systemAdminBackups(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   if (method === 'GET') {
@@ -207,7 +204,7 @@ export default async function systemAdminBackups(context, req) {
         code: error?.code,
         userId: admin.userId,
       });
-      return respond(context, 500, { message: 'failed_to_load_backup_overview' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_backup_overview', error });
     }
 
     return respond(context, 200, {
@@ -257,30 +254,30 @@ export default async function systemAdminBackups(context, req) {
         orgId,
         userId: admin.userId,
       });
-      return respond(context, 500, { message: 'failed_to_update_backup_setting' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_backup_setting', error, orgId });
     }
   }
 
   if (action === 'run_backup_now') {
     try {
-      const result = await proxyBackupRun(env);
-      const failed = Number(result?.body?.failed || 0);
+      const result = await proxyBackupRun(context, env);
+      const failed = Number(result?.failed || 0);
       if (failed > 0) {
         context.log?.warn?.('system-admin-backups: backup run completed with failures', {
           userId: admin.userId,
           failed,
-          succeeded: Number(result?.body?.succeeded || 0),
-          errors: result?.body?.errors || [],
+          succeeded: Number(result?.succeeded || 0),
+          errors: result?.errors || [],
         });
       }
 
-      return respond(context, result.status || 200, result.body || { message: 'backup_run_complete' });
+      return context.res;
     } catch (error) {
       context.log?.error?.('system-admin-backups: backup run proxy failed', {
         message: error?.message,
         userId: admin.userId,
       });
-      return respond(context, 500, { message: 'failed_to_run_backup_job' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_run_backup_job', error, orgId });
     }
   }
 
@@ -303,7 +300,7 @@ export default async function systemAdminBackups(context, req) {
         filename,
         userId: admin.userId,
       });
-      return respond(context, 500, { message: 'failed_to_restore_backup' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_restore_backup', error, orgId });
     }
   }
 
