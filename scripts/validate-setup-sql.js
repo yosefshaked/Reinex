@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SETUP_SQL_SCRIPT } from '../database/setup-sql.js';
+import { checkFunctionPrivileges } from '../database/function-privileges.js';
 
 const sql = String(SETUP_SQL_SCRIPT || '');
 
@@ -26,6 +27,7 @@ const RULES = {
   UNQUALIFIED_JOIN_AGGREGATE: 'SQL016',
   UNQUALIFIED_CTE_ID_REFERENCE: 'SQL017',
   UPSERT_CONFLICT_INDEX_COVERAGE: 'SQL018',
+  FUNCTION_EXECUTE_PRIVILEGES: 'SQL019',
   BROAD_EXCEPTION_SWALLOW: 'SQL101',
   DESTRUCTIVE_DROP_TABLE: 'SQL102',
 };
@@ -638,6 +640,14 @@ function validateUnqualifiedCteIdReferences() {
   }
 }
 
+// SQL019: every SECURITY DEFINER function is revoked from the API roles and granted only as
+// database/function-privileges.js lists, in the snapshot's last section.
+function validateFunctionExecutePrivileges() {
+  for (const problem of checkFunctionPrivileges(sql)) {
+    addError(RULES.FUNCTION_EXECUTE_PRIVILEGES, problem);
+  }
+}
+
 function validateWarnings() {
   const broadSwallows = Array.from(sql.matchAll(/WHEN others THEN NULL;/gi));
   for (const match of broadSwallows) {
@@ -803,6 +813,7 @@ function main() {
     validateUnqualifiedJoinAggregates();
     validateUnqualifiedCteIdReferences();
     validateUpsertConflictIndexCoverage();
+    validateFunctionExecutePrivileges();
     validateWarnings();
   }
 
