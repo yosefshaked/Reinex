@@ -67,13 +67,13 @@ jobs:
           set -o pipefail
           npm run lint:upsert-conflicts 2>&1 | tee upsert-lint.log
 
-      - name: Validate error tracking (warn-only)
+      - name: Validate error tracking
         id: lint_error_tracking
         continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
-          npm run lint:error-tracking 2>&1 | tee error-tracking-lint.log
+          npm run lint:error-tracking:strict 2>&1 | tee error-tracking-lint.log
 
       - name: Type-check frontend (warn-only)
         id: lint_types
@@ -96,6 +96,7 @@ jobs:
           sql_status="${{ steps.lint_sql.outcome }}"
           api_responses_status="${{ steps.lint_api_responses.outcome }}"
           upsert_status="${{ steps.lint_upsert.outcome }}"
+          tracking_status="${{ steps.lint_error_tracking.outcome }}"
           report_sha="${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"
           report_branch="${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}"
           short_sha="$(printf '%s' "$report_sha" | cut -c1-8)"
@@ -105,10 +106,10 @@ jobs:
           types_count="$(grep -cE ': error TS[0-9]+:' types-lint.log 2>/dev/null || true)"
           types_count="${types_count:-0}"
           if [ "$types_count" = "0" ]; then types_label="0 — clean ✅"; else types_label="${types_count} — warn-only ⚠️"; fi
-          # Overall pass/fail = the blocking checks only (api, sql, api-responses, upsert).
-          # Warn-only checks (error-tracking, frontend type-check) never affect it.
+          # Overall pass/fail covers API, SQL, response contracts, upserts and tracking.
+          # The frontend type check remains advisory.
           if [ "$api_status" = "success" ] && [ "$sql_status" = "success" ] \
-            && [ "$api_responses_status" = "success" ] && [ "$upsert_status" = "success" ]; then
+            && [ "$api_responses_status" = "success" ] && [ "$upsert_status" = "success" ] && [ "$tracking_status" = "success" ]; then
             overall_status="success"
             status_icon="✅"
             status_line="All integrity checks passed."
@@ -168,14 +169,14 @@ jobs:
             echo "| API response contracts | ${api_responses_status} |"
             echo "| Upsert conflicts | ${upsert_status} |"
             echo "| SQL lint | ${sql_status} |"
-            echo "| Error tracking (warn-only) | see output |"
+            echo "| Error tracking | ${tracking_status} |"
             echo "| Frontend type-check (warn-only) | ${types_label} |"
             echo
             emit_log_details "API lint output" api-lint.log
             emit_log_details "SQL lint output" sql-lint.log
             emit_log_details "API response contracts output" api-responses-lint.log
             emit_log_details "Upsert conflicts output" upsert-lint.log
-            emit_log_details "Error tracking output (warn-only)" error-tracking-lint.log 25
+            emit_log_details "Error tracking output" error-tracking-lint.log 25
             emit_log_details "Frontend type-check output (warn-only)" types-lint.log 25
             echo "<!-- pr-health-integrity:end -->"
           } > integrity-report.md

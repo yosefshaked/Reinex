@@ -1,0 +1,23 @@
+name: Error tracking
+on:
+  push:
+    branches: [staging, main]
+  pull_request:
+    branches: [staging, main]
+permissions:
+  contents: read
+jobs:
+  error_tracking:
+    name: Error tracking
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix api --ignore-scripts
+      - run: npm run lint:error-tracking:strict
+      - run: node --test tests/validate-error-tracking.test.js api/_shared/error-events.test.js tests/error-tracking-routes.test.js
