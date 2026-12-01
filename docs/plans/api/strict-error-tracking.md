@@ -2,7 +2,7 @@
 
 ## Resume here
 
-Implementation and local verification are on the strict error-tracking branch. The remaining release step is the required GitHub check on the target branches. Overall status is in [the registry](../index.csv).
+No remaining implementation step. Strict tracking is enforced for this staging release. See [the registry](../index.csv) for overall status.
 
 ---
 
@@ -49,8 +49,8 @@ Every 5xx response the API sends is tracked: its detail is saved in `error_event
   | F: forms and waiting list | 10 | 1 |
   | B: import, backup, restore | 9 | 0 |
 
-- **Related, outside this plan:**
-  - `org-purge/prepare` returns `detail: err?.message` in a 500, a leak that `lint:api-responses` does not catch.
+- **Related findings at the time of the baseline:**
+  - `org-purge/prepare` returns `detail: err?.message` in a 500, a response leak removed during the tracked-response migration.
   - `billing` maps an unknown exception to 400 `invalid_billing_action`, so an internal failure is neither a 5xx nor tracked.
 
 ## Implementation decisions
@@ -78,3 +78,5 @@ On 2026-12-01 the owner approved strict enforcement. Pre-client failures use the
 - **2026-11-26, plan created.** F3.2–F3.6 and their acceptance moved here from the restructure plan's stage 3F, with the F3.1 mapping. Nothing in the API changed.
 
 - **2026-12-01, local verification.** Strict scan: zero findings. On a local Functions host with an isolated PostgREST/PostgreSQL instance, a failed contact submission produced a 500. Chromium displayed and copied the same support code stored in the database. The finance suite ran 605 cases with zero failures (20 todo).
+
+- **2026-12-01, CI acceptance.** [PR #76](https://github.com/yosefshaked/Reinex/pull/76) passed Error tracking. [Draft #77](https://github.com/yosefshaked/Reinex/pull/77) added a fixture with an untracked 503. The required check reported exactly one finding and exited 1. The draft was closed without merging. [Ruleset 28487353](https://github.com/yosefshaked/Reinex/rules/28487353) requires the GitHub Actions check for staging. The owner selected staging as the release target.
