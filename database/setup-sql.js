@@ -6725,6 +6725,219 @@ CREATE INDEX IF NOT EXISTS "RateHistory_employee_basis_effective_date_idx"
   ON public."RateHistory" ("org_id", "employee_id", "pay_basis", "effective_date");
 
 -- =================================================================
+-- Students roster (api/students-list, the list GET)
+-- =================================================================
+-- Filters, sorts and pages the students of one organisation in a single query, so the API never
+-- sends an org-wide id list in a request URL (Kong rejects a long URL with 414). It returns the
+-- ordered page and the total; the API loads the full rows of that page.
+--
+-- Same rules as the JavaScript implementation it replaces:
+--   - only students with a client profile; status filters client_profiles.is_active
+--     ('active' default, 'inactive', 'all');
+--   - tag: the profile's tags contain p_tag_id;
+--   - search: p_search_primary (the first term, lower case) in any of first, middle and last name,
+--     identity number, phone or email; with several terms, every term in the joined text, where an
+--     anonymized profile's identity number, phone and email are hidden;
+--   - instructor: the student is on an active template of that instructor, directly or as a
+--     participant of a group template;
+--   - primary schedule: the earliest day (Sunday first), then time, over the student's active
+--     templates, direct and as a participant; a day that is not recognised sorts last;
+--   - sort 'schedule': day, time, then full name; a student with no template comes last.
+--     Sort 'name': full name. Names compare with the Hebrew ICU collation; equal names by the
+--     student's created_at, then id (the old list kept the database's row order, in practice the
+--     insertion order);
+--   - p_day: the primary day; p_limit NULL returns every row.
+-- SECURITY INVOKER: called by the API's service_role (which bypasses RLS); for any other role RLS
+-- applies. Execute privileges: the "Function execute privileges" section at the end of this script.
+CREATE OR REPLACE FUNCTION public.list_students_roster(
+  p_org_id uuid,
+  p_status text DEFAULT 'active',
+  p_tag_id uuid DEFAULT NULL,
+  p_search_primary text DEFAULT NULL,
+  p_search_terms text[] DEFAULT NULL,
+  p_instructor_employee_id uuid DEFAULT NULL,
+  p_day text DEFAULT NULL,
+  p_sort text DEFAULT 'schedule',
+  p_limit integer DEFAULT NULL,
+  p_offset integer DEFAULT 0
+)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+  WITH template_links AS (
+    SELECT lt.id AS template_id, lt.student_id, 0 AS source_rank,
+      lt.instructor_employee_id, lt.service_id, lt.day_of_week, lt.time_of_day
+    FROM public.lesson_templates AS lt
+    WHERE lt.org_id = p_org_id
+      AND lt.is_active
+      AND lt.student_id IS NOT NULL
+    UNION ALL
+    SELECT lt.id, ltp.student_id, 1,
+      lt.instructor_employee_id, lt.service_id, lt.day_of_week, lt.time_of_day
+    FROM public.lesson_template_participants AS ltp
+    JOIN public.lesson_templates AS lt
+      ON lt.id = ltp.template_id
+     AND lt.org_id = p_org_id
+     AND lt.is_active
+    WHERE ltp.org_id = p_org_id
+  ),
+  links AS (
+    SELECT DISTINCT ON (l.template_id, l.student_id) l.*
+    FROM template_links AS l
+    ORDER BY l.template_id, l.student_id, l.source_rank
+  ),
+  day_text AS (
+    SELECT l.*, lower(btrim(l.day_of_week)) AS t,
+      substring(lower(btrim(l.day_of_week)) FROM '^[+-]?[0-9]+')::numeric AS n
+    FROM links AS l
+  ),
+  normalized AS (
+    SELECT d.template_id, d.student_id, d.source_rank, d.instructor_employee_id, d.service_id,
+      d.time_of_day, token.day_token,
+      CASE token.day_token
+        WHEN 'sunday' THEN 1 WHEN 'monday' THEN 2 WHEN 'tuesday' THEN 3 WHEN 'wednesday' THEN 4
+        WHEN 'thursday' THEN 5 WHEN 'friday' THEN 6 WHEN 'saturday' THEN 7
+      END AS day_sort,
+      (extract(hour FROM d.time_of_day)::int * 60 + extract(minute FROM d.time_of_day)::int) AS minutes
+    FROM day_text AS d
+    CROSS JOIN LATERAL (
+      SELECT CASE
+        WHEN d.t IN ('sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday') THEN d.t
+        WHEN d.n IN (0, 1, 2, 3, 4, 5, 6) THEN
+          (ARRAY['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'])[d.n::int + 1]
+        WHEN d.n = 7 THEN 'saturday'
+        WHEN d.t IN ('sun', 'ראשון', 'יום ראשון') THEN 'sunday'
+        WHEN d.t IN ('mon', 'שני', 'יום שני') THEN 'monday'
+        WHEN d.t IN ('tue', 'שלישי', 'יום שלישי') THEN 'tuesday'
+        WHEN d.t IN ('wed', 'רביעי', 'יום רביעי') THEN 'wednesday'
+        WHEN d.t IN ('thu', 'חמישי', 'יום חמישי') THEN 'thursday'
+        WHEN d.t IN ('fri', 'שישי', 'יום שישי') THEN 'friday'
+        WHEN d.t IN ('sat', 'שבת', 'יום שבת') THEN 'saturday'
+      END AS day_token
+    ) AS token
+  ),
+  primary_schedule AS (
+    SELECT DISTINCT ON (n.student_id)
+      n.student_id, n.day_token, n.day_sort, n.minutes, n.time_of_day,
+      n.instructor_employee_id, n.service_id
+    FROM normalized AS n
+    ORDER BY n.student_id, n.day_sort NULLS LAST, n.minutes, n.source_rank, n.template_id
+  ),
+  schedule_summary AS (
+    SELECT n.student_id,
+      count(*)::int AS active_template_count,
+      jsonb_agg(
+        jsonb_build_object(
+          'instructor_employee_id', n.instructor_employee_id,
+          'service_id', n.service_id,
+          'day_of_week', n.day_token,
+          'time_of_day', n.time_of_day
+        )
+        ORDER BY n.source_rank, n.template_id
+      ) AS templates
+    FROM normalized AS n
+    GROUP BY n.student_id
+  ),
+  filtered AS (
+    SELECT s.id AS student_id, s.client_profile_id, s.created_at,
+      concat_ws(' ',
+        nullif(regexp_replace(cp.first_name, '^\s+|\s+$', '', 'g'), ''),
+        nullif(regexp_replace(cp.middle_name, '^\s+|\s+$', '', 'g'), ''),
+        nullif(regexp_replace(cp.last_name, '^\s+|\s+$', '', 'g'), '')
+      ) AS name_key,
+      ps.day_token, ps.day_sort, ps.minutes, ps.time_of_day,
+      ps.instructor_employee_id, ps.service_id,
+      COALESCE(ss.active_template_count, 0) AS active_template_count,
+      COALESCE(ss.templates, '[]'::jsonb) AS templates
+    FROM public.students AS s
+    JOIN public.client_profiles AS cp
+      ON cp.id = s.client_profile_id
+     AND cp.org_id = p_org_id
+    LEFT JOIN primary_schedule AS ps ON ps.student_id = s.id
+    LEFT JOIN schedule_summary AS ss ON ss.student_id = s.id
+    WHERE s.org_id = p_org_id
+      AND CASE COALESCE(p_status, 'active')
+        WHEN 'all' THEN true
+        WHEN 'inactive' THEN cp.is_active = false
+        ELSE cp.is_active = true
+      END
+      AND (p_tag_id IS NULL OR cp.tags @> ARRAY[p_tag_id])
+      AND (
+        COALESCE(p_search_primary, '') = ''
+        OR strpos(lower(COALESCE(cp.first_name, '')), p_search_primary) > 0
+        OR strpos(lower(COALESCE(cp.middle_name, '')), p_search_primary) > 0
+        OR strpos(lower(COALESCE(cp.last_name, '')), p_search_primary) > 0
+        OR strpos(lower(COALESCE(cp.identity_number, '')), p_search_primary) > 0
+        OR strpos(lower(COALESCE(cp.phone, '')), p_search_primary) > 0
+        OR strpos(lower(COALESCE(cp.email, '')), p_search_primary) > 0
+      )
+      AND (
+        COALESCE(cardinality(p_search_terms), 0) = 0
+        OR NOT EXISTS (
+          SELECT 1
+          FROM unnest(p_search_terms) AS term
+          WHERE strpos(
+            lower(concat_ws(' ',
+              nullif(cp.first_name, ''),
+              nullif(cp.middle_name, ''),
+              nullif(cp.last_name, ''),
+              CASE WHEN cp.privacy_status = 'anonymized' THEN NULL ELSE nullif(cp.identity_number, '') END,
+              CASE WHEN cp.privacy_status = 'anonymized' THEN NULL ELSE nullif(cp.phone, '') END,
+              CASE WHEN cp.privacy_status = 'anonymized' THEN NULL ELSE nullif(cp.email, '') END
+            )),
+            term
+          ) = 0
+        )
+      )
+      AND (
+        p_instructor_employee_id IS NULL
+        OR EXISTS (
+          SELECT 1 FROM links AS l
+          WHERE l.student_id = s.id
+            AND l.instructor_employee_id = p_instructor_employee_id
+        )
+      )
+      AND (p_day IS NULL OR ps.day_token = p_day)
+  ),
+  ordered AS (
+    SELECT f.*,
+      row_number() OVER (
+        ORDER BY
+          CASE WHEN p_sort = 'name' THEN 0 ELSE COALESCE(f.day_sort, 2147483647) END,
+          CASE WHEN p_sort = 'name' THEN 0 ELSE COALESCE(f.minutes, 2147483647) END,
+          f.name_key COLLATE "he-x-icu",
+          f.created_at,
+          f.student_id
+      ) AS position
+    FROM filtered AS f
+  )
+  SELECT jsonb_build_object(
+    'total', (SELECT count(*) FROM ordered),
+    'rows', COALESCE((
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'student_id', o.student_id,
+          'client_profile_id', o.client_profile_id,
+          'default_day_of_week', o.day_token,
+          'default_session_time', o.time_of_day,
+          'instructor_employee_id', o.instructor_employee_id,
+          'service_id', o.service_id,
+          'active_template_count', o.active_template_count,
+          'templates', o.templates
+        )
+        ORDER BY o.position
+      )
+      FROM ordered AS o
+      WHERE o.position > GREATEST(COALESCE(p_offset, 0), 0)
+        AND (p_limit IS NULL OR o.position <= GREATEST(COALESCE(p_offset, 0), 0) + p_limit)
+    ), '[]'::jsonb)
+  );
+$function$;
+
+-- =================================================================
 -- Function execute privileges (SECURITY DEFINER)
 -- =================================================================
 -- Keep this section last. The default privileges of schema public grant EXECUTE on every new
@@ -6749,6 +6962,8 @@ REVOKE ALL ON FUNCTION public.setup_assistant_diagnostics() FROM PUBLIC, anon, a
 GRANT EXECUTE ON FUNCTION public.setup_assistant_diagnostics() TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.schema_introspection_v1() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.schema_introspection_v1() TO service_role;
+REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) TO service_role;
 REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

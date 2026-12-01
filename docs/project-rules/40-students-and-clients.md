@@ -17,6 +17,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../api/_shared/student-validation.js`](../../api/_shared/student-validation.js)
 - [`../../api/_shared/student-search.js`](../../api/_shared/student-search.js)
 - [`../../api/_shared/instructor-student-scope.js`](../../api/_shared/instructor-student-scope.js)
+- [`../../api/_shared/students-roster.js`](../../api/_shared/students-roster.js)
 - [`../../src/features/students/utils/`](../../src/features/students/utils/)
 
 ## Shared helpers to reuse
@@ -31,6 +32,19 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 ## Known patterns / do not reinvent
 - **Contact rule.** A student needs their own phone unless a guardian is linked: `api/students-list` refuses with `phone_required_without_guardian`, and `api/students-bulk-create` reports the same code per row. Email is always optional. A guardian needs a first name, a valid Israeli phone (`invalid_phone` otherwise, `api/guardians`) and a relationship (`missing_guardian_phone` in the bulk import). With a guardian linked, the guardian's phone is the primary contact.
 - Student responses are composed from `students` + `client_profiles` + optional guardian data; keep the merged shape consistent.
+- **The roster list (`GET /api/students-list`) is filtered, sorted and paged in Postgres** by `public.list_students_roster` (`database/setup-sql.js`, "Students roster"), called through [`../../api/_shared/students-roster.js`](../../api/_shared/students-roster.js). The API then loads the full rows of that page only, each id list through `selectInChunks`. Add a new filter or sort order to the function, not as a JavaScript pass over every student.
+  - **Why:** the old list sent every matching id in the request URL; from about 200 students Kong refused it (414) and the page returned 500.
+  - **Rules it keeps:**
+    - only students with a client profile;
+    - status (`active` by default, `inactive`, `all`);
+    - the first tag only;
+    - search: the first term in a name, ID number, phone or email, and with several terms every term in the joined text, where an anonymized profile's ID, phone and email are hidden;
+    - the instructor's direct and group templates;
+    - the primary schedule (the earliest day from Sunday, then time);
+    - sort `schedule` (day, time, name; no template last) or `name`, with the Hebrew ICU collation; equal names by `created_at`, then id;
+    - `limit` at most 100;
+    - no `pagination` flag returns every row.
+  - **Privileges:** the function is `SECURITY INVOKER`, granted to `service_role` only (`database/function-privileges.js`). The API authorises first (membership, role, the instructor scope) and passes `p_org_id`.
 - Student writes are split between student fields and client-profile fields in [`../../api/students-list/index.js`](../../api/students-list/index.js); do not hand-merge updates in a new way.
 - Client-profile-to-student promotion must copy `org_id` from `client_profiles` into `students`; `ensureStudentForClientProfile` in [`../../api/_shared/client-profiles.js`](../../api/_shared/client-profiles.js) is the shared path and must remain tenant-safe.
 - Suspending a student from the student header or by saving the edit form as inactive must go through the shared suspend flow, so future lessons are cancelled together with the status change. Do not introduce a separate "inactive only" path in edit UI that skips lesson cancellation.

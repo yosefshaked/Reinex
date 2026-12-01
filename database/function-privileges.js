@@ -7,7 +7,8 @@
 // /rest/v1/rpc/<name> unless it is revoked from each role by name.
 //
 // The rule (docs/project-rules/00-core-rules.md, "Function privileges"): every SECURITY DEFINER
-// function in database/setup-sql.js has an entry here, by full signature, and the snapshot's last
+// function in database/setup-sql.js has an entry here, by full signature (a SECURITY INVOKER
+// function that only the API may call has one too), and the snapshot's last
 // section, "Function execute privileges", revokes it from PUBLIC, anon, authenticated, service_role
 // and app_user and grants exactly the roles listed here. No GRANT on these functions appears anywhere
 // else. `npm run lint:sql` (SQL019) and tests/function-privileges.test.js enforce it, and migration
@@ -63,6 +64,12 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     signature: 'public.schema_introspection_v1()',
     grants: ['service_role'],
     reason: 'api/org-purge/drift-check.js.',
+  },
+  // SECURITY INVOKER, managed here so only the API can call it.
+  {
+    signature: 'public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer)',
+    grants: ['service_role'],
+    reason: 'api/students-list (the list GET) after ensureMembership and the instructor scope; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
   // Finance RPCs: no caller today. They trust p_org_id and p_actor_user_id, so never the browser.
   {
@@ -334,9 +341,10 @@ export function checkFunctionPrivileges(sqlText, entries = FUNCTION_EXECUTE_GRAN
       problems.push(`SECURITY DEFINER function public.${key} has no entry in database/function-privileges.js.`);
     }
   }
+  const createdKeys = new Set(created.map((fn) => fn.key));
   for (const [key, entry] of byKey) {
-    if (!definers.has(key)) {
-      problems.push(`${entry.signature} has an entry but the snapshot does not create it as SECURITY DEFINER.`);
+    if (!createdKeys.has(key)) {
+      problems.push(`${entry.signature} has an entry but the snapshot does not create it.`);
     }
     for (const role of entry.grants) {
       if (FORBIDDEN_GRANTEES.some((forbidden) => forbidden.toLowerCase() === role.toLowerCase())) {
