@@ -31,11 +31,20 @@ test('the snapshot passes the function privileges check', () => {
   assert.deepEqual(checkFunctionPrivileges(SETUP_SQL_SCRIPT), []);
 });
 
-test('every SECURITY DEFINER signature in the snapshot has exactly one entry, and the reverse', () => {
+test('every SECURITY DEFINER signature in the snapshot has exactly one entry', () => {
   const definers = [...findSecurityDefinerFunctions(SETUP_SQL_SCRIPT)].sort();
   assert.equal(definers.length, 12);
-  assert.deepEqual(definers, [...byKey.keys()].sort());
+  for (const key of definers) {
+    assert.ok(byKey.has(key), key);
+  }
   assert.equal(byKey.size, FUNCTION_EXECUTE_GRANTS.length);
+});
+
+test('the only managed SECURITY INVOKER function is the students roster, server only', () => {
+  const definers = findSecurityDefinerFunctions(SETUP_SQL_SCRIPT);
+  const invokers = [...byKey.keys()].filter((key) => !definers.has(key));
+  assert.deepEqual(invokers, ['list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer)']);
+  assert.deepEqual(grantsOf('list_students_roster'), ['service_role']);
 });
 
 test('the removed functions are not in the snapshot and not in the matrix', () => {
@@ -81,11 +90,16 @@ test('server-only functions are granted to service_role alone; browser functions
 
 // ------------------------------------------------------------------ migration 0006
 
-test('migration 0006 applies the same roles as the matrix, for every signature', () => {
+test('migration 0006 covers every SECURITY DEFINER entry with the same roles as the matrix', () => {
+  // 0006 is applied and never edited. Functions added after it (list_students_roster) get their
+  // privileges from the snapshot's last section. A later privilege change needs a new migration and
+  // an update of this test.
   const rows = [...migration.matchAll(/\('(public\.[^']+)', '([^']*)'\)/g)]
     .map((match) => ({ signature: match[1], grants: match[2] }));
-  assert.equal(rows.length, FUNCTION_EXECUTE_GRANTS.length);
-  for (const entry of FUNCTION_EXECUTE_GRANTS) {
+  const definers = findSecurityDefinerFunctions(SETUP_SQL_SCRIPT);
+  const definerEntries = FUNCTION_EXECUTE_GRANTS.filter((entry) => definers.has(keyOfSignature(entry.signature)));
+  assert.equal(rows.length, definerEntries.length);
+  for (const entry of definerEntries) {
     const row = rows.find((candidate) => candidate.signature === entry.signature);
     assert.ok(row, `missing in 0006: ${entry.signature}`);
     assert.equal(row.grants, entry.grants.join(', '), entry.signature);

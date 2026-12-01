@@ -16,7 +16,7 @@ import {
 } from '../_shared/org-bff.js';
 import { invalidVerifyBody, otpInvalidOrExpiredBody, verifyLockdownBody } from './verify-responses.js';
 import { sendAndLogBrevoEmail } from '../_shared/email-log.js';
-import { fetchStudentIdsByInstructor } from '../_shared/instructor-student-scope.js';
+import { resolveStudentSubmissionsSubject } from '../_shared/submission-subject.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
@@ -1045,9 +1045,30 @@ async function listStudentSubmissions(context, req, { controlClient, env, orgId,
   const requestedClientProfileId = normalizeString(req?.query?.client_profile_id || req?.query?.clientProfileId);
   const limit = parseLimit(req?.query?.limit, 50, 200);
 
-  if (!UUID_PATTERN.test(requestedStudentId) && !UUID_PATTERN.test(requestedClientProfileId)) {
-    return respond(context, 400, { message: 'invalid_client_profile_or_student_id' });
+  // Whose submissions: decided before anything is read or changed. An instructor's client profile
+  // is always the authorised student's own profile (resolveStudentSubmissionsSubject).
+  const subject = await resolveStudentSubmissionsSubject(controlClient, orgId, {
+    userId,
+    canManageRoster,
+    requestedStudentId,
+    requestedClientProfileId,
+  });
+  if (!subject.ok) {
+    if (subject.status >= 500) {
+      context.log?.error?.('form-submissions failed to resolve whose submissions to list', {
+        message: subject.error?.message,
+        userId,
+      });
+      return respondFormSubmissionError(context, subject.status, subject.message, subject.error, {
+        action: subject.action,
+      });
+    }
+    if (subject.status === 400) {
+      return respond(context, 400, { message: subject.message });
+    }
+    return respond(context, 403, { message: subject.message });
   }
+  const { studentId, clientProfileId } = subject;
 
   try {
     await expirePendingOtps(controlClient, orgId, controlClient, context.log);
@@ -1059,43 +1080,6 @@ async function listStudentSubmissions(context, req, { controlClient, env, orgId,
     return respondFormSubmissionError(context, 500, 'failed_to_load_form_submissions', cleanupError, {
       action: 'expire_pending_otps_before_list',
     });
-  }
-
-  let studentId = UUID_PATTERN.test(requestedStudentId) ? requestedStudentId : '';
-  let clientProfileId = UUID_PATTERN.test(requestedClientProfileId) ? requestedClientProfileId : '';
-
-  if (studentId && !clientProfileId) {
-    const { data: student, error: studentError } = await withOrgScope(controlClient, 'students', orgId)
-      .select('id, client_profile_id')
-      .eq('id', studentId)
-      .maybeSingle();
-    if (studentError) {
-      context.log?.error?.('form-submissions failed resolving student client profile', {
-        message: studentError?.message,
-        studentId,
-      });
-      return respondFormSubmissionError(context, 500, 'failed_to_load_form_submissions', studentError, {
-        action: 'resolve_student_client_profile',
-        student_id: studentId,
-      });
-    }
-    clientProfileId = student?.client_profile_id || '';
-  }
-
-  if (!canManageRoster) {
-    const { studentIds, error: lessonError } = await fetchStudentIdsByInstructor(controlClient, userId, { orgId });
-    if (lessonError) {
-      context.log?.error?.('form-submissions failed to resolve instructor student access', {
-        message: lessonError?.message,
-        userId,
-      });
-      return respondFormSubmissionError(context, 500, 'failed_to_check_student_access', lessonError, {
-        action: 'resolve_instructor_student_access',
-      });
-    }
-    if (!studentId || !studentIds.includes(studentId)) {
-      return respond(context, 403, { message: 'forbidden' });
-    }
   }
 
   let submissionsQuery = withOrgScope(controlClient, 'form_submissions', orgId)
