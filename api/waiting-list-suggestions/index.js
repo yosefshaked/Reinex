@@ -25,7 +25,7 @@ import {
   isTemplateValidOn,
   normalizeMatchMode,
 } from '../_shared/waiting-list-matching.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 const MAX_SUGGESTIONS = 18;
 
@@ -52,7 +52,7 @@ export default async function waitingListSuggestions(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('waiting-list-suggestions missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);

@@ -207,7 +207,7 @@ npm run validate:api
 Deployment is from `main` and needs the owner's approval (`AGENTS.md`, "Hard limits").
 
 ### In CI/CD
-Not wired in. The `integrity-checks` workflow runs `lint:api`, `lint:sql`, `lint:api-responses:strict-ux`, `lint:upsert-conflicts` and `lint:error-tracking`, not this script. Adding it is a decision for after [#72](https://github.com/yosefshaked/Reinex/issues/72), once a valid tree exits 0.
+The `integrity-checks` workflow runs `lint:api`, `lint:sql`, `lint:api-responses:strict-ux`, `lint:upsert-conflicts` and `lint:error-tracking:strict`. Adding this endpoint validator is a decision for after [#72](https://github.com/yosefshaked/Reinex/issues/72), once a valid tree exits 0.
 
 ## Benefits
 

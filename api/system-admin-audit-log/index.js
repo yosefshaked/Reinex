@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   createSupabaseAdminClient,
@@ -58,7 +59,7 @@ export default async function systemAdminAuditLog(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-audit-log: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -72,7 +73,7 @@ export default async function systemAdminAuditLog(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   const q = normalizeString(req?.query?.q);
@@ -139,6 +140,6 @@ export default async function systemAdminAuditLog(context, req) {
       code: error?.code,
       userId: admin.userId,
     });
-    return respond(context, 500, { message: 'failed_to_query_audit_log' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_query_audit_log', error, orgId });
   }
 }

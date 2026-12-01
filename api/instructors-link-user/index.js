@@ -17,7 +17,7 @@ import { findAuthUserByEmail, getAuthUserById } from '../_shared/auth-users.js';
 import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
 import { deliverInvitationEmail } from '../_shared/invitation-email.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 const DEFAULT_INVITATION_TTL_DAYS = 3;
 
@@ -651,7 +651,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('instructors-link-user missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);

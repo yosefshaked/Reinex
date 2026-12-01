@@ -7,6 +7,7 @@
  * 
  * POST /api/storage-start-grace-period
  */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -30,7 +31,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log.error('storage-start-grace-period missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -71,7 +72,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -93,7 +94,7 @@ export default async function (context, req) {
     context.log.error('Failed to fetch grace period from registry', {
       message: registryError.message,
     });
-    return respond(context, 500, { message: 'failed_to_fetch_grace_period' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_grace_period', error: registryError, orgId, userId });
   }
 
   // Extract number from JSONB (stored as "30" in quotes)
@@ -103,7 +104,7 @@ export default async function (context, req) {
 
   if (isNaN(gracePeriodDays) || gracePeriodDays < 1) {
     context.log.error('Invalid grace period value', { value: registryEntry?.default_value });
-    return respond(context, 500, { message: 'invalid_grace_period_configuration' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'invalid_grace_period_configuration', orgId, userId });
   }
 
   // Calculate grace period end date
@@ -119,7 +120,7 @@ export default async function (context, req) {
 
   if (fetchError) {
     context.log.error('Failed to fetch org settings', { message: fetchError.message });
-    return respond(context, 500, { message: 'failed_to_fetch_organization_settings' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_organization_settings', error: fetchError, orgId, userId });
   }
 
   if (!orgSettings?.storage_profile?.mode) {
@@ -151,7 +152,7 @@ export default async function (context, req) {
       message: updateError.message,
       orgId,
     });
-    return respond(context, 500, { message: 'failed_to_start_grace_period' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_start_grace_period', error: updateError, orgId, userId });
   }
 
   context.log('Grace period started successfully', {

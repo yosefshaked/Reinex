@@ -42,7 +42,7 @@ import {
 import { normalizeLessonInstanceStatus } from '../_shared/lesson-instance-status.js';
 import { localDateKey, todayKey } from '../_shared/local-time.js';
 import { buildAttendanceTransitionAuditChanges } from '../_shared/attendance-audit.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
 
 
@@ -326,7 +326,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('calendar/attendance missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);

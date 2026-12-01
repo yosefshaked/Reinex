@@ -13,7 +13,7 @@ import {
 } from '../_shared/org-bff.js';
 import { logAuditEvent, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { normalizeSharedBlockContent } from '../_shared/forms-runtime.js';
 
 const SELECT_FIELDS = 'id, block_type, name, content_schema, is_active, created_by, created_at, updated_at, metadata';
@@ -164,7 +164,7 @@ export default async function formBlocks(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('form-blocks missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);

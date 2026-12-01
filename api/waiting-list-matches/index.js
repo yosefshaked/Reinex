@@ -22,7 +22,7 @@ import {
   isTemplateValidOn,
   normalizeMatchMode,
 } from '../_shared/waiting-list-matching.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 const VALID_SCOPES = new Set(['dashboard', 'template_manager']);
 
@@ -60,7 +60,7 @@ export default async function waitingListMatches(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('waiting-list-matches missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);

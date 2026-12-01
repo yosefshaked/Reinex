@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "npm run lint:api && npm run lint:api-responses:strict-ux && npm run lint:error-tracking && npm run lint:sql && npm run lint:types && vite build",
+    "build": "npm run lint:api && npm run lint:api-responses:strict-ux && npm run lint:error-tracking:strict && npm run lint:sql && npm run lint:types && vite build",
     "dep:check": "madge --circular src --ts-config jsconfig.json",
     "lint": "eslint .",
     "lint:types": "node scripts/typecheck.js",

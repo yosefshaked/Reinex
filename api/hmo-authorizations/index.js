@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -52,7 +53,7 @@ export default async function (context, req) {
   const env = readEnv(context);
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -112,7 +113,7 @@ export default async function (context, req) {
       });
     } catch (error) {
       context.log?.error?.('hmo-authorizations failed to load records', { message: error?.message, code: error?.code });
-      return respond(context, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_load_hmo_authorizations' });
+      return respondWithTracking(context, req, supabase, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_load_hmo_authorizations' }, { error, orgId, userId });
     }
   }
 
@@ -295,7 +296,7 @@ export default async function (context, req) {
     if (error?.code === '23505') {
       return respond(context, 409, { message: 'active_authorization_conflict' });
     }
-    return respond(context, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_save_hmo_authorization' });
+    return respondWithTracking(context, req, supabase, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_save_hmo_authorization' }, { error, orgId, userId });
   }
 
   return respond(context, 405, { message: 'method_not_allowed' });

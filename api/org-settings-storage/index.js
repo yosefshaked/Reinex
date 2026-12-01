@@ -7,6 +7,7 @@
  * GET: Read storage profile (all org members)
  * POST: Update storage profile (admin/owner only)
  */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -31,7 +32,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('org-settings/storage missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -74,7 +75,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -94,7 +95,7 @@ export default async function (context, req) {
         message: error.message,
         orgId,
       });
-      return respond(context, 500, { message: 'failed_to_load_storage_profile' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_storage_profile', error, orgId, userId });
     }
 
     const storageProfile = orgSettings?.storage_profile || null;
@@ -201,7 +202,7 @@ export default async function (context, req) {
         orgId,
         userId,
       });
-      return respond(context, 500, { message: 'failed_to_save_storage_profile' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_storage_profile', error: updateError, orgId, userId });
     }
 
     context.log?.info?.('org-settings/storage updated successfully', {
@@ -279,7 +280,7 @@ export default async function (context, req) {
         orgId,
         userId,
       });
-      return respond(context, 500, { message: 'failed_to_disconnect_storage' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_disconnect_storage', error: deleteError, orgId, userId });
     }
 
     context.log?.info?.('org-settings/storage disconnected successfully', {
@@ -364,7 +365,7 @@ export default async function (context, req) {
         orgId,
         userId,
       });
-      return respond(context, 500, { message: 'failed_to_reconnect_storage' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_reconnect_storage', error: updateError, orgId, userId });
     }
 
     context.log?.info?.('org-settings/storage reconnected successfully', {

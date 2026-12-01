@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { createNetworkError, createSupportAwareApiError, describeError } from '@/lib/error-support.js';
+import ErrorDetails from '@/components/ui/ErrorDetails.jsx';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -72,7 +74,7 @@ export default function LandingPage() {
     website: '', // honeypot
   });
   const [formStatus, setFormStatus] = useState('idle'); // 'idle' | 'submitting' | 'success' | 'error'
-  const [formError, setFormError] = useState('');
+  const [formError, setFormError] = useState(null);
 
   const handleFormChange = (e) => {
     const { name, value } = e.target;
@@ -82,7 +84,7 @@ export default function LandingPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFormStatus('submitting');
-    setFormError('');
+    setFormError(null);
     try {
       const response = await fetch('/api/contact-request', {
         method: 'POST',
@@ -98,17 +100,18 @@ export default function LandingPage() {
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        if (response.status === 429) {
-          setFormError('כתובת האימייל הזאת כבר שלחה בקשה לאחרונה. נחזור אליכם בהקדם.');
-        } else {
-          setFormError(data.message || 'שגיאה בשליחה. אנא נסו שוב מאוחר יותר.');
-        }
+        const details = describeError(createSupportAwareApiError(data, response.status), {
+          action: 'שליחת בקשה ליצירת קשר',
+          fallback: 'שגיאה בשליחה. אנא נסו שוב מאוחר יותר.',
+        });
+        if (response.status === 429) details.message = 'כתובת האימייל הזאת כבר שלחה בקשה לאחרונה. נחזור אליכם בהקדם.';
+        setFormError(details);
         setFormStatus('error');
         return;
       }
       setFormStatus('success');
-    } catch {
-      setFormError('שגיאה בשליחה. אנא נסו שוב מאוחר יותר.');
+    } catch (cause) {
+      setFormError(describeError(createNetworkError(cause), { action: 'שליחת בקשה ליצירת קשר' }));
       setFormStatus('error');
     }
   };
@@ -336,8 +339,12 @@ export default function LandingPage() {
                       />
                     </div>
 
-                    {formStatus === 'error' && (
-                      <p className="text-sm text-destructive">{formError}</p>
+                    {formStatus === 'error' && formError && (
+                      <div role="alert" className="text-sm text-destructive">
+                        <p>{formError.message}</p>
+                        {formError.supportCode && <p>קוד תמיכה: {formError.supportCode}</p>}
+                        <ErrorDetails details={formError} />
+                      </div>
                     )}
 
                     <Button

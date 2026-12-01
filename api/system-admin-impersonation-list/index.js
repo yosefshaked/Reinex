@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   createSupabaseAdminClient,
@@ -33,7 +34,7 @@ export default async function adminImpersonationList(context, req) {
   const env = readEnv(context);
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -46,7 +47,7 @@ export default async function adminImpersonationList(context, req) {
   try {
     await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   const query = req?.query || {};
@@ -75,17 +76,17 @@ export default async function adminImpersonationList(context, req) {
     const { data, error } = await q;
     if (error) {
       if (String(error.code) === '42P01') {
-        return respond(context, 501, {
+        return respondWithTracking(context, req, supabase, 501, {
           message: 'impersonation_table_missing',
           hint: 'Run the SSOT setup script at database/setup-sql.js against your database',
-        });
+        }, { error });
       }
       throw error;
     }
     sessions = Array.isArray(data) ? data : [];
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-list: query failed', { message: error?.message });
-    return respond(context, 500, { message: 'list_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'list_failed', error });
   }
 
   const activeCount = sessions.filter((s) => s.status === 'active').length;

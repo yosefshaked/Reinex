@@ -120,7 +120,7 @@ export default async function lessonTemplateOverrides(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('lesson-template-overrides missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -162,7 +162,7 @@ export default async function lessonTemplateOverrides(context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -190,7 +190,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: error.message,
         templateId,
       });
-      return respond(context, 500, { message: 'failed_to_load_template_overrides' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_template_overrides', error, orgId, userId });
     }
 
     return respond(context, 200, Array.isArray(data) ? data : []);
@@ -264,7 +264,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: existingTemplateError.message,
         templateId,
       });
-      return respond(context, 500, { message: 'failed_to_create_template_override' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_template_override', error: existingTemplateError, orgId, userId });
     }
 
     if (!existingTemplate) {
@@ -306,7 +306,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: error.message,
         templateId,
       });
-      return respond(context, 500, { message: 'failed_to_create_template_override' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_template_override', error, orgId, userId });
     }
 
     try {
@@ -359,7 +359,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: existingOverrideError.message,
         overrideId,
       });
-      return respond(context, 500, { message: 'failed_to_delete_template_override' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_template_override', error: existingOverrideError, orgId, userId });
     }
 
     if (!existingOverride) {
@@ -375,7 +375,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: error.message,
         overrideId,
       });
-      return respond(context, 500, { message: 'failed_to_delete_template_override' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_template_override', error, orgId, userId });
     }
 
     try {

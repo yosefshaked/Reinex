@@ -1,129 +1,119 @@
 #!/usr/bin/env node
-/**
- * validate-error-tracking.js
- *
- * Flags internal (5xx) failures that are returned with a bare
- * `respond(context, 5xx, ...)` instead of being routed through the
- * error-tracking helper (error-events.js). Tracked responses persist a row to
- * the `error_events` table and return a support code to the user; bare ones do
- * neither.
- *
- * Tracked forms (NOT flagged):
- *   - respondTracked(context, status, ...)
- *   - respondTrackedError(context, req, supabase, { status, ... })
- *   - a local wrapper named respond<Name>Error(context, status, ...) that
- *     delegates to one of the above.
- *
- * Why only 5xx: 4xx responses (validation, auth, not-found, conflict, invariant
- * violations) are expected and user-actionable — tracking them would only add
- * low-value noise to error_events. See severityForStatus() in error-events.js.
- *
- * Mode: WARN by default — it reports findings across the whole API surface but
- * always exits 0, so the build is never blocked while the backlog is migrated.
- * Pass --strict to exit non-zero when any finding is present (for opt-in CI
- * gating once the project is clean).
- *
- * Escape hatch: a genuine 5xx that cannot be tracked (e.g. raised before the
- * supabase client exists) may opt out with a `tracked-error-exempt` comment on
- * the same line or the line immediately above.
- */
+// Inspect response sinks, including forwarding through local helpers. An unknown
+// status is potentially a 5xx until the endpoint routes it through tracking.
 import fs from 'node:fs';
 import path from 'node:path';
+import process from 'node:process';
+import ts from 'typescript';
 
-const root = process.cwd();
-const API_DIR = path.join(root, 'api');
-const STRICT = process.argv.includes('--strict');
+const args = process.argv.slice(2);
+const dir = path.resolve(args.includes('--dir') ? args[args.indexOf('--dir') + 1] : 'api');
+const findings = [];
 
-const EXEMPT_MARKER = 'tracked-error-exempt';
-
-// Skip dependencies and test files; everything else under api/ is scanned.
-const SKIP_DIR = /(^|\/)node_modules(\/|$)/;
-const SKIP_FILE = /\.test\.js$/i;
-
-function readRelative(absolutePath) {
-  return path.relative(root, absolutePath).replaceAll('\\', '/');
+function filesIn(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const file = path.join(directory, entry.name);
+    if (entry.name === 'node_modules') return [];
+    if (entry.isDirectory()) return filesIn(file);
+    return /\.[cm]?js$/.test(entry.name) && !/\.test\.[cm]?js$/.test(entry.name) ? [file] : [];
+  });
 }
 
-function walkJsFiles(dirPath) {
-  const out = [];
-  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
-    const nextPath = path.join(dirPath, entry.name);
-    if (SKIP_DIR.test(readRelative(nextPath))) continue;
-    if (entry.isDirectory()) {
-      out.push(...walkJsFiles(nextPath));
-    } else if (entry.isFile() && entry.name.endsWith('.js') && !SKIP_FILE.test(entry.name)) {
-      out.push(nextPath);
+function inspect(file) {
+  const relative = path.relative(dir, file).replaceAll('\\', '/');
+  const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const calls = [];
+  const assignments = [];
+  const wrappers = [];
+  const trackers = new Set();
+  const declarations = new Map();
+  const responders = new Set(['respond', 'jsonResponse']);
+  const sharedTracker = relative === '_shared/error-events.js';
+  function visit(node) {
+    if (ts.isCallExpression(node)) calls.push(node);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) assignments.push(node);
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const name = node.name.getText(source);
+      const initializers = declarations.get(name) ?? [];
+      initializers.push(node.initializer);
+      declarations.set(name, initializers);
+    }
+    if (ts.isImportSpecifier(node) && node.propertyName?.text === 'respond') responders.add(node.name.text);
+    if (ts.isImportDeclaration(node) && node.moduleSpecifier.text.endsWith('/error-events.js')) {
+      for (const spec of node.importClause?.namedBindings?.elements ?? []) {
+        if (['respondTracked', 'respondTrackedError', 'respondWithTracking'].includes((spec.propertyName ?? spec.name).text)) {
+          trackers.add(spec.name.text);
+        }
+      }
+    }
+    if (ts.isFunctionLike(node)) {
+      const name = node.name?.getText(source) ?? node.parent?.name?.getText(source);
+      if (!sharedTracker && /^respond\w*Error$/.test(name)) wrappers.push(node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  function report(node, reason) {
+    const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+    findings.push(relative + ':' + (line + 1) + ' ' + reason);
+  }
+  function enclosingFunction(node) {
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (ts.isFunctionLike(parent)) return parent;
+    }
+    return null;
+  }
+  function safeStatus(node, seen = new Set()) {
+    if (!node || seen.has(node)) return false;
+    const next = new Set(seen).add(node);
+    if (ts.isNumericLiteral(node)) return Number(node.text) < 500;
+    if (ts.isParenthesizedExpression(node)) return safeStatus(node.expression, next);
+    if (ts.isConditionalExpression(node)) return safeStatus(node.whenTrue, next) && safeStatus(node.whenFalse, next);
+    if (!ts.isIdentifier(node)) return false;
+    const fn = enclosingFunction(node);
+    const index = fn?.parameters.findIndex(param => param.name.getText(source) === node.text) ?? -1;
+    if (index >= 0 && fn.name) {
+      const callers = calls.filter(call => call.expression.getText(source) === fn.name.getText(source));
+      return callers.length > 0 && callers.every(call => safeStatus(call.arguments[index], next));
+    }
+    return safeStatus(constInitializer(node), next);
+  }
+  function constInitializer(identifier) {
+    const matches = (declarations.get(identifier.text) ?? []).filter(init =>
+      enclosingFunction(init) === enclosingFunction(identifier));
+    if (matches.length === 1 && (matches[0].parent.parent.flags & ts.NodeFlags.Const)) return matches[0];
+    return null;
+  }
+  for (const diagnostic of source.parseDiagnostics) {
+    findings.push(relative + ': ' + ts.flattenDiagnosticMessageText(diagnostic.messageText, ' '));
+  }
+  for (const fn of wrappers) {
+    if (!calls.some(call => enclosingFunction(call) === fn && trackers.has(call.expression.getText(source)))) {
+      report(fn, 'error wrapper must delegate to an imported tracking helper');
     }
   }
-  return out;
-}
-
-function lineNumberAt(text, index) {
-  return text.slice(0, index).split('\n').length;
-}
-
-// Matches a bare plain `respond(context, 5xx` call. The negative lookbehind on a
-// word character means it does NOT match `respondTracked(` / `respondTrackedError(`
-// / `respond<Name>Error(` — those have letters between `respond` and `(`.
-const BARE_5XX_PATTERN = /(?<![A-Za-z0-9_])respond\(\s*context\s*,\s*(5\d\d)\b/g;
-
-function lineHasExemption(allLines, lineNo) {
-  const current = allLines[lineNo - 1] || '';
-  const previous = allLines[lineNo - 2] || '';
-  return current.includes(EXEMPT_MARKER) || previous.includes(EXEMPT_MARKER);
-}
-
-function collectFindings() {
-  const findings = [];
-  for (const file of walkJsFiles(API_DIR)) {
-    const text = fs.readFileSync(file, 'utf8');
-    const allLines = text.split('\n');
-    const relativePath = readRelative(file);
-
-    let match;
-    BARE_5XX_PATTERN.lastIndex = 0;
-    while ((match = BARE_5XX_PATTERN.exec(text)) !== null) {
-      const line = lineNumberAt(text, match.index);
-      if (lineHasExemption(allLines, line)) continue;
-      findings.push({ file: relativePath, line, status: match[1] });
+  for (const call of calls) {
+    if (!responders.has(call.expression.getText(source))) continue;
+    const fn = enclosingFunction(call)?.name?.getText(source);
+    if (sharedTracker && ['respondWithTracking', 'respondTracked', 'sendTrackedError'].includes(fn)) continue;
+    if (!safeStatus(call.arguments[1])) report(call, 'route potential 5xx through the tracking helper');
+  }
+  for (const assignment of assignments) {
+    const target = assignment.left.getText(source);
+    if (!/^(?:context|ctx)\.res(?:\.status)?$/.test(target)) continue;
+    if (relative === '_shared/org-bff.js' && enclosingFunction(assignment)?.name?.text === 'respond') continue;
+    let value = assignment.right;
+    if (!target.endsWith('.status')) {
+      if (ts.isIdentifier(value)) value = constInitializer(value);
+      const property = value && ts.isObjectLiteralExpression(value)
+        && [...value.properties].reverse().find(prop => ts.isSpreadAssignment(prop) || prop.name?.getText(source) === 'status');
+      value = property && (property.initializer ?? property.name);
     }
-  }
-  return findings;
-}
-
-const findings = collectFindings();
-
-if (findings.length === 0) {
-  console.log('Error-tracking validation passed — no untracked 5xx responses found.');
-  process.exit(0);
-}
-
-const byFile = new Map();
-for (const f of findings) {
-  if (!byFile.has(f.file)) byFile.set(f.file, []);
-  byFile.get(f.file).push(f);
-}
-
-const label = STRICT ? 'Error-tracking validation FAILED' : 'Error-tracking warnings';
-console.warn(
-  `${label}: ${findings.length} untracked 5xx response(s) in ${byFile.size} file(s).`,
-);
-console.warn(
-  'These return an internal error without a support code. Route them through a tracked helper '
-    + '(respondTracked / respondTrackedError / respond<Name>Error), or add a '
-    + `"${EXEMPT_MARKER}" comment if tracking is impossible at that point.\n`,
-);
-
-for (const [file, items] of [...byFile.entries()].sort()) {
-  console.warn(`  ${file}`);
-  for (const item of items.sort((a, b) => a.line - b.line)) {
-    console.warn(`    :${item.line}  respond(context, ${item.status}, ...)`);
+    if (!safeStatus(value)) report(assignment, 'direct response can bypass error tracking');
   }
 }
 
-if (STRICT) {
-  process.exit(1);
-}
-
-console.warn('\n(warn-only mode — build not blocked. Run with --strict to enforce.)');
-process.exit(0);
+for (const file of filesIn(dir)) inspect(file);
+for (const finding of findings) console.error(finding);
+console.log('Error tracking: ' + findings.length + ' finding(s)');
+if (args.includes('--strict') && findings.length) process.exitCode = 1;

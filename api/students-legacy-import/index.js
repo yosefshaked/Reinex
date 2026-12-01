@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { dateKeyFromCalendarDate, dateKeyFromUtcCalendarDate } from '../_shared/local-time.js';
 import { Buffer } from 'node:buffer';
 import { resolveBearerAuthorization } from '../_shared/http.js';
@@ -198,7 +199,7 @@ export default async function legacyImport(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('legacy-import missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -243,7 +244,7 @@ export default async function legacyImport(context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -258,7 +259,7 @@ export default async function legacyImport(context, req) {
 
   if (settingsError) {
     context.log?.error?.('legacy-import failed to load org settings', { message: settingsError.message });
-    return respond(context, 500, { message: 'failed_to_load_settings' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_settings', error: settingsError, orgId, userId });
   }
 
   const permissions = parsePermissions(orgSettings?.permissions);
@@ -271,7 +272,7 @@ export default async function legacyImport(context, req) {
 
   if (studentError) {
     context.log?.error?.('legacy-import failed to load student', { message: studentError.message });
-    return respond(context, 500, { message: 'failed_to_load_student' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_student', error: studentError, orgId, userId });
   }
 
   if (!studentRecord) {
@@ -290,7 +291,7 @@ export default async function legacyImport(context, req) {
 
   if (legacyCheckError) {
     context.log?.error?.('legacy-import failed to check existing legacy records', { message: legacyCheckError.message });
-    return respond(context, 500, { message: 'failed_to_check_legacy_records' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_check_legacy_records', error: legacyCheckError, orgId, userId });
   }
 
   if (!canReupload && legacyCount && legacyCount > 0) {
@@ -462,14 +463,14 @@ export default async function legacyImport(context, req) {
 
   if (deleteError) {
     context.log?.error?.('legacy-import failed to delete existing legacy rows', { message: deleteError.message });
-    return respond(context, 500, { message: 'failed_to_clear_legacy_records' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_clear_legacy_records', error: deleteError, orgId, userId });
   }
 
   const { error: insertError } = await withOrgScope(supabase, 'SessionRecords', orgId).insert(records);
 
   if (insertError) {
     context.log?.error?.('legacy-import failed to insert legacy rows', { message: insertError.message });
-    return respond(context, 500, { message: 'failed_to_insert_legacy_records' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_insert_legacy_records', error: insertError, orgId, userId });
   }
 
   return respond(context, 201, { imported: records.length, replaced, can_reupload: canReupload });

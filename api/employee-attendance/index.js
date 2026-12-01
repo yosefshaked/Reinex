@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -52,7 +53,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('employee-attendance missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -93,7 +94,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -123,7 +124,7 @@ export default async function (context, req) {
       if (employeeResult.error === 'employee_not_found') return respond(context, 404, { message: 'employee_not_found' });
       if (employeeResult.error === 'forbidden') return respond(context, 403, { message: 'forbidden' });
       context.log?.error?.('employee-attendance failed to resolve employee', { employeeId, message: employeeResult.error.message });
-      return respond(context, 500, { message: 'failed_to_load_employee' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employee', error: employeeResult.error, orgId, userId });
     }
 
     const employee = employeeResult.employee;
@@ -138,7 +139,7 @@ export default async function (context, req) {
       ]);
     } catch (loadError) {
       context.log?.error?.('employee-attendance failed to load the month', { employeeId: employee.id, message: loadError?.message });
-      return respond(context, 500, { message: 'failed_to_load_attendance' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_attendance', error: loadError, orgId, userId });
     }
     const lessonDays = Array.from(summarizeLessonsByDate(lessons).entries())
       .map(([date, day]) => ({
@@ -193,7 +194,7 @@ export default async function (context, req) {
     }
     if (targetEmployee.error) {
       context.log?.error?.('employee-attendance failed to resolve employee', { employeeId, message: targetEmployee.error?.message });
-      return respond(context, 500, { message: 'failed_to_load_employee' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employee', error: targetEmployee.error, orgId, userId });
     }
 
     const conflict = await assertNoLeaveForAttendance(supabase, orgId, {
@@ -230,7 +231,7 @@ export default async function (context, req) {
           return respond(context, 409, { message: 'attendance_record_exists' });
         }
         context.log?.error?.('employee-attendance failed to create record', { message: error.message });
-        return respond(context, 500, { message: 'failed_to_create_attendance_record' });
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_attendance_record', error, orgId, userId });
       }
 
       return respond(context, 201, data);
@@ -252,7 +253,7 @@ export default async function (context, req) {
 
     if (error) {
       context.log?.error?.('employee-attendance failed to update record', { message: error.message });
-      return respond(context, 500, { message: 'failed_to_update_attendance_record' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_attendance_record', error, orgId, userId });
     }
     if (!data) {
       return respond(context, 404, { message: 'attendance_record_not_found' });
@@ -280,7 +281,7 @@ export default async function (context, req) {
     const { data, error } = await query.select('id').maybeSingle();
     if (error) {
       context.log?.error?.('employee-attendance failed to delete record', { message: error.message });
-      return respond(context, 500, { message: 'failed_to_delete_attendance_record' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_attendance_record', error, orgId, userId });
     }
     if (!data) {
       return respond(context, 404, { message: 'attendance_record_not_found' });

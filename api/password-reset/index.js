@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { normalizeString, readEnv, respond } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
@@ -21,7 +22,7 @@ export default async function passwordReset(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('password-reset missing supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   let body = {};
@@ -54,7 +55,7 @@ export default async function passwordReset(context, req) {
       email,
       message: error?.message,
     });
-    return respond(context, 502, { message: 'failed_to_send_password_reset' });
+    return respondTrackedError(context, req, supabase, { status: 502, message: 'failed_to_send_password_reset', error });
   }
 
   return respond(context, 200, { message: 'password_reset_requested' });

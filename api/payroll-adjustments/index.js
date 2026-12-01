@@ -1,5 +1,6 @@
 // @ts-check
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -33,7 +34,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -68,7 +69,7 @@ export default async function (context, req) {
     role = await ensureMembership(supabase, orgId, userId);
   } catch (membershipError) {
     context.log?.error?.('payroll-adjustments failed to verify membership', { message: membershipError?.message });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
   if (!role) {
     return respond(context, 403, { message: 'forbidden' });
@@ -123,7 +124,7 @@ export default async function (context, req) {
     }
     if (targetEmployee.error) {
       context.log?.error?.('payroll-adjustments failed to resolve employee', { employeeId, message: targetEmployee.error?.message });
-      return respond(context, 500, { message: 'failed_to_load_employee' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employee', error: targetEmployee.error, orgId, userId });
     }
 
     const idempotencyKey = normalizeString(body?.idempotency_key) || null;
@@ -162,7 +163,7 @@ export default async function (context, req) {
 
       if (error) {
         context.log?.error?.('payroll-adjustments failed to create correction', { message: error.message });
-        return respond(context, 500, { message: 'failed_to_create_adjustment' });
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_adjustment', error, orgId, userId });
       }
 
       return respond(context, 201, data);
@@ -181,7 +182,7 @@ export default async function (context, req) {
 
     if (error) {
       context.log?.error?.('payroll-adjustments failed to update correction', { message: error.message });
-      return respond(context, 500, { message: 'failed_to_update_adjustment' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_adjustment', error, orgId, userId });
     }
     if (!data) {
       return respond(context, 404, { message: 'adjustment_not_found' });
@@ -204,7 +205,7 @@ export default async function (context, req) {
 
     if (error) {
       context.log?.error?.('payroll-adjustments failed to delete correction', { message: error.message });
-      return respond(context, 500, { message: 'failed_to_delete_adjustment' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_adjustment', error, orgId, userId });
     }
     if (!data) {
       return respond(context, 404, { message: 'adjustment_not_found' });
