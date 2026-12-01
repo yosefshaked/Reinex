@@ -1,5 +1,6 @@
+import { respondWithTracking } from '../_shared/error-events.js';
 import { isSystemAdminMfaBypassAllowed, respond, readEnv } from '../_shared/org-bff.js';
-import { readSupabasePublicConfig } from '../_shared/supabase-admin.js';
+import { getSupabaseAdminClient, readSupabasePublicConfig } from '../_shared/supabase-admin.js';
 
 function maskForLog(value) {
   if (!value) return '';
@@ -18,7 +19,7 @@ function readFirstNonEmpty(env, keys) {
   return '';
 }
 
-export default async function (context) {
+export default async function (context, req) {
   const env = readEnv(context);
 
   try {
@@ -33,7 +34,7 @@ export default async function (context) {
         hasViteAppSupabaseUrl: Boolean(env.VITE_APP_SUPABASE_URL),
         hasViteSupabaseUrl: Boolean(env.VITE_SUPABASE_URL),
       });
-      return respond(context, 500, { error: 'server_misconfigured' }, { 'Cache-Control': 'no-store' });
+      return respondWithTracking(context, req, null, 500, { error: 'server_misconfigured' }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     if (!anonKey) {
@@ -43,7 +44,9 @@ export default async function (context) {
         hasViteAppSupabaseAnonKey: Boolean(env.VITE_APP_SUPABASE_ANON_KEY),
         hasViteSupabaseAnonKey: Boolean(env.VITE_SUPABASE_ANON_KEY),
       });
-      return respond(context, 500, { error: 'server_misconfigured' }, { 'Cache-Control': 'no-store' });
+      return respondWithTracking(context, req, getSupabaseAdminClient(env), 500, { error: 'server_misconfigured' }, {
+        error: 'missing_public_key', headers: { 'Cache-Control': 'no-store' },
+      });
     }
 
     context.log?.info?.('Issued base app config.', {
@@ -86,6 +89,6 @@ export default async function (context) {
     context.log?.error?.('Unhandled configuration error.', {
       message: error?.message,
     });
-    return respond(context, 500, { error: 'server_error' }, { 'Cache-Control': 'no-store' });
+    return respondWithTracking(context, req, null, 500, { error: 'server_error' }, { error, headers: { 'Cache-Control': 'no-store' } });
   }
 }

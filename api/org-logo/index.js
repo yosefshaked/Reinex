@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -17,7 +18,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('org-logo missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -68,7 +69,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   // GET: Anyone in the org can fetch the logo
@@ -81,7 +82,7 @@ export default async function (context, req) {
 
     if (error) {
       context.log?.error?.('org-logo failed to load logo_url', { message: error.message });
-      return respond(context, 500, { message: 'failed_to_load_logo' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_logo', error, orgId, userId });
     }
 
     let permissions = orgSettings?.permissions;
@@ -113,7 +114,7 @@ export default async function (context, req) {
 
   if (permError) {
     context.log?.error?.('org-logo failed to load permissions', { message: permError.message });
-    return respond(context, 500, { message: 'failed_to_load_permissions' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_permissions', error: permError, orgId, userId });
   }
 
   const permissions = typeof orgSettings?.permissions === 'string'
@@ -146,7 +147,7 @@ export default async function (context, req) {
 
     if (updateError) {
       context.log?.error?.('org-logo failed to save logo_url', { message: updateError.message });
-      return respond(context, 500, { message: 'failed_to_save_logo' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_logo', error: updateError, orgId, userId });
     }
 
     // Audit log
@@ -175,7 +176,7 @@ export default async function (context, req) {
 
     if (deleteError) {
       context.log?.error?.('org-logo failed to delete logo_url', { message: deleteError.message });
-      return respond(context, 500, { message: 'failed_to_delete_logo' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_logo', error: deleteError, orgId, userId });
     }
 
     // Audit log

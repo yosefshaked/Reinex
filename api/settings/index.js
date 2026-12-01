@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -396,7 +397,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('settings missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
@@ -432,7 +433,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -478,7 +479,7 @@ export default async function (context, req) {
       if (error) {
         context.log?.error?.('settings fetch failed', { message: error.message });
         const mapped = await mapSettingsError(context, supabase, error, 'failed_to_fetch_settings');
-        return respond(context, mapped.status, mapped.body);
+        return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
       }
       data = plainRows || [];
     }
@@ -504,7 +505,7 @@ export default async function (context, req) {
       } catch (datedError) {
         context.log?.error?.('settings fetch of dated settings failed', { message: datedError?.message });
         const mapped = await mapSettingsError(context, supabase, datedError, 'failed_to_fetch_settings');
-        return respond(context, mapped.status, mapped.body);
+        return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: datedError, orgId, userId });
       }
     }
     for (const key of datedKeys) {
@@ -568,7 +569,7 @@ export default async function (context, req) {
           sessionFormResult.supabaseError,
           'failed_to_load_session_form_config',
         );
-        return respond(context, mapped.status, mapped.body);
+        return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: sessionFormResult.error, orgId, userId });
       }
       if (sessionFormResult.error !== 'invalid_session_form_config') {
         context.log?.error?.('settings failed to prepare session form config', {
@@ -579,7 +580,7 @@ export default async function (context, req) {
       const message = sessionFormResult.error === 'invalid_session_form_config'
         ? 'invalid session form config'
         : 'failed_to_load_session_form_config';
-      return respond(context, status, { message });
+      return respondWithTracking(context, req, supabase, status, { message }, { error: sessionFormResult.error, orgId, userId });
     }
 
     payload = sessionFormResult.entries;
@@ -643,14 +644,14 @@ export default async function (context, req) {
     if (error) {
       context.log?.error?.('settings upsert failed', { message: error.message });
       const mapped = await mapSettingsError(context, supabase, error, 'failed_to_update_settings');
-      return respond(context, mapped.status, mapped.body);
+      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
     }
 
     const { error: datedError } = await saveDatedSettingVersions(supabase, orgId, datedVersions, userId);
     if (datedError) {
       context.log?.error?.('settings dated version upsert failed', { message: datedError.message });
       const mapped = await mapSettingsError(context, supabase, datedError, 'failed_to_update_settings');
-      return respond(context, mapped.status, mapped.body);
+      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: datedError, orgId, userId });
     }
 
     // Audit log
@@ -705,7 +706,7 @@ export default async function (context, req) {
     if (existingError) {
       context.log?.error?.('settings lookup failed before update', { message: existingError.message });
       const mapped = await mapSettingsError(context, supabase, existingError, 'failed_to_update_settings');
-      return respond(context, mapped.status, mapped.body);
+      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: existingError, orgId, userId });
     }
 
     const existingMap = new Map();
@@ -736,7 +737,7 @@ export default async function (context, req) {
           sessionFormResult.supabaseError,
           'failed_to_load_session_form_config',
         );
-        return respond(context, mapped.status, mapped.body);
+        return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: sessionFormResult.error, orgId, userId });
       }
       if (sessionFormResult.error !== 'invalid_session_form_config') {
         context.log?.error?.('settings failed to prepare session form config', {
@@ -747,7 +748,7 @@ export default async function (context, req) {
       const message = sessionFormResult.error === 'invalid_session_form_config'
         ? 'invalid session form config'
         : 'failed_to_load_session_form_config';
-      return respond(context, status, { message });
+      return respondWithTracking(context, req, supabase, status, { message }, { error: sessionFormResult.error, orgId, userId });
     }
 
     payload = sessionFormResult.entries;
@@ -805,14 +806,14 @@ export default async function (context, req) {
     if (error) {
       context.log?.error?.('settings update failed', { message: error.message });
       const mapped = await mapSettingsError(context, supabase, error, 'failed_to_update_settings');
-      return respond(context, mapped.status, mapped.body);
+      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
     }
 
     const { error: datedError } = await saveDatedSettingVersions(supabase, orgId, datedVersions, userId);
     if (datedError) {
       context.log?.error?.('settings dated version update failed', { message: datedError.message });
       const mapped = await mapSettingsError(context, supabase, datedError, 'failed_to_update_settings');
-      return respond(context, mapped.status, mapped.body);
+      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: datedError, orgId, userId });
     }
 
     // Audit log
@@ -846,7 +847,7 @@ export default async function (context, req) {
     const cancelled = await cancelDatedSettingVersion(supabase, orgId, { key: cancelKey, effectiveDate: cancelDate, today: todayKey() });
     if (cancelled.error) {
       if (cancelled.cause) context.log?.error?.('settings cancel version failed', { message: cancelled.cause.message });
-      return respond(context, cancelled.status || 400, { message: cancelled.error });
+      return respondWithTracking(context, req, supabase, cancelled.status || 400, { message: cancelled.error }, { error: cancelled.error, orgId, userId });
     }
     await logAuditEvent(supabase, {
       orgId,
@@ -885,7 +886,7 @@ export default async function (context, req) {
     if (error) {
       context.log?.error?.('settings delete failed', { message: error.message });
       const mapped = await mapSettingsError(context, supabase, error, 'failed_to_delete_settings');
-      return respond(context, mapped.status, mapped.body);
+      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
     }
 
     if (!data || !data.length) {

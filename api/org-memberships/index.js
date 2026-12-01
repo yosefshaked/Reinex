@@ -5,7 +5,7 @@ import { readEnv, respond as _respond, isAdminRole } from '../_shared/org-bff.js
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { getAuthUserById } from '../_shared/auth-users.js';
 import { splitDisplayName } from '../_shared/account-profile.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 function getAdminClient(context) {
   const cfg = readSupabaseAdminConfig(readEnv(context));
   if (!cfg.supabaseUrl || !cfg.serviceRoleKey) return { client: null, error: new Error('missing_admin_credentials') };
@@ -275,7 +275,9 @@ async function handlePatch(context, req, supabase, membershipId){
 
 export default async function orgMemberships(context, req){
   const { client: supabase, error } = getAdminClient(context);
-  if (!supabase || error){ respond(context,500,{message:'server_misconfigured'}); return; }
+  if (!supabase || error) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'server_misconfigured', error, headers: { 'Cache-Control': 'no-store' } });
+  }
   attachErrorTracking(context, req, supabase, { metadata: { endpoint: 'org-memberships' } });
   const method = String(req.method||'GET').toUpperCase();
   const segments = parseSegments(context);

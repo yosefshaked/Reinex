@@ -7,7 +7,7 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import { findAuthUserByEmail } from '../_shared/auth-users.js';
 import { buildPublicAppHashRouteUrl, normalizeAbsoluteRedirectUrl } from '../_shared/public-app-url.js';
 import { deliverInvitationEmail } from '../_shared/invitation-email.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 const STATUS_PENDING = 'pending';
 const STATUS_ACCEPTED = 'accepted';
@@ -1473,8 +1473,7 @@ export default async function (context, req) {
   const { client: supabase, error } = getAdminClient(context);
   if (!supabase || error) {
     context.log?.error?.('invitations missing admin credentials');
-    respond(context, 500, { message: 'server_misconfigured' });
-    return;
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'server_misconfigured', headers: { 'Cache-Control': 'no-store' } });
   }
 
   attachErrorTracking(context, req, supabase, { metadata: { endpoint: 'invitations' } });
