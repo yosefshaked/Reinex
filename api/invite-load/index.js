@@ -24,7 +24,7 @@ import {
   resolvePublicFormState,
   resolveSchemaWithSharedBlocks,
 } from '../_shared/forms-runtime.js';
-import { attachErrorTracking } from '../_shared/error-events.js';
+import { attachErrorTracking, respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { loadInviteRoutingAny } from '../_shared/form-routing.js';
 
 const SUPPORTED_CATEGORIES = new Set(['waiting_list_intake', 'required_form']);
@@ -246,7 +246,7 @@ export default async function inviteLoad(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('invite-load missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const inviteToken = normalizeUuid(req?.query?.invite || req?.query?.invite_token);
@@ -261,7 +261,7 @@ export default async function inviteLoad(context, req) {
     routingRow = await loadInviteRoutingAny(controlClient, inviteToken);
   } catch (error) {
     context.log?.error?.('invite-load failed to load routing row', { message: error?.message, inviteToken });
-    return respond(context, 500, { message: 'failed_to_load_invite' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_invite', error });
   }
 
   if (!routingRow?.org_id) return respond(context, 404, { message: 'invite_not_found' });
@@ -295,7 +295,7 @@ export default async function inviteLoad(context, req) {
 
   if (submissionError) {
     context.log?.error?.('invite-load failed to load submission', { message: submissionError?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_load_invite' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_invite', error: submissionError, orgId });
   }
   if (!submission) return respond(context, 404, { message: 'invite_not_found' });
 
@@ -319,7 +319,7 @@ export default async function inviteLoad(context, req) {
     const status = (result.error === 'form_not_found' || result.error === 'invite_not_found') ? 404
       : (result.error === 'invite_already_completed' || result.error === 'form_not_published' || result.error === 'form_unavailable') ? 409
       : 500;
-    return respond(context, status, { message: result.error });
+    return respondWithTracking(context, req, controlClient, status, { message: result.error }, { error: result.error, orgId });
   }
 
   return respond(context, 200, result.data);

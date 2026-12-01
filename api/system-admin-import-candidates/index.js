@@ -9,7 +9,7 @@ import {
   ensureSystemAdmin,
 } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
-import { respondTrackedError } from '../_shared/error-events.js';
+import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
 
 const MAX_CANDIDATES_TO_LIST = 500;
 const MAX_SELECTED_DELETE = 500;
@@ -126,7 +126,7 @@ export default async function systemAdminImportCandidates(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-import-candidates: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -140,7 +140,7 @@ export default async function systemAdminImportCandidates(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   const body = method === 'POST' ? parseRequestBody(req) : {};

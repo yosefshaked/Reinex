@@ -14,14 +14,14 @@ import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { respondTrackedError } from '../_shared/error-events.js';
 
-export default async function (context) {
+export default async function (context, req) {
   context.log('storage-cleanup-expired: job started');
 
   const env = readEnv(context);
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log.error('storage-cleanup-expired missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
@@ -36,7 +36,7 @@ export default async function (context) {
 
     if (fetchError) {
       context.log.error('Failed to fetch expired orgs', { message: fetchError.message });
-      return respond(context, 500, { message: 'failed_to_fetch_expired_orgs' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_expired_orgs', error: fetchError });
     }
 
     if (!expiredOrgs || expiredOrgs.length === 0) {

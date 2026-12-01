@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -53,7 +54,7 @@ export default async function (context, req) {
   const env = readEnv(context);
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
@@ -86,7 +87,7 @@ export default async function (context, req) {
     role = await ensureMembership(supabase, orgId, authResult.data.user.id);
   } catch (membershipError) {
     context.log?.error?.('settings-medical-providers: failed to verify membership', { message: membershipError?.message });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
   }
 
   if (!role) {
@@ -98,7 +99,7 @@ export default async function (context, req) {
       return await respondWithProviders(context, supabase, orgId);
     } catch (error) {
       context.log?.error?.('settings-medical-providers: failed to load providers', { message: error?.message, code: error?.code });
-      return respond(context, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_load_providers' });
+      return respondWithTracking(context, req, supabase, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_load_providers' }, { error, orgId });
     }
   }
 
@@ -331,6 +332,6 @@ export default async function (context, req) {
     return respond(context, 400, { message: 'invalid_entity' });
   } catch (error) {
     context.log?.error?.('settings-medical-providers: request failed', { message: error?.message, code: error?.code });
-    return respond(context, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_manage_providers' });
+    return respondWithTracking(context, req, supabase, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_manage_providers' }, { error, orgId });
   }
 }

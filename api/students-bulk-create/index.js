@@ -1,5 +1,6 @@
 // @ts-check
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -151,7 +152,7 @@ export default async function handler(context, req) {
 
   if (!supabaseAdminConfig.supabaseUrl || !supabaseAdminConfig.serviceRoleKey) {
     context.log?.error?.('students-bulk-create missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(supabaseAdminConfig);
@@ -182,7 +183,7 @@ export default async function handler(context, req) {
     role = await ensureMembership(supabase, orgId, userId);
   } catch (membershipError) {
     context.log?.error?.('students-bulk-create failed to verify membership', { message: membershipError?.message, orgId, userId });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -478,7 +479,7 @@ export default async function handler(context, req) {
 
     if (profileLookupError) {
       context.log?.error?.('students-bulk-create failed to check existing identity numbers', { message: profileLookupError.message, orgId });
-      return respond(context, 500, { message: 'failed_to_validate_identity_numbers' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_validate_identity_numbers', error: profileLookupError, orgId, userId });
     }
 
     for (const row of existingProfiles || []) {
@@ -513,7 +514,7 @@ export default async function handler(context, req) {
 
     if (guardianLookupError) {
       context.log?.error?.('students-bulk-create failed to look up guardians', { message: guardianLookupError.message, orgId });
-      return respond(context, 500, { message: 'failed_to_lookup_guardians' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_lookup_guardians', error: guardianLookupError, orgId, userId });
     }
 
     for (const g of guardians || []) {

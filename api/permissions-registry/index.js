@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond } from '../_shared/org-bff.js';
@@ -29,7 +30,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('permissions-registry missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
@@ -57,7 +58,7 @@ export default async function (context, req) {
       const defaults = await getDefaultPermissions(supabase);
       
       if (defaults === null) {
-        return respond(context, 500, { message: 'failed_to_fetch_defaults' });
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_defaults' });
       }
       
       return respond(context, 200, { defaults });
@@ -71,6 +72,6 @@ export default async function (context, req) {
     });
   } catch (error) {
     context.log?.error?.('permissions-registry query failed', { message: error?.message });
-    return respond(context, 500, { message: 'failed_to_fetch_registry' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_registry', error });
   }
 }

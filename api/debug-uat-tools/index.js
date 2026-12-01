@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { localDateKey, todayKey } from '../_shared/local-time.js';
 import { Buffer } from 'node:buffer';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -229,7 +230,7 @@ export default async function debugUatTools(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -264,7 +265,7 @@ export default async function debugUatTools(context, req) {
     role = await ensureMembership(supabase, orgId, userId);
   } catch (membershipError) {
     context.log?.error?.('debug-uat-tools failed to verify membership', { message: membershipError?.message });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -322,7 +323,7 @@ export default async function debugUatTools(context, req) {
 
   if (instanceError) {
     context.log?.error?.('debug-uat-tools failed to load lesson instance', { message: instanceError.message, lessonInstanceId });
-    return respond(context, 500, { message: 'failed_to_load_lesson_instance' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_lesson_instance', error: instanceError, orgId, userId });
   }
 
   if (!instance) {
@@ -410,6 +411,6 @@ export default async function debugUatTools(context, req) {
       lessonInstanceId,
       lockKind,
     });
-    return respond(context, 500, { message: 'failed_to_create_lock' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_lock', error, orgId, userId });
   }
 }

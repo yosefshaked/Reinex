@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking } from '../_shared/error-events.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { withUserMessage } from '../_shared/user-message.js';
 
@@ -238,7 +239,7 @@ export default async function (context, req) {
 
   if (!supabaseUrl || !serviceRoleKey) {
     context.log.error('Supabase metadata credentials are missing.');
-    jsonResponse(context, 500, { error: 'server_misconfigured' });
+    await respondWithTracking(context, req, null, 500, { error: 'server_misconfigured' }, { headers: { 'Cache-Control': 'no-store' } });
     return;
   }
 
@@ -364,9 +365,9 @@ export default async function (context, req) {
       return;
     }
 
-    jsonResponse(context, 500, {
+    await respondWithTracking(context, req, supabase, 500, {
       error: 'server_error',
       message: 'יצירת הארגון נכשלה. נסה שוב מאוחר יותר.',
-    });
+    }, { error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 }

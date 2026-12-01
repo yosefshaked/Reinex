@@ -17,7 +17,7 @@ import { ensureMembership, withOrgScope, readEnv, respond } from '../_shared/org
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { decryptStorageProfile } from '../_shared/storage-encryption.js';
-import { respondTrackedError } from '../_shared/error-events.js';
+import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
 
 async function canAccessInstructorDocument(supabase, orgId, employeeId, userId) {
   const { data: employee, error } = await withOrgScope(supabase, 'Employees', orgId)
@@ -74,7 +74,7 @@ export default async function handler(context, req) {
 
     if (!adminConfig?.supabaseUrl || !adminConfig?.serviceRoleKey) {
       context.log?.error?.('documents-download missing Supabase admin credentials');
-      return respond(context, 500, { error: 'server_misconfigured' });
+      return respondWithTracking(context, req, supabase, 500, { error: 'server_misconfigured' }, { userId });
     }
 
     // Auth check
@@ -102,7 +102,7 @@ export default async function handler(context, req) {
         org_id,
         userId,
       });
-      return respond(context, 500, { error: 'failed_to_verify_membership' });
+      return respondWithTracking(context, req, supabase, 500, { error: 'failed_to_verify_membership' }, { error: membershipError, userId });
     }
 
     if (!role) {
@@ -188,7 +188,7 @@ export default async function handler(context, req) {
           entity_id: document.entity_id,
           userId,
         });
-        return respond(context, 500, { error: 'failed_to_verify_entity_access' });
+        return respondWithTracking(context, req, supabase, 500, { error: 'failed_to_verify_entity_access' }, { error, userId });
       }
 
       if (!canAccess) {

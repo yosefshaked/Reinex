@@ -166,7 +166,7 @@ export async function trackErrorEvent(context, req, supabase, options = {}) {
   return supportCode;
 }
 
-export async function respondTrackedError(context, req, supabase, options = {}) {
+async function sendTrackedError(context, req, supabase, options, publicBody) {
   const status = normalizeStatus(options.status);
   const message = normalizeString(options.message, 'internal_error');
   const errorId = await trackErrorEvent(context, req, supabase, {
@@ -174,7 +174,29 @@ export async function respondTrackedError(context, req, supabase, options = {}) 
     status,
     message,
   });
-  return respond(context, status, errorId ? { message, error_id: errorId } : { message });
+  const body = publicBody ?? { message };
+  if (errorId) body.error_id = errorId;
+  return respond(context, status, body, options.headers);
+}
+
+export function respondTrackedError(context, req, supabase, options = {}) {
+  return sendTrackedError(context, req, supabase, options);
+}
+
+// Keep the normal response contract for mixed-status results. Only an actual server
+// failure gets a support event. Never forward arbitrary exception text or details.
+export function respondWithTracking(context, req, client, status, body, options = {}) {
+  if (!(status >= 500 && status <= 599)) return respond(context, status, body, options.headers);
+  const code = body?.error || body?.message;
+  const message = typeof code === 'string' && /^[a-z][a-z0-9_]{0,99}$/i.test(code)
+    ? code : 'internal_error';
+  const publicBody = body?.error ? { error: message } : { message };
+  if (body?.success === false) publicBody.success = false;
+  if (body?.checked_at) publicBody.checked_at = body.checked_at;
+  return sendTrackedError(context, req, client, {
+    ...options, status, message,
+    error: options.error ?? body?.detail ?? body?.message ?? message,
+  }, publicBody);
 }
 
 export function attachErrorTracking(context, req, supabase, options = {}) {
@@ -202,7 +224,7 @@ export async function respondTracked(context, status, body, extraHeaders, option
       publicMessage: body?.message || body?.error || null,
       error: options.error,
     });
-    return respond(context, status, body, extraHeaders);
+    return respond(context, status, { message: body?.message || body?.error || 'internal_error' }, extraHeaders);
   }
 
   const responseBody = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -213,6 +235,7 @@ export async function respondTracked(context, status, body, extraHeaders, option
     orgId: options.orgId || tracking.orgId || null,
     userId: options.userId || tracking.userId || null,
     error: options.error || null,
+    headers: extraHeaders,
     metadata: {
       ...(tracking.metadata && typeof tracking.metadata === 'object' ? tracking.metadata : {}),
       ...(options.metadata && typeof options.metadata === 'object' ? options.metadata : {}),

@@ -46,14 +46,14 @@ RLS protects requests made with a user's token. The API uses the service-role cl
   - **With a service-role client in hand:** `respondTrackedError(context, req, client, { status, message, error })`.
   - **`respondTracked(...)`** only after `attachErrorTracking(context, req, client, ...)` ran earlier in the same request. Attach it right after the client, the auth and the org are resolved, before any code path that can answer 5xx.
   - **A local wrapper `respond<Name>Error`** must call one of the two in its body. Its name proves nothing.
-  - **Exception:** a failure before a suitable client exists (missing configuration, client creation failed) uses `respond(context, 500, ...)` with `// tracked-error-exempt: <reason>` on the same line or the line above. The reason must be a real one.
+  - If configuration or client creation fails, call the tracked helper with a null client. It writes the operational failure without issuing a support code. For a response whose status can be either a business result or a server failure, use `respondWithTracking(context, req, client, status, body, { error, orgId, userId, headers })`. It preserves non-5xx bodies and tracks server failures.
 - **When `error_id` is returned.** `trackErrorEvent` returns the support code only after the `error_events` row was saved. The response then carries `{ message, error_id }`, and `error_id` equals the saved `support_code`; the system-admin search finds it by exact match.
 - **When tracking fails** (no client, a failed or rejected insert, or `respondTracked` without `attachErrorTracking`):
   - the response is `{ message }`, with no `error_id`;
   - the operational log gets one `context.log.error('error-events: tracking failed', …)` entry with the original error and the reason tracking failed;
   - tracking is never attempted again, so a tracking failure cannot recurse;
   - the frontend then shows a Hebrew message without a support code (`20`, "Showing an error").
-- **Enforcement today.** `npm run lint:error-tracking` flags a literal `respond(context, 5xx`. It only warns, both in `npm run build` and in the `integrity-checks` CI on `main`, so neither blocks. It misses a 5xx status held in a variable and local responders, and it accepts any `respond<Name>(` call by its name, without reading the wrapper. Follow the rules above in every endpoint you add or change; the check does not yet enforce them. The existing backlog and the move to a blocking check are the deferred plan [`strict-error-tracking.md`](../plans/api/strict-error-tracking.md).
+- **Enforcement.** The build and the Error tracking CI job run `npm run lint:error-tracking:strict`. The checker inspects API response calls, local wrapper bodies and direct response assignments. A status that cannot be proved below 500 must use a tracked responder. A missing client or a failed event insert still needs a runtime test, because static analysis cannot prove storage succeeded.
 
 ## Shared helpers to reuse
 - `resolveBearerAuthorization`, `json`

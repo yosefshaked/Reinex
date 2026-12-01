@@ -22,7 +22,7 @@ import {
   GENERATION_SKIPPED_BY_CLOCK_CHANGE_TYPE,
 } from '../_shared/clock-change-rules.js';
 import { resolveLessonCoverageDecision } from '../_shared/hmo.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 
 const MAX_BODY_BYTES = 128 * 1024;
@@ -518,7 +518,7 @@ export default async function calendarGenerate(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('calendar/generate missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);

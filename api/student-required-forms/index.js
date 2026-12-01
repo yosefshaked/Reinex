@@ -25,7 +25,7 @@ import {
   resolvePublicFormState,
   resolveSchemaWithSharedBlocks,
 } from '../_shared/forms-runtime.js';
-import { attachErrorTracking } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
 import {
   getNowIso,
   buildInviteLink,
@@ -199,7 +199,7 @@ async function sendRequiredForm(context, req, { controlClient, env, orgId, userI
     if (message === 'form_requires_publish_migration') return respond(context, 409, { message: 'form_requires_publish_migration' });
     if (message === 'form_not_published') return respond(context, 409, { message: 'form_not_published' });
     context.log?.error?.('student-required-forms failed to load dependencies for send', { message });
-    return respond(context, 500, { message: 'failed_to_load_dependencies' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_dependencies', error, orgId, userId });
   }
 
   if (!service) return respond(context, 404, { message: 'service_not_found' });
@@ -238,7 +238,7 @@ async function sendRequiredForm(context, req, { controlClient, env, orgId, userI
       clientProfileId,
       deliveryMethod,
     });
-    return respond(context, 500, { message: 'failed_to_resolve_destination' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_resolve_destination', error: destinationError, orgId, userId });
   }
 
   if (deliveryMethod === 'whatsapp' && !phone) return respond(context, 400, { message: 'missing_phone' });
@@ -342,7 +342,7 @@ async function sendRequiredForm(context, req, { controlClient, env, orgId, userI
 
   if (submissionError || !submission?.id) {
     context.log?.error?.('student-required-forms failed to create submission shell', { message: submissionError?.message });
-    return respond(context, 500, { message: 'failed_to_create_submission' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_create_submission', error: submissionError, orgId, userId });
   }
   submissionId = submission.id;
 
@@ -389,7 +389,7 @@ async function sendRequiredForm(context, req, { controlClient, env, orgId, userI
     // Clean up the submission shell
     await withOrgScope(client, 'form_submissions', orgId).delete().eq('id', submissionId);
     context.log?.error?.('student-required-forms failed to create active routing', { message: routingError?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_create_active_routing' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_create_active_routing', error: routingError, orgId, userId });
   }
 
   // Write expires_at back into otp_metadata so the list UI can display the expiry date. Non-fatal.
@@ -479,7 +479,7 @@ async function loadPublicInvite(context, req, { controlClient }) {
     routingRow = await loadInviteRoutingByCategory(controlClient, inviteToken, ROUTING_CATEGORY);
   } catch (error) {
     context.log?.error?.('student-required-forms failed to load routing', { message: error?.message, inviteToken });
-    return respond(context, 500, { message: 'failed_to_load_invite' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_invite', error });
   }
 
   if (!routingRow?.org_id) return respond(context, 404, { message: 'invite_not_found' });
@@ -501,7 +501,7 @@ async function loadPublicInvite(context, req, { controlClient }) {
 
   if (submissionError) {
     context.log?.error?.('student-required-forms failed to load submission for load', { message: submissionError?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_load_invite' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_invite', error: submissionError, orgId });
   }
   if (!submission) return respond(context, 404, { message: 'invite_not_found' });
 
@@ -534,7 +534,7 @@ async function loadPublicInvite(context, req, { controlClient }) {
     service = serviceResult.data;
   } catch (error) {
     context.log?.error?.('student-required-forms failed to load invite dependencies', { message: error?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_load_invite' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_invite', error, orgId });
   }
 
   if (!form || form.form_usage !== 'required_form') return respond(context, 404, { message: 'form_not_found' });
@@ -547,7 +547,7 @@ async function loadPublicInvite(context, req, { controlClient }) {
       return respond(context, 409, { message: 'form_unavailable' });
     }
     context.log?.error?.('student-required-forms failed resolving public form state', { message: error?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_load_invite' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_invite', error, orgId });
   }
   if (!publicFormState.is_published) return respond(context, 409, { message: 'form_not_published' });
 
@@ -588,7 +588,7 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
     routingRow = await loadInviteRoutingByCategory(controlClient, inviteToken, ROUTING_CATEGORY);
   } catch (error) {
     context.log?.error?.('student-required-forms failed to resolve invite token on submit', { message: error?.message, inviteToken });
-    return respond(context, 500, { message: 'failed_to_submit' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_submit', error });
   }
 
   if (!routingRow?.org_id) return respond(context, 404, { message: 'invite_not_found' });
@@ -610,7 +610,7 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
 
   if (submissionError) {
     context.log?.error?.('student-required-forms failed to load submission for submit', { message: submissionError?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_submit' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_submit', error: submissionError, orgId });
   }
   if (!submission) return respond(context, 404, { message: 'invite_not_found' });
 
@@ -629,7 +629,7 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
     form = formData;
   } catch (error) {
     context.log?.error?.('student-required-forms failed to load form for submit', { message: error?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_submit' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_submit', error, orgId });
   }
 
   if (!form || form.form_usage !== 'required_form') return respond(context, 404, { message: 'form_not_found' });
@@ -639,7 +639,7 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
     publicFormState = await resolvePublicFormStateWithSharedBlocks(client, orgId, form, { allowDraftFallback: false });
   } catch (error) {
     context.log?.error?.('student-required-forms failed resolving public form state for submit', { message: error?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_submit' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_submit', error, orgId });
   }
 
   const rawAnswers = body?.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : {};
@@ -680,7 +680,7 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
 
   if (updateError) {
     context.log?.error?.('student-required-forms failed to update submission on submit', { message: updateError?.message, submissionId });
-    return respond(context, 500, { message: 'failed_to_submit' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_submit', error: updateError, orgId });
   }
 
   // Apply required-form built-in field updates.
@@ -870,7 +870,7 @@ async function getCompliance(context, req, { controlClient, orgId }) {
 
   if (servicesError) {
     context.log?.error?.('student-required-forms compliance failed to load services', { message: servicesError?.message });
-    return respond(context, 500, { message: 'failed_to_load_services' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_services', error: servicesError, orgId });
   }
 
   const result = [];
@@ -946,7 +946,7 @@ async function getComplianceBulk(context, req, { controlClient, orgId }) {
 
   if (servicesError) {
     context.log?.error?.('compliance-bulk failed to load services', { message: servicesError?.message });
-    return respond(context, 500, { message: 'failed_to_load_services' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_services', error: servicesError, orgId });
   }
 
   const servicesWithForms = (services || []).filter(
@@ -1062,7 +1062,7 @@ export default async function studentRequiredForms(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('student-required-forms missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const controlClient = createSupabaseAdminClient(adminConfig, {
@@ -1108,7 +1108,7 @@ export default async function studentRequiredForms(context, req) {
     role = await ensureMembership(controlClient, orgId, userId);
   } catch (membershipError) {
     context.log?.error?.('student-required-forms failed to verify membership', { message: membershipError?.message });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
   if (!role || !isAdminOrOffice(role)) return respond(context, 403, { message: 'forbidden' });
 

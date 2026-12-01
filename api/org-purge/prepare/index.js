@@ -27,6 +27,7 @@
  * See README Sections 6, 7, and 10 for the full contract.
  */
 
+import { respondWithTracking } from '../../_shared/error-events.js';
 import { createHash } from 'node:crypto';
 import { resolveBearerAuthorization } from '../../_shared/http.js';
 import {
@@ -60,7 +61,7 @@ export default async function preparePurge(context, req) {
   try {
     admin = await ensureSystemAdmin(req, client, authorization, { context });
   } catch (err) {
-    return respond(context, err.statusCode ?? 403, { error: err.message });
+    return respondWithTracking(context, req, client, err.statusCode ?? 403, { error: err.message }, { error: err });
   }
 
   // 2. Parse + validate request body.
@@ -75,7 +76,7 @@ export default async function preparePurge(context, req) {
   const challengeSecret = env.ORG_PURGE_CHALLENGE_SECRET;
   if (!challengeSecret || challengeSecret.length < 32) {
     context.log?.error?.('[org-purge/prepare] ORG_PURGE_CHALLENGE_SECRET is missing or too short');
-    return respond(context, 500, { error: 'SERVER_MISCONFIGURED' });
+    return respondWithTracking(context, req, client, 500, { error: 'SERVER_MISCONFIGURED' }, { orgId });
   }
 
   // 3. Run drift checks (includes org existence check + C7 backup guard).
@@ -84,7 +85,7 @@ export default async function preparePurge(context, req) {
     driftResult = await runDriftChecks(client, orgId, { forceSkipBackupCheck, env });
   } catch (err) {
     context.log?.error?.('[org-purge/prepare] drift check threw', { message: err?.message });
-    return respond(context, 500, { error: 'INTERNAL_ERROR', detail: err?.message });
+    return respondWithTracking(context, req, client, 500, { error: 'INTERNAL_ERROR' }, { error: err, orgId });
   }
 
   // Org not found is surfaced through C7 as a blocking check.
@@ -140,7 +141,7 @@ export default async function preparePurge(context, req) {
 
   if (planInsertError || !planRow?.id) {
     context.log?.error?.('[org-purge/prepare] failed to insert plan row', { message: planInsertError?.message });
-    return respond(context, 500, { error: 'INTERNAL_ERROR', detail: 'plan_persist_failed' });
+    return respondWithTracking(context, req, client, 500, { error: 'INTERNAL_ERROR', detail: 'plan_persist_failed' }, { error: planInsertError, orgId });
   }
 
   const planId = planRow.id;
@@ -158,7 +159,7 @@ export default async function preparePurge(context, req) {
     // Non-critical: the row was inserted; clean up and surface the error.
     await client.from('active_routing').delete().eq('id', planId);
     context.log?.error?.('[org-purge/prepare] failed to store challenge hash', { message: updateError.message });
-    return respond(context, 500, { error: 'INTERNAL_ERROR', detail: 'challenge_persist_failed' });
+    return respondWithTracking(context, req, client, 500, { error: 'INTERNAL_ERROR', detail: 'challenge_persist_failed' }, { error: updateError, orgId });
   }
 
   context.log?.info?.('[org-purge/prepare] plan persisted to active_routing', {

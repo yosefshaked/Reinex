@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSingleClient, normalizeString, readEnv, respond } from '../_shared/org-bff.js';
 import { coerceIdentityNumber, validateIsraeliPhone } from '../_shared/student-validation.js';
@@ -208,7 +209,7 @@ async function handlePatch(context, req, supabase, authUser) {
 
   if (updateError) {
     context.log?.error?.('me failed to update profile', { message: updateError.message, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_update_profile' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_profile', error: updateError });
   }
 
   const nextMetadata = buildAccountUserMetadata({
@@ -225,7 +226,7 @@ async function handlePatch(context, req, supabase, authUser) {
 
   if (metadataResult.error) {
     context.log?.error?.('me failed to sync auth metadata', { message: metadataResult.error.message, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_sync_account_metadata' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_sync_account_metadata', error: metadataResult.error });
   }
 
   const updatedAuthUser = metadataResult.data?.user || { ...authUser, user_metadata: nextMetadata };
@@ -354,7 +355,7 @@ async function handleDeactivate(context, req, supabase, authUser) {
 
   if (updateError) {
     context.log?.error?.('me failed to deactivate account', { message: updateError.message, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_deactivate_account' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_deactivate_account', error: updateError });
   }
 
   await logAuditEvent(supabase, {
@@ -410,7 +411,7 @@ async function handleReactivate(context, req, supabase, authUser) {
 
   if (updateError) {
     context.log?.error?.('me failed to reactivate account', { message: updateError.message, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_reactivate_account' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_reactivate_account', error: updateError });
   }
 
   await logAuditEvent(supabase, {
@@ -461,6 +462,6 @@ export default async function me(context, req) {
     return respond(context, 405, { message: 'method_not_allowed' });
   } catch (error) {
     context.log?.error?.('me endpoint failed', { message: error?.message, action, method, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_process_account_request' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_process_account_request', error });
   }
 }

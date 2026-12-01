@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { createSingleClient, readEnv, respond, resolveOrgId, parseRequestBody, ensureMembership, isAdminRole } from '../_shared/org-bff.js';
 import { decryptBackup, validateBackupManifest, restoreTenantData } from '../_shared/backup-utils.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
@@ -76,7 +77,7 @@ export default async function restore(context, req) {
 
     if (settingsError) {
       context.log?.error?.('restore failed to load org settings', { message: settingsError.message });
-      return respond(context, 500, { message: 'failed_to_load_settings' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_settings', error: settingsError, orgId, userId });
     }
 
     const permissionCheck = checkRestorePermission(orgSettings);
@@ -146,6 +147,6 @@ export default async function restore(context, req) {
     });
   } catch (error) {
     context.log?.error?.('restore crashed', { message: error?.message, stack: error?.stack });
-    return respond(context, 500, { message: 'restore_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'restore_failed', error });
   }
 }

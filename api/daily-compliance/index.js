@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { todayKey } from '../_shared/local-time.js'
 import { resolveBearerAuthorization } from '../_shared/http.js'
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js'
@@ -118,7 +119,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('daily-compliance missing Supabase admin credentials')
-    return respond(context, 500, { message: 'server_misconfigured' })
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' })
   }
 
   const authorization = resolveBearerAuthorization(req)
@@ -159,7 +160,7 @@ export default async function (context, req) {
       orgId,
       userId,
     })
-    return respond(context, 500, { message: 'failed_to_verify_membership' })
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId })
   }
 
   if (!role) {
@@ -188,7 +189,7 @@ export default async function (context, req) {
     context.log?.error?.('daily-compliance failed to ensure instructor colors', {
       message: colorsResult.error.message,
     })
-    return respond(context, 500, { message: 'failed_to_prepare_instructors' })
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_prepare_instructors', orgId, userId })
   }
 
   const instructors = Array.isArray(colorsResult?.data) ? colorsResult.data : []
@@ -219,7 +220,7 @@ export default async function (context, req) {
 
   if (studentError) {
     context.log?.error?.('daily-compliance failed to load students', { message: studentError.message })
-    return respond(context, 500, { message: 'failed_to_load_students' })
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_students', error: studentError, orgId, userId })
   }
 
   const students = Array.isArray(studentRows) ? studentRows : []
@@ -249,7 +250,7 @@ export default async function (context, req) {
     const { data: recordRows, error: recordError } = await recordsQuery
     if (recordError) {
       context.log?.error?.('daily-compliance failed to load session records', { message: recordError.message })
-      return respond(context, 500, { message: 'failed_to_load_sessions' })
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_sessions', error: recordError, orgId, userId })
     }
 
     if (Array.isArray(recordRows)) {

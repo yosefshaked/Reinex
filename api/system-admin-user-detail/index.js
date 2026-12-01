@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureSystemAdmin, normalizeString, readEnv, respond, parseRequestBody } from '../_shared/org-bff.js';
@@ -54,7 +55,7 @@ async function handleGet(context, req, supabase, adminConfig) {
       return respond(context, 404, { message: 'user_not_found' });
     }
     context.log?.error?.('system-admin-user-detail: getUserById failed', { message: msg });
-    return respond(context, 500, { message: 'user_lookup_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'user_lookup_failed', userId });
   }
 
   const user = userValue.data?.user;
@@ -146,7 +147,7 @@ async function handlePost(context, req, supabase, admin) {
         message: signOutError.message,
         userId,
       });
-      return respond(context, 500, { message: 'force_signout_failed' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'force_signout_failed', error: signOutError, userId });
     }
 
     // Audit log — non-fatal.
@@ -182,7 +183,7 @@ export default async function systemAdminUserDetail(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-user-detail: missing supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -196,7 +197,7 @@ export default async function systemAdminUserDetail(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   try {
@@ -204,6 +205,6 @@ export default async function systemAdminUserDetail(context, req) {
     return await handlePost(context, req, supabase, admin);
   } catch (error) {
     context.log?.error?.('system-admin-user-detail: unexpected error', { message: error?.message });
-    return respond(context, 500, { message: 'internal_error' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'internal_error', error });
   }
 }

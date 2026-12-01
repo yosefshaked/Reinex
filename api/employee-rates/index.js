@@ -23,7 +23,7 @@ import {
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { canManageEmployeeOps } from '../_shared/employee-finance.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import {
   buildRateChangeWarnings,
   cancelFutureRate,
@@ -48,7 +48,7 @@ export default async function employeeRates(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('employee-rates missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -106,7 +106,7 @@ export default async function employeeRates(context, req) {
         context.log?.error?.('employee-rates failed to cancel the rate', { message: cancelled.cause.message, employeeId });
         return respondRatesError(context, cancelled.status || 500, cancelled.error, cancelled.cause, { action: 'cancel_rate', employee_id: employeeId });
       }
-      return respond(context, cancelled.status || 400, { message: cancelled.error });
+      return respondWithTracking(context, req, supabase, cancelled.status || 400, { message: cancelled.error }, { error: cancelled.error, orgId, userId });
     }
     return respond(context, 200, { cancelled: true, rate: cancelled.rate, today: todayKey() });
   }

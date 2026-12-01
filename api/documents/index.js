@@ -13,7 +13,7 @@ import { ensureMembership, readEnv, respond, withOrgScope } from '../_shared/org
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { decryptStorageProfile } from '../_shared/storage-encryption.js';
-import { respondTrackedError } from '../_shared/error-events.js';
+import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
 import multipart from 'parse-multipart-data';
 import { createHash } from 'crypto';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
@@ -786,7 +786,7 @@ export default async function handler(context, req) {
       };
       console.error('[ERROR] Missing Supabase admin credentials', errorDetails);
       context.log?.error?.('documents missing Supabase admin credentials', errorDetails);
-      return respond(context, 500, { error: 'server_misconfigured' });
+      return respondWithTracking(context, req, trackingSupabase, 500, { error: 'server_misconfigured' });
     }
 
     // Auth check
@@ -923,7 +923,7 @@ export default async function handler(context, req) {
       });
     }
 
-    return respond(context, result.status, result.body);
+    return respondWithTracking(context, req, supabase, result.status, result.body, { orgId, userId });
   } catch (error) {
     console.error('Unhandled error in documents API:', error);
     context.log?.error?.('Documents API crashed:', {

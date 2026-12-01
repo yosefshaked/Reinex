@@ -32,7 +32,7 @@ import { todayKey } from '../_shared/local-time.js';
 import { cancelEmployeeSettingVersion, listEmployeeSettingVersions, saveEmployeeSettingVersion } from '../_shared/dated-settings.js';
 import { hasPositiveLeaveDayRate, loadRateHistoryRows, PAY_BASIS } from '../_shared/rate-history.js';
 import { leavePayMethodVersionView, validateLeavePayMethodVersion } from '../_shared/leave-pay-method-version.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import {
   computeLeaveEntitlement,
   daysWorkedRange,
@@ -240,7 +240,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('employee-leave missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -321,7 +321,7 @@ export default async function (context, req) {
 
     if (method === 'DELETE') {
       if (isLeavePayMethodVersionRequest(body)) {
-        return await handleLeavePayMethodVersionCancel(context, supabase, orgId, body);
+        return await handleLeavePayMethodVersionCancel(context, req, supabase, orgId, body);
       }
       if (isBalanceEventRequest(body)) {
         return await handleBalanceEventDelete(context, supabase, orgId, body, userId);
@@ -694,7 +694,7 @@ async function handleLeavePayMethodVersionSave(context, client, orgId, body, use
 }
 
 /** DELETE { entity_type: 'leave_pay_method_version', org_id, employee_id, effective_date }: a future version only. */
-async function handleLeavePayMethodVersionCancel(context, client, orgId, body) {
+async function handleLeavePayMethodVersionCancel(context, req, client, orgId, body) {
   const employeeId = normalizeString(body?.employee_id);
   if (!employeeId) return respond(context, 400, { message: 'missing_employee_id' });
   const result = await cancelEmployeeSettingVersion(client, orgId, {
@@ -703,7 +703,7 @@ async function handleLeavePayMethodVersionCancel(context, client, orgId, body) {
     effectiveDate: body?.effective_date,
     today: todayKey(),
   });
-  if (result.error) return respond(context, result.status || 400, { message: result.error });
+  if (result.error) return respondWithTracking(context, req, client, result.status || 400, { message: result.error }, { error: result.error, orgId });
   return respond(context, 200, result);
 }
 

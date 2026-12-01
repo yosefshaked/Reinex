@@ -37,7 +37,7 @@ import {
   completeLessonInstanceWithParticipants,
   normalizeLessonInstanceStatus,
 } from '../_shared/lesson-instance-status.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
 import { buildLessonHistoryEvents, collectLessonHistoryReferenceIds } from '../_shared/lesson-history.js';
 import { checkInstructorRateForLesson } from '../_shared/employee-finance.js';
@@ -311,7 +311,7 @@ export default async function lessonInstances(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('lesson-instances missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
