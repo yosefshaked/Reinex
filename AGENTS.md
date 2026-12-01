@@ -54,7 +54,7 @@ Run the matching npm scripts (defined in `package.json`) before the task is done
 | `api/**/*.js`, any `.upsert({ onConflict })` added or changed | `npm run lint:upsert-conflicts` (contract: [`00`](docs/project-rules/00-core-rules.md) "Upsert contract") |
 | `scripts/validate-upsert-conflicts.js` | `npm run lint:upsert-conflicts` |
 | `scripts/validate-setup-sql.js` | `npm run lint:sql` |
-| `api/**/*.js`, general | `npm run lint:api` |
+| `api/**/*.js`, general | `npm run lint:api` and `npm run lint:error-tracking:strict` |
 | `src/**/*.js`, `src/**/*.jsx` | `npm run lint` |
 | Finance, billing or payroll logic | `npm run test:finance-calendar`, plus the tests of the changed module |
 | A plan or `docs/plans/index.csv` | `npm run lint:plans` |

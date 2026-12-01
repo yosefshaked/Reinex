@@ -2,13 +2,7 @@
 
 ## Resume here
 
-Read this block first when you continue this plan in a new conversation.
-
-- **Plan status:** the overall status of this plan is recorded only in [`docs/plans/index.csv`](../index.csv).
-- **Current stage:** deferred. It starts only after the [repository restructure](../repository/directory-restructure.md) is completed (its stage 8), and then only by an owner decision. The first subtask is F3.2.
-- **Origin:** split on 2026-11-26 out of the restructure plan's stage 3F (F3). F3.1 (the baseline and the classification) was done there; its evidence stays in that plan's Progress log, entry "2026-11-26, F2 published and F3.1". F3.2–F3.6 moved here unchanged.
-- **Until then:** the rule in [`docs/project-rules/30`](../../project-rules/30-backend-shared-helpers.md) "5xx responses and the support code" applies to every endpoint that is added or changed. Only the sweep over the existing findings and the strict CI check wait for this plan.
-- **Last update:** 2026-11-26. Plan created, deferred.
+Implementation and local verification are on the strict error-tracking branch. The remaining release step is the required GitHub check on the target branches. Overall status is in [the registry](../index.csv).
 
 ---
 
@@ -59,31 +53,16 @@ Every 5xx response the API sends is tracked: its detail is saved in `error_event
   - `org-purge/prepare` returns `detail: err?.message` in a 500, a leak that `lint:api-responses` does not catch.
   - `billing` maps an unknown exception to 400 `invalid_billing_action`, so an internal failure is neither a 5xx nor tracked.
 
-## Open questions
+## Implementation decisions
 
-1. **The 94 `server_misconfigured` sites.** NEW PATTERN PROPOSAL (2026-11-26, not approved): one shared responder that logs and returns 500 without a code, as the single audited exemption with its reason, instead of 94 `tracked-error-exempt` comments. The owner decides at F3.3.
+On 2026-12-01 the owner approved strict enforcement. Pre-client failures use the existing tracker with a null client, which logs once without issuing a support code. The checker uses the TypeScript syntax parser already in the lockfile. CI installs dependencies. The deployment build also uses strict mode.
 
 ## Subtasks
 
-- [ ] F3.2 Audit and strengthen the validator. It should report a non-literal status that can be 5xx, local responders (`jsonResponse`, `context.res`) and wrapper bodies that do not track, with tests. The count grows from 276 to about 320 before it shrinks. **Never close a finding by:**
-  - renaming;
-  - blanket exemptions;
-  - hiding warnings.
-- [ ] F3.3 Fix the routes with the helpers, one reviewable commit per area (table above). Give each `tracked-error-exempt` a real reason.
-- [ ] F3.4 Give the validator a directory option and tests, like `lint:plans`:
-  - a clean fixture exits 0;
-  - a fixture with a bare `respond(context, 500, …)` exits 1;
-  - a fixture with a wrapper that does not track also exits 1.
-- [ ] F3.5 Make it blocking in CI. **Proposal, confirmed at this subtask's review:**
-  - **Workflow:** a new `.github/workflows/error-tracking.yml`, named "Error tracking", following "Plan registry":
-    - **Events:** `pull_request` (opened, synchronize, reopened) and `push`, to `staging` and `main`. No path filter.
-    - **Setup:** Node 20, `permissions: contents: read`, no install; the validator uses only Node built-ins.
-    - **Steps:** `npm run lint:error-tracking:strict` and the F3.4 tests.
-  - **Effect on the job:** any finding exits non-zero, so the step and the job fail. There is no `continue-on-error`.
-  - **Left unchanged:**
-    - the warn-only step in `integrity-checks.yml` keeps reporting;
-    - `npm run build` keeps the warn-only command, so the deploy build does not run this gate twice.
-- [ ] F3.6 Update the enforcement line in `docs/project-rules/30-backend-shared-helpers.md` "5xx responses and the support code" and in `AGENTS.md`.
+- [x] F3.2 and F3.4 — check response calls, computed statuses, assignments and wrapper bodies. CLI fixtures cover passing and failing cases.
+- [x] F3.3 — migrate the eight API areas. The public contact form displays and copies the saved support code.
+- [x] F3.5 — run the Error tracking job on pushes and pull requests to staging and main. The integrity report and build also enforce strict mode.
+- [x] F3.6 — update the binding instructions and backend guide.
 
 ## Acceptance
 
@@ -97,3 +76,5 @@ Every 5xx response the API sends is tracked: its detail is saved in `error_event
 ## Progress log
 
 - **2026-11-26, plan created.** F3.2–F3.6 and their acceptance moved here from the restructure plan's stage 3F, with the F3.1 mapping. Nothing in the API changed.
+
+- **2026-12-01, local verification.** Strict scan: zero findings. On a local Functions host with an isolated PostgREST/PostgreSQL instance, a failed contact submission produced a 500. Chromium displayed and copied the same support code stored in the database. The finance suite ran 605 cases with zero failures (20 todo).
