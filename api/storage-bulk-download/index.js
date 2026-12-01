@@ -35,7 +35,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log.error('storage-bulk-download missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -77,7 +77,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -97,7 +97,7 @@ export default async function (context, req) {
 
   if (settingsError) {
     context.log.error('Failed to load storage profile', { message: settingsError.message });
-    return respond(context, 500, { message: 'failed_to_load_storage_profile' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_storage_profile', error: settingsError, orgId, userId });
   }
 
   const storageProfile = orgSettings?.storage_profile;
@@ -126,7 +126,7 @@ export default async function (context, req) {
 
   if (studentsError) {
     context.log.error('Failed to fetch students', { message: studentsError.message });
-    return respond(context, 500, { message: 'failed_to_fetch_students' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_fetch_students', error: studentsError, orgId, userId });
   }
 
   // Fetch all student documents from Documents table
@@ -136,7 +136,7 @@ export default async function (context, req) {
 
   if (documentsError) {
     context.log.error('Failed to fetch documents', { message: documentsError.message });
-    return respond(context, 500, { message: 'failed_to_fetch_documents' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_fetch_documents', error: documentsError, orgId, userId });
   }
 
   // Collect all files with student names

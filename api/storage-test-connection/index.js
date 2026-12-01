@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking } from '../_shared/error-events.js';
 import { respond, isAdminRole } from '../_shared/org-bff.js';
 import { validateStorageProfile } from '../cross-platform/storage-config/index.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
@@ -31,7 +32,7 @@ export default async function handler(context, req) {
   // Validate admin role for test connection
   const adminCheck = await isAdminRole(req);
   if (!adminCheck.authorized) {
-    return respond(context, adminCheck.status, { error: adminCheck.error });
+    return respondWithTracking(context, req, null, adminCheck.status, { error: adminCheck.error });
   }
 
   const { orgId } = adminCheck;
