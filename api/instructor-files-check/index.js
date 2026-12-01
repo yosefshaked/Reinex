@@ -72,7 +72,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('instructor-files-check missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -133,7 +133,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -153,7 +153,7 @@ export default async function (context, req) {
       context.log?.error?.('instructor-files-check failed to load instructor for permission check', {
         message: instructorError.message,
       });
-      return respond(context, 500, { message: 'failed_to_validate_permissions' });
+      return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_validate_permissions', error: instructorError, orgId, userId });
     }
 
     if (instructorRow?.user_id !== userId) {

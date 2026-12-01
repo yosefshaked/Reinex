@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -98,7 +99,7 @@ export default async function handler(context, req) {
 
   if (!supabaseAdminConfig.supabaseUrl || !supabaseAdminConfig.serviceRoleKey) {
     context.log?.error?.('students-maintenance-import missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(supabaseAdminConfig);
@@ -142,7 +143,7 @@ export default async function handler(context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -275,7 +276,7 @@ export default async function handler(context, req) {
 
   if (instructorsError) {
     context.log?.error?.('students-maintenance-import failed to fetch instructors', { message: instructorsError.message, orgId });
-    return respond(context, 500, { message: 'failed_to_fetch_instructors' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_instructors', error: instructorsError, orgId, userId });
   }
 
   // Create instructor lookup maps (by name and by ID)
@@ -340,7 +341,7 @@ export default async function handler(context, req) {
 
     if (fetchError) {
       context.log?.error?.('students-maintenance-import failed to fetch students', { message: fetchError.message, orgId });
-      return respond(context, 500, { message: 'failed_to_fetch_students' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_students', error: fetchError, orgId, userId });
     }
 
     existingStudents = data || [];
@@ -646,7 +647,7 @@ export default async function handler(context, req) {
 
     if (nationalLookupError) {
       context.log?.error?.('students-maintenance-import failed to validate national ids', { message: nationalLookupError.message, orgId });
-      return respond(context, 500, { message: 'failed_to_validate_national_id' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_validate_national_id', error: nationalLookupError, orgId, userId });
     }
 
     const conflictMap = new Map();

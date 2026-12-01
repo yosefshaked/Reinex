@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import Papa from 'papaparse';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -61,7 +62,7 @@ export default async function handler(context, req) {
 
   if (!supabaseAdminConfig.supabaseUrl || !supabaseAdminConfig.serviceRoleKey) {
     context.log?.error?.('students-maintenance-export missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(supabaseAdminConfig);
@@ -104,7 +105,7 @@ export default async function handler(context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -119,7 +120,7 @@ export default async function handler(context, req) {
 
   if (studentsError) {
     context.log?.error?.('students-maintenance-export failed to fetch students', { message: studentsError.message, orgId });
-    return respond(context, 500, { message: 'failed_to_fetch_students' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_students', error: studentsError, orgId, userId });
   }
 
   // Fetch active lesson templates via participants to get instructor/day/time per student
@@ -148,7 +149,7 @@ export default async function handler(context, req) {
 
   if (instructorsError) {
     context.log?.error?.('students-maintenance-export failed to fetch instructors', { message: instructorsError.message, orgId });
-    return respond(context, 500, { message: 'failed_to_fetch_instructors' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_instructors', error: instructorsError, orgId, userId });
   }
 
   // Fetch services for name lookup
