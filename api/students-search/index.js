@@ -16,7 +16,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { fetchStudentIdsByInstructor } from '../_shared/instructor-student-scope.js';
+import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
 
 function respondStudentsSearchError(context, status, message, error, metadata = {}) {
@@ -124,7 +124,7 @@ export default async function (context, req) {
 
   // Member instructors can only see students from their active templates.
   if (!isAdminRole(role)) {
-    const { studentIds, error: lessonError } = await fetchStudentIdsByInstructor(supabase, userId, { orgId });
+    const { studentIds, error: lessonError } = await fetchStudentIdsForSignedInInstructor(supabase, userId, { orgId });
     if (lessonError) {
       context.log?.error?.('students-search failed to fetch instructor lesson templates', {
         message: lessonError.message,

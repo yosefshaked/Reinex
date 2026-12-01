@@ -50,6 +50,9 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - Suspending a student from the student header or by saving the edit form as inactive must go through the shared suspend flow, so future lessons are cancelled together with the status change. Do not introduce a separate "inactive only" path in edit UI that skips lesson cancellation.
 - One-time customers stay in `client_profiles` and may remain non-students.
 - Instructors are scoped to their own students via lesson-template-derived IDs in [`../../api/_shared/instructor-student-scope.js`](../../api/_shared/instructor-student-scope.js).
+  - **For the signed-in user, use `fetchStudentIdsForSignedInInstructor`** (or, when only the employee id is needed, `resolveActorInstructorId` in `api/_shared/calendar-editing.js`). The templates name the employee (`"Employees".id`), which is not the auth user id. `fetchStudentIdsByInstructor` takes an employee id.
+  - **Why:** until 2026-12-01, `students-list`, `students-search` and `form-submissions` passed the user id, so an instructor saw no students and got 403 on their own student.
+  - A user with no employee row in the organisation sees no students.
 - Roster pages persist filter state and reuse shared role helpers in [`../../src/features/students/utils/endpoints.js`](../../src/features/students/utils/endpoints.js).
 - Roster rows may display `finance_payment_source` from `students-list`: active HMO authorization shows the provider as a small finance tag; no active HMO authorization is displayed as regular billing and is not an error state.
 - Student detail lesson-balance displays must reuse backend-provided lesson-count buckets (`consumed_lessons`, `reserved_lessons`, `available_lessons_to_book`) rather than recomputing "lessons left" inside React components.

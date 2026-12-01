@@ -23,7 +23,8 @@ import {
   buildScheduleMapFromRoster,
   loadStudentsRoster,
 } from '../_shared/students-roster.js';
-import { fetchStudentIdsByInstructor } from '../_shared/instructor-student-scope.js';
+import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
+import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import {
   coerceBooleanFlag,
   coerceIdentityNumber,
@@ -1004,7 +1005,7 @@ export default async function handler(context, req) {
       // Non-admin instructors can only view their own students
       if (!canManageRoster) {
         const { studentIds: instructorStudentIds, error: accessError } =
-          await fetchStudentIdsByInstructor(supabase, userId, { orgId });
+          await fetchStudentIdsForSignedInInstructor(supabase, userId, { orgId });
         if (accessError) {
           context.log?.error?.('students-list failed to verify instructor student access', {
             message: accessError.message,
@@ -1109,9 +1110,20 @@ export default async function handler(context, req) {
 
     let instructorFilterId = '';
 
-    // Non-admin users (instructors) can only see their assigned students via lesson_templates
+    // Non-admin users (instructors) can only see the students of their own active templates. The
+    // templates name the employee ("Employees".id), so resolve the signed-in user's employee row.
     if (!canManageRoster) {
-      instructorFilterId = userId;
+      const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
+      if (instructorError) {
+        context.log?.error?.('students-list failed to resolve the signed-in instructor', { message: instructorError.message });
+        return respondStudentsListError(context, 500, 'failed_to_load_students', instructorError, {
+          action: 'resolve_signed_in_instructor',
+        });
+      }
+      if (!instructorId) {
+        return respondEmptyRoster();
+      }
+      instructorFilterId = instructorId;
     } else {
       // Admins can optionally filter by instructor
       const assignedInstructorId = normalizeString(req?.query?.assigned_instructor_id);

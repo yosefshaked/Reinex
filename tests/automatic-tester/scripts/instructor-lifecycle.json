@@ -2,9 +2,9 @@
   "meta": {
     "id": "instructor-lifecycle",
     "name": "Instructor Lifecycle",
-    "description": "Admin views the instructor roster. Then the instructor logs in, views their dashboard and assigned students, and navigates to their calendar.",
-    "version": "1.0.1",
-    "last_validated_at": "2026-05-24T10:28:54Z",
+    "description": "Admin views the instructor roster. Then the instructor logs in, gets a template with one student (fixture), sees that student in their students list, and navigates to their calendar.",
+    "version": "1.1.0",
+    "last_validated_at": "2026-12-01T14:58:33Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
@@ -27,9 +27,7 @@
     "continue_on_workflow_failure": true
   },
   "variables": {},
-
   "workflows": [
-
     {
       "id": "admin-views-instructors",
       "name": "Admin Views Instructor Roster",
@@ -68,7 +66,6 @@
         }
       ]
     },
-
     {
       "id": "instructor-login",
       "name": "Instructor Logs In",
@@ -96,11 +93,125 @@
         }
       ]
     },
-
+    {
+      "id": "instructor-gets-a-student",
+      "name": "Instructor Gets a Student (fixture)",
+      "description": "Link an employee row to the signed-in instructor (setup.js creates the test instructor as a member without one) and give it an active template with one existing student, so the next workflow can check that the instructor sees that student. The template names the instructor by their employee id, which is not their user id.",
+      "steps": [
+        {
+          "id": "unlink-leftovers",
+          "description": "Detach the fixture employee rows of earlier runs from the user, so the app resolves this run's row (service key)",
+          "action": "apiCall",
+          "method": "PATCH",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/Employees?org_id=eq.{{TEST_ORG_ID}}&employee_id=eq.TEST-INSTRUCTOR-SCOPE",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "body": {
+            "user_id": null
+          }
+        },
+        {
+          "id": "resolve-own-user",
+          "description": "The signed-in instructor's user id (GoTrue, with their own session)",
+          "action": "apiCall",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/auth/v1/user",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}"
+          },
+          "store": "MY_USER_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-employee",
+          "description": "An employee row for that user in the test organisation (service key)",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/Employees",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=representation"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "user_id": "{{MY_USER_ID}}",
+            "employee_id": "TEST-INSTRUCTOR-SCOPE",
+            "first_name": "מדריך",
+            "last_name": "בדיקת שיוך {{RUN_NUMERIC_ID}}",
+            "is_active": true
+          },
+          "store": "MY_EMPLOYEE_ID",
+          "storeField": "0.id"
+        },
+        {
+          "id": "pick-student",
+          "description": "An active student of the test organisation (service key, read only)",
+          "action": "apiCall",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/students?select=id,client_profile:client_profiles!inner(first_name,is_active)&org_id=eq.{{TEST_ORG_ID}}&client_profile.is_active=eq.true&order=created_at.asc&limit=1",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "stores": [
+            {
+              "variable": "MY_STUDENT_ID",
+              "field": "0.id"
+            },
+            {
+              "variable": "MY_STUDENT_FIRST_NAME",
+              "field": "0.client_profile.first_name"
+            }
+          ]
+        },
+        {
+          "id": "pick-service",
+          "description": "A service of the test organisation (service key, read only)",
+          "action": "apiCall",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/Services?select=id&org_id=eq.{{TEST_ORG_ID}}&order=id.asc&limit=1",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "store": "MY_SERVICE_ID",
+          "storeField": "0.id"
+        },
+        {
+          "id": "create-template",
+          "description": "An active weekly template: this instructor, that student (service key)",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_templates",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=representation"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "student_id": "{{MY_STUDENT_ID}}",
+            "instructor_employee_id": "{{MY_EMPLOYEE_ID}}",
+            "service_id": "{{MY_SERVICE_ID}}",
+            "day_of_week": "sunday",
+            "time_of_day": "07:00",
+            "duration_minutes": 30,
+            "valid_from": "2026-01-01",
+            "is_active": true
+          },
+          "store": "MY_TEMPLATE_ID",
+          "storeField": "0.id"
+        }
+      ]
+    },
     {
       "id": "instructor-views-students",
       "name": "Instructor Views Their Students",
-      "description": "Instructor navigates to the students list (which is filtered to their own students).",
+      "description": "Instructor opens the students list, which shows only the students of their own templates, and sees the fixture student.",
       "steps": [
         {
           "id": "navigate-students",
@@ -122,6 +233,20 @@
           "pattern": "#/students-list"
         },
         {
+          "id": "wait-own-student",
+          "description": "Wait until the list has loaded and shows the fixture student",
+          "action": "waitForSelector",
+          "selector": "main >> text={{MY_STUDENT_FIRST_NAME}}"
+        },
+        {
+          "id": "assert-own-student",
+          "description": "The student on the instructor's template is listed (the list was empty when the user id was used as the employee id)",
+          "action": "assert",
+          "type": "text",
+          "selector": "main",
+          "value": "{{MY_STUDENT_FIRST_NAME}}"
+        },
+        {
           "id": "screenshot-my-students",
           "description": "Capture instructor's student list",
           "action": "screenshot",
@@ -129,7 +254,6 @@
         }
       ]
     },
-
     {
       "id": "instructor-views-calendar",
       "name": "Instructor Views Their Calendar",
@@ -162,7 +286,6 @@
         }
       ]
     },
-
     {
       "id": "instructor-views-account",
       "name": "Instructor Views Account Profile",
@@ -194,7 +317,44 @@
           "name": "05-instructor-account"
         }
       ]
+    },
+    {
+      "id": "cleanup-instructor-template",
+      "name": "Cleanup: remove the fixture template and employee row",
+      "description": "Delete the template and the employee row this run created (test fixtures, not product data).",
+      "steps": [
+        {
+          "id": "delete-template",
+          "description": "DELETE the fixture template (service key)",
+          "action": "apiCall",
+          "method": "DELETE",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_templates?id=eq.{{MY_TEMPLATE_ID}}",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "ignoreStatus": [
+            400
+          ]
+        },
+        {
+          "id": "delete-employee",
+          "description": "DELETE the fixture employee row (service key)",
+          "action": "apiCall",
+          "method": "DELETE",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/Employees?id=eq.{{MY_EMPLOYEE_ID}}",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "ignoreStatus": [
+            400,
+            409
+          ]
+        }
+      ]
     }
-
   ]
 }

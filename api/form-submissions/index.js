@@ -16,7 +16,7 @@ import {
 } from '../_shared/org-bff.js';
 import { invalidVerifyBody, otpInvalidOrExpiredBody, verifyLockdownBody } from './verify-responses.js';
 import { sendAndLogBrevoEmail } from '../_shared/email-log.js';
-import { fetchStudentIdsByInstructor } from '../_shared/instructor-student-scope.js';
+import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
@@ -1083,7 +1083,7 @@ async function listStudentSubmissions(context, req, { controlClient, env, orgId,
   }
 
   if (!canManageRoster) {
-    const { studentIds, error: lessonError } = await fetchStudentIdsByInstructor(controlClient, userId, { orgId });
+    const { studentIds, error: lessonError } = await fetchStudentIdsForSignedInInstructor(controlClient, userId, { orgId });
     if (lessonError) {
       context.log?.error?.('form-submissions failed to resolve instructor student access', {
         message: lessonError?.message,
