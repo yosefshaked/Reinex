@@ -38,7 +38,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
     - only students with a client profile;
     - status (`active` by default, `inactive`, `all`);
     - the first tag only;
-    - search: the first term in a name, ID number, phone or email, and with several terms every term in the joined text, where an anonymized profile's ID, phone and email are hidden;
+    - search: the first term in a name, ID number, phone or email, and with several terms every term in the joined text; an anonymized profile's ID, phone and email never match;
     - the instructor's direct and group templates;
     - the primary schedule (the earliest day from Sunday, then time);
     - sort `schedule` (day, time, name; no template last) or `name`, with the Hebrew ICU collation; equal names by `created_at`, then id;
@@ -54,7 +54,9 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
   - **Why:** until 2026-12-01, `students-list`, `students-search` and `form-submissions` passed the user id, so an instructor saw no students and got 403 on their own student.
   - A user with no employee row in the organisation sees no students.
   - **Who sees every student:** `admin`, `owner` and `office` (`isAdminOrOffice`) in the roster list, a single student, `students-search` and the form submissions of a student; everyone else is scoped as an instructor. Owner decision, 2026-12-01: office manages the roster, so search follows the list.
-  - **`students-search`** uses `list_students_roster` too (every status, sorted by name, 25 candidates), then returns the first 8.
+  - **`students-search`** uses `list_students_roster` too (sorted by name, 25 candidates), then returns the first 8 in that order.
+    - **Inactive students:** the same rule as the roster list. Managers find every student. An instructor finds an inactive student of their own templates only when the organisation setting `instructors_can_view_inactive_students` is `true` (`readInstructorsCanViewInactiveStudents`, `resolveSearchRosterStatus` in `api/_shared/students-roster.js`). When it is off or missing, they do not find one even by exact name.
+    - **Anonymized profiles:** identity number, phone and email never match, even when an old value is still stored; the response is masked with `maskIfAnonymized`, at the top level and in `client_profile`.
   - **A student's form submissions** (`GET /api/form-submissions?student_id=`): an instructor's client profile is always the authorised student's own profile (`resolveStudentSubmissionsSubject`, [`../../api/_shared/submission-subject.js`](../../api/_shared/submission-subject.js)). Another `client_profile_id` is refused before anything is read.
 - Roster pages persist filter state and reuse shared role helpers in [`../../src/features/students/utils/endpoints.js`](../../src/features/students/utils/endpoints.js).
 - Roster rows may display `finance_payment_source` from `students-list`: active HMO authorization shows the provider as a small finance tag; no active HMO authorization is displayed as regular billing and is not an error state.

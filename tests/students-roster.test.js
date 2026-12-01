@@ -133,3 +133,74 @@ test('the roster function is SECURITY INVOKER, pinned to public, and uses the He
   assert.match(body, /COLLATE "he-x-icu"/);
   assert.match(body, /cp\.privacy_status = 'anonymized'/);
 });
+
+// ------------------------------------------------------------------ students-search
+
+import {
+  buildStudentSearchResults,
+  readInstructorsCanViewInactiveStudents,
+  resolveSearchRosterStatus,
+} from '../api/_shared/students-roster.js';
+import { createMockSupabaseClient } from './support/mock-supabase-client.js';
+
+test('search status: managers find every student; an instructor follows the organisation setting', () => {
+  assert.equal(resolveSearchRosterStatus({ canManageRoster: true, instructorsCanViewInactive: false }), 'all');
+  assert.equal(resolveSearchRosterStatus({ canManageRoster: true, instructorsCanViewInactive: true }), 'all');
+  assert.equal(resolveSearchRosterStatus({ canManageRoster: false, instructorsCanViewInactive: false }), 'active');
+  assert.equal(resolveSearchRosterStatus({ canManageRoster: false, instructorsCanViewInactive: true }), 'all');
+});
+
+test('the inactive setting is on only when stored as true', async () => {
+  const read = (rows) => readInstructorsCanViewInactiveStudents(createMockSupabaseClient({ Settings: rows }), ORG);
+  const row = (value) => [{ org_id: ORG, key: 'instructors_can_view_inactive_students', settings_value: value }];
+  assert.deepEqual(await read(row(true)), { value: true, error: null });
+  assert.deepEqual(await read(row(false)), { value: false, error: null });
+  assert.deepEqual(await read(row('true')), { value: false, error: null });
+  assert.deepEqual(await read([]), { value: false, error: null });
+  const otherOrg = [{ org_id: '00000000-0000-4000-8000-000000000002', key: 'instructors_can_view_inactive_students', settings_value: true }];
+  assert.deepEqual(await read(otherOrg), { value: false, error: null });
+});
+
+test('search results: an anonymized profile is masked at the top level and in client_profile, in roster order', () => {
+  const anonymized = {
+    id: 's-anon',
+    client_profile_id: 'cp-anon',
+    client_profile: {
+      id: 'cp-anon', first_name: 'נועה', middle_name: null, last_name: 'לוי',
+      identity_number: '123456789', phone: '0501234567', email: 'old@example.test',
+      is_active: true, privacy_status: 'anonymized',
+    },
+  };
+  const regular = {
+    id: 's-reg',
+    client_profile_id: 'cp-reg',
+    client_profile: {
+      id: 'cp-reg', first_name: 'אבי', middle_name: null, last_name: 'כהן',
+      identity_number: '987654321', phone: '0529999999', email: 'avi@example.test',
+      is_active: false, privacy_status: 'active',
+    },
+  };
+  const results = buildStudentSearchResults(
+    [{ student_id: 's-anon' }, { student_id: 's-missing' }, { student_id: 's-reg' }],
+    [regular, anonymized],
+  );
+  assert.deepEqual(results.map((row) => row.id), ['s-anon', 's-reg']);
+  const [masked, plain] = results;
+  for (const field of ['identity_number', 'phone', 'email']) {
+    assert.equal(masked[field], null, `top level ${field}`);
+    assert.equal(masked.client_profile[field], null, `client_profile.${field}`);
+  }
+  assert.equal(masked.first_name, 'נועה');
+  assert.equal(masked.client_profile.last_name, 'לוי');
+  assert.equal(plain.identity_number, '987654321');
+  assert.equal(plain.client_profile.email, 'avi@example.test');
+  assert.equal(plain.is_active, false);
+});
+
+test('the roster function never matches an anonymized profile by identity number, phone or email', () => {
+  const start = SETUP_SQL_SCRIPT.indexOf('CREATE OR REPLACE FUNCTION public.list_students_roster(');
+  const body = SETUP_SQL_SCRIPT.slice(start, SETUP_SQL_SCRIPT.indexOf('$function$;', start));
+  const primary = body.slice(body.indexOf("COALESCE(p_search_primary, '') = ''"), body.indexOf('COALESCE(cardinality(p_search_terms), 0) = 0'));
+  assert.match(primary, /cp\.privacy_status IS DISTINCT FROM 'anonymized'\s+AND \(\s+strpos\(lower\(COALESCE\(cp\.identity_number/);
+  assert.doesNotMatch(primary.split("IS DISTINCT FROM 'anonymized'")[0], /identity_number|cp\.phone|cp\.email/);
+});

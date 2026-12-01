@@ -3,6 +3,9 @@
 // database/setup-sql.js ("Students roster"); docs/project-rules/40-students-and-clients.md describes
 // the endpoint.
 
+import { withOrgScope } from './org-bff.js';
+import { maskIfAnonymized } from './client-profiles.js';
+
 export const ROSTER_STATUSES = Object.freeze(['active', 'inactive', 'all']);
 export const ROSTER_SORTS = Object.freeze(['schedule', 'name']);
 
@@ -82,4 +85,63 @@ export function buildScheduleMapFromRoster(rows) {
     });
   }
   return schedules;
+}
+
+/**
+ * The organisation setting "instructors may see inactive students"
+ * (Settings.instructors_can_view_inactive_students). Off unless it is stored as true; a read error
+ * counts as off. The roster list and the student search read it the same way.
+ *
+ * @returns {Promise<{ value: boolean, error: any }>}
+ */
+export async function readInstructorsCanViewInactiveStudents(client, orgId) {
+  try {
+    const { data, error } = await withOrgScope(client, 'Settings', orgId)
+      .select('settings_value')
+      .eq('key', 'instructors_can_view_inactive_students')
+      .maybeSingle();
+    if (error) return { value: false, error };
+    return { value: data?.settings_value === true, error: null };
+  } catch (error) {
+    return { value: false, error };
+  }
+}
+
+/**
+ * Which students the search may find, by status: managers every student; an instructor every
+ * student of their own templates when the organisation lets instructors see inactive students,
+ * otherwise active students only (the same rule as the roster list).
+ */
+export function resolveSearchRosterStatus({ canManageRoster, instructorsCanViewInactive }) {
+  if (canManageRoster) return 'all';
+  return instructorsCanViewInactive ? 'all' : 'active';
+}
+
+/**
+ * The students-search response rows, in roster order, with an anonymized profile masked
+ * (maskIfAnonymized) both in the top-level fields and in the nested client_profile.
+ *
+ * @param {Array<{ student_id: string }>} rosterRows - from list_students_roster, in order
+ * @param {Array<object>} studentRows - students with their embedded client_profile
+ */
+export function buildStudentSearchResults(rosterRows, studentRows) {
+  const byId = new Map((Array.isArray(studentRows) ? studentRows : []).map((row) => [row.id, row]));
+  return (Array.isArray(rosterRows) ? rosterRows : [])
+    .map((rosterRow) => byId.get(rosterRow.student_id))
+    .filter(Boolean)
+    .map((row) => {
+      const profile = row.client_profile ? maskIfAnonymized(row.client_profile) : null;
+      return {
+        id: row.id,
+        client_profile_id: row.client_profile_id,
+        first_name: profile?.first_name || '',
+        middle_name: profile?.middle_name || null,
+        last_name: profile?.last_name || '',
+        identity_number: profile?.identity_number || null,
+        phone: profile?.phone || null,
+        email: profile?.email || null,
+        is_active: profile?.is_active !== false,
+        client_profile: profile || null,
+      };
+    });
 }
