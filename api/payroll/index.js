@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -34,7 +35,7 @@ export default async function (context, req) {
   const env = readEnv(context);
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -65,7 +66,7 @@ export default async function (context, req) {
     role = await ensureMembership(supabase, orgId, userId);
   } catch (membershipError) {
     context.log?.error?.('payroll failed to verify membership', { message: membershipError?.message });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
   if (!role) {
     return respond(context, 403, { message: 'forbidden' });
@@ -96,7 +97,7 @@ export default async function (context, req) {
     const { data, error } = await query;
     if (error) {
       context.log?.error?.('payroll failed to load employees', { message: error.message });
-      return respond(context, 500, { message: 'failed_to_load_employees' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employees', error, orgId, userId });
     }
     employees = data || [];
     // One read of every employee's own leave pay method versions, instead of one per employee.
@@ -140,7 +141,7 @@ export default async function (context, req) {
     }
   } catch (payError) {
     context.log?.error?.('payroll failed to compute pay', { message: payError?.message });
-    return respond(context, 500, { message: 'failed_to_compute_pay' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_compute_pay', error: payError, orgId, userId });
   }
 
   const totals = previews.reduce((acc, row) => ({
