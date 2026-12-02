@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -89,7 +90,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('settings-student-tags: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
@@ -130,7 +131,7 @@ export default async function (context, req) {
       orgId,
       userId: authResult.data.user.id,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
   }
 
   if (!role) {
@@ -143,7 +144,7 @@ export default async function (context, req) {
       return respond(context, 200, { tags }, { 'Cache-Control': 'no-store' });
     } catch (error) {
       context.log?.error?.('settings-student-tags: failed to load tags', { message: error?.message });
-      return respond(context, 500, { message: 'failed_to_load_tags' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_tags', error, orgId });
     }
   }
 
@@ -164,7 +165,7 @@ export default async function (context, req) {
     existingTags = await loadExistingTags(supabase, orgId);
   } catch (error) {
     context.log?.error?.('settings-student-tags: failed to load tags before insert', { message: error?.message });
-    return respond(context, 500, { message: 'failed_to_load_tags' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_tags', error, orgId });
   }
 
   const duplicate = existingTags.find((tag) => tag.name.toLowerCase() === nameInput.toLowerCase());
@@ -180,7 +181,7 @@ export default async function (context, req) {
 
   if (upsertError) {
     context.log?.error?.('settings-student-tags: failed to save tag', { message: upsertError.message });
-    return respond(context, 500, { message: 'failed_to_save_tag' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_tag', error: upsertError, orgId });
   }
 
   try {

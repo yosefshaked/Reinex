@@ -1,7 +1,7 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { ensureOrgPermissions } from '../_shared/permissions-utils.js';
 import {
   UUID_PATTERN,
@@ -192,7 +192,7 @@ export default async function services(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('services missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -231,7 +231,7 @@ export default async function services(context, req) {
       orgId,
       userId: authResult.data.user.id,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
   }
 
   if (!role) {
@@ -253,7 +253,7 @@ export default async function services(context, req) {
 
     if (error) {
       context.log?.error?.('services failed to load catalog', { message: error.message });
-      return respond(context, 500, { message: 'failed_to_load_services' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_services', error, orgId });
     }
 
     return respond(context, 200, Array.isArray(data) ? data : []);
@@ -358,7 +358,7 @@ export default async function services(context, req) {
 
     if (error) {
       context.log?.error?.('services failed to create service', { message: error.message });
-      return respond(context, 500, { message: 'failed_to_create_service' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_service', error, orgId });
     }
 
     return respond(context, 201, data);
@@ -479,7 +479,7 @@ export default async function services(context, req) {
 
     if (error) {
       context.log?.error?.('services failed to update service', { message: error.message, serviceId });
-      return respond(context, 500, { message: 'failed_to_update_service' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error, orgId });
     }
 
     if (!data) {

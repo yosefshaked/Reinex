@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { randomBytes } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { readSupabaseAdminConfig, createSupabaseAdminClient } from '../_shared/supabase-admin.js';
@@ -134,7 +135,7 @@ export default async function systemHealth(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('admin/system-health: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -149,7 +150,7 @@ export default async function systemHealth(context, req) {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (err) {
     const status = err.statusCode || 403;
-    return respond(context, status, { message: err.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, status, { message: err.message || 'forbidden' }, { error: err });
   }
 
   const action = normalizeAction(req, method);
@@ -157,7 +158,7 @@ export default async function systemHealth(context, req) {
     try {
       const sanity = runEncryptionSanityCheck(env);
       if (!sanity.success) {
-        return respond(context, 500, {
+        return respondWithTracking(context, req, supabase, 500, {
           success: false,
           message: 'encryption_sanity_check_failed',
           checked_at: sanity.checkedAt,
@@ -174,10 +175,10 @@ export default async function systemHealth(context, req) {
         message: error?.message,
         userId: admin.userId,
       });
-      return respond(context, 500, {
+      return respondWithTracking(context, req, supabase, 500, {
         success: false,
         message: 'encryption_sanity_check_failed',
-      });
+      }, { error });
     }
   }
 

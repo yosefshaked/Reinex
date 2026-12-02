@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
 import {
@@ -31,7 +32,7 @@ export default async function adminImpersonationExit(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -45,7 +46,7 @@ export default async function adminImpersonationExit(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   let body = {};
@@ -72,14 +73,14 @@ export default async function adminImpersonationExit(context, req) {
       .maybeSingle();
     if (error) {
       if (String(error.code) === '42P01') {
-        return respond(context, 501, { message: 'impersonation_table_missing' });
+        return respondTrackedError(context, req, supabase, { status: 501, message: 'impersonation_table_missing', error });
       }
       throw error;
     }
     sessionRow = data;
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-exit: lookup failed', { message: error?.message });
-    return respond(context, 500, { message: 'session_lookup_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_lookup_failed', error });
   }
 
   if (!sessionRow) {
@@ -112,7 +113,7 @@ export default async function adminImpersonationExit(context, req) {
     if (error) throw error;
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-exit: update failed', { message: error?.message });
-    return respond(context, 500, { message: 'session_update_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_update_failed', error });
   }
 
   try {

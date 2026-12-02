@@ -7,9 +7,9 @@
  */
 
 /**
- * Log an audit event to the control database
+ * Log an audit event to the `audit_log` table (shared database)
  * 
- * @param {Object} supabaseClient - Supabase admin client (control DB)
+ * @param {Object} supabaseClient - Supabase admin (service-role) client
  * @param {Object} params - Audit event parameters
  * @param {string} params.orgId - Organization ID
  * @param {string} params.userId - User ID who performed the action

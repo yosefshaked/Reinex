@@ -2,7 +2,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureMembership, readEnv, respond, withOrgScope } from '../_shared/org-bff.js';
 import { validateIsraeliPhone, coerceOptionalString, coerceOptionalEmail } from '../_shared/student-validation.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondWithTracking } from '../_shared/error-events.js';
 
 function respondGuardiansError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -36,7 +36,7 @@ export default async function handler(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('[guardians] Missing Supabase admin credentials');
-    return respond(context, 500, { error: 'server_misconfigured' });
+    return respondWithTracking(context, req, null, 500, { error: 'server_misconfigured' });
   }
 
   // Extract auth token
@@ -46,7 +46,7 @@ export default async function handler(context, req) {
   }
   const token = authorization.token;
 
-  // Create Supabase admin client for control DB with cache control
+  // Create the Supabase admin (service-role) client, with cache control
   const supabase = createSupabaseAdminClient(adminConfig, {
     global: { headers: { 'Cache-Control': 'no-store' } }
   });

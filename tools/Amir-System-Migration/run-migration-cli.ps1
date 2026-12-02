@@ -16,7 +16,8 @@ Param(
 )
 
 if (-not $OutputDir -or $OutputDir.Trim() -eq "") {
-  $OutputDir = Join-Path $PSScriptRoot "output"
+  # Local output at the repository root, ignored by Git (local/README.md).
+  $OutputDir = Join-Path $PSScriptRoot "..\..\local\data\amir-migration"
 }
 
 $scriptPath = Join-Path $PSScriptRoot "migration_cli.py"

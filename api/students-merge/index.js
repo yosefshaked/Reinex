@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
@@ -95,7 +96,7 @@ export default async function handler(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('students-merge missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
@@ -139,7 +140,7 @@ export default async function handler(context, req) {
       orgId,
       userId: authResult.data.user.id,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -154,10 +155,10 @@ export default async function handler(context, req) {
   if (sourceError) {
     if (isSchemaError(sourceError)) {
       const schemaResponse = buildSchemaResponse(sourceError);
-      return respond(context, schemaResponse.status, schemaResponse.body);
+      return respondWithTracking(context, req, supabase, schemaResponse.status, schemaResponse.body, { error: sourceError, orgId });
     }
     context.log?.error?.('students-merge failed to load source student', { message: sourceError.message });
-    return respond(context, 500, { message: 'failed_to_load_source_student' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_source_student', error: sourceError, orgId });
   }
 
   if (!sourceStudent) {
@@ -172,10 +173,10 @@ export default async function handler(context, req) {
   if (targetError) {
     if (isSchemaError(targetError)) {
       const schemaResponse = buildSchemaResponse(targetError);
-      return respond(context, schemaResponse.status, schemaResponse.body);
+      return respondWithTracking(context, req, supabase, schemaResponse.status, schemaResponse.body, { error: targetError, orgId });
     }
     context.log?.error?.('students-merge failed to load target student', { message: targetError.message });
-    return respond(context, 500, { message: 'failed_to_load_target_student' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_target_student', error: targetError, orgId });
   }
 
   if (!targetStudent) {
@@ -223,7 +224,7 @@ export default async function handler(context, req) {
     }
     if (!availability.ok && availability.error) {
       context.log?.error?.('students-merge failed to validate national id', { message: availability.error.message });
-      return respond(context, 500, { message: 'failed_to_validate_national_id' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_validate_national_id', orgId });
     }
   }
 
@@ -271,10 +272,10 @@ export default async function handler(context, req) {
   if (updateError) {
     if (isSchemaError(updateError)) {
       const schemaResponse = buildSchemaResponse(updateError);
-      return respond(context, schemaResponse.status, schemaResponse.body);
+      return respondWithTracking(context, req, supabase, schemaResponse.status, schemaResponse.body, { error: updateError, orgId });
     }
     context.log?.error?.('students-merge failed to update target', { message: updateError.message });
-    return respond(context, 500, { message: 'failed_to_update_target' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_target', error: updateError, orgId });
   }
 
   const { data: deletedSource, error: sourceDeleteError } = await withOrgScope(supabase, 'students', orgId)
@@ -286,10 +287,10 @@ export default async function handler(context, req) {
   if (sourceDeleteError) {
     if (isSchemaError(sourceDeleteError)) {
       const schemaResponse = buildSchemaResponse(sourceDeleteError);
-      return respond(context, schemaResponse.status, schemaResponse.body);
+      return respondWithTracking(context, req, supabase, schemaResponse.status, schemaResponse.body, { error: sourceDeleteError, orgId });
     }
     context.log?.error?.('students-merge failed to delete source', { message: sourceDeleteError.message });
-    return respond(context, 500, { message: 'failed_to_delete_source' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_source', error: sourceDeleteError, orgId });
   }
 
   await logAuditEvent(supabase, {

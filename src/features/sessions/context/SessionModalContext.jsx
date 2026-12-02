@@ -5,8 +5,8 @@ import React, { createContext, useContext } from 'react';
  *
  * openSessionReportModal takes a lesson-participant context, never a bare
  * student/date pair. Report creation is always anchored to exactly one
- * lesson_participants row (see implementations/session-reports/
- * implementation-plan.md, Invariants block) — there is no "loose report" /
+ * lesson_participants row (see docs/plans/session-reports/
+ * session-reports.md, Invariants block) — there is no "loose report" /
  * unassigned-student entry point anymore.
  *
  * @typedef {Object} SessionReportModalContext

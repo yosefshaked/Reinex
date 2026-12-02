@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   createSingleClient,
@@ -27,7 +28,7 @@ export default async function handler(context, req) {
     supabase = createSingleClient(env);
   } catch (configError) {
     context.log?.error?.('local-export missing Supabase admin credentials', { message: configError?.message });
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'server_misconfigured', error: configError });
   }
   const authorization = resolveBearerAuthorization(req);
   if (!authorization?.token) {
@@ -58,7 +59,7 @@ export default async function handler(context, req) {
       orgId,
       userId: user.id,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -115,6 +116,6 @@ export default async function handler(context, req) {
       resourceId: orgId,
       details: { status: 'failed', message: error?.message || 'unknown_error' },
     });
-    return respond(context, 500, { message: 'local_export_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'local_export_failed', error, orgId });
   }
 }

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureSystemAdmin, normalizeString, readEnv, respond } from '../_shared/org-bff.js';
@@ -87,7 +88,7 @@ export default async function systemAdminIntegrationHealth(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('admin/integration-health: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -102,7 +103,7 @@ export default async function systemAdminIntegrationHealth(context, req) {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (err) {
     const status = err.statusCode || 403;
-    return respond(context, status, { message: err.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, status, { message: err.message || 'forbidden' }, { error: err });
   }
 
   const results = await Promise.allSettled([

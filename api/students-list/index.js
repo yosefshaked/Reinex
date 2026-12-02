@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { todayKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -15,12 +16,16 @@ import {
 } from '../_shared/org-bff.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { normalizeDayToken, daySortValue } from '../_shared/day-of-week.js';
+import { parseStudentSearchQuery } from '../_shared/student-search.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 import {
-  fetchMatchingStudentClientProfileIds,
-  filterStudentsBySearchTerms,
-  parseStudentSearchQuery,
-} from '../_shared/student-search.js';
-import { fetchStudentIdsByInstructor } from '../_shared/instructor-student-scope.js';
+  buildRosterRpcParams,
+  buildScheduleMapFromRoster,
+  loadStudentsRoster,
+  readInstructorsCanViewInactiveStudents,
+} from '../_shared/students-roster.js';
+import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
+import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import {
   coerceBooleanFlag,
   coerceIdentityNumber,
@@ -42,7 +47,7 @@ import {
   buildClientProfileDisplayName,
   maskIfAnonymized,
 } from '../_shared/client-profiles.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 const CLIENT_PROFILE_FIELD_NAMES = new Set([
   'first_name',
@@ -131,11 +136,14 @@ async function fetchPaymentSourceByStudentId(client, orgId, studentIds) {
     return { data: result, error: null };
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  const { data: authorizations, error } = await withOrgScope(client, 'hmo_authorizations', orgId)
-    .select('id, student_id, provider_id, valid_from, expires_at, status')
-    .in('student_id', ids)
-    .eq('status', 'active');
+  const today = todayKey();
+  const { data: authorizations, error } = await selectInChunks(
+    () => withOrgScope(client, 'hmo_authorizations', orgId)
+      .select('id, student_id, provider_id, valid_from, expires_at, status')
+      .eq('status', 'active'),
+    'student_id',
+    ids,
+  );
 
   if (error) {
     if (error.code === '42P01') {
@@ -151,11 +159,11 @@ async function fetchPaymentSourceByStudentId(client, orgId, studentIds) {
   }
 
   const providerIds = Array.from(new Set(activeAuthorizations.map((row) => normalizeString(row?.provider_id)).filter(Boolean)));
-  const { data: providers, error: providersError } = providerIds.length > 0
-    ? await withOrgScope(client, 'hmo_providers', orgId)
-      .select('id, name')
-      .in('id', providerIds)
-    : { data: [], error: null };
+  const { data: providers, error: providersError } = await selectInChunks(
+    () => withOrgScope(client, 'hmo_providers', orgId).select('id, name'),
+    'id',
+    providerIds,
+  );
 
   if (providersError && providersError.code !== '42P01') {
     return { data: result, error: providersError };
@@ -220,9 +228,11 @@ async function fetchClientProfilesByIds(client, orgId, clientProfileIds) {
     return { data: new Map(), error: null };
   }
 
-  const { data, error } = await withOrgScope(client, 'client_profiles', orgId)
-    .select('*')
-    .in('id', ids);
+  const { data, error } = await selectInChunks(
+    () => withOrgScope(client, 'client_profiles', orgId).select('*'),
+    'id',
+    ids,
+  );
 
   if (error) {
     return { data: new Map(), error };
@@ -240,10 +250,13 @@ async function fetchPrimaryGuardiansByClientProfileIds(client, orgId, clientProf
     return { data: new Map(), error: null };
   }
 
-  const { data: links, error: linksError } = await withOrgScope(client, 'client_guardians', orgId)
-    .select('client_profile_id, guardian_id, relationship, is_primary')
-    .in('client_profile_id', ids)
-    .order('is_primary', { ascending: false });
+  const { data: links, error: linksError } = await selectInChunks(
+    () => withOrgScope(client, 'client_guardians', orgId)
+      .select('client_profile_id, guardian_id, relationship, is_primary')
+      .order('is_primary', { ascending: false }),
+    'client_profile_id',
+    ids,
+  );
 
   if (linksError) {
     return { data: new Map(), error: linksError };
@@ -261,9 +274,11 @@ async function fetchPrimaryGuardiansByClientProfileIds(client, orgId, clientProf
     return { data: new Map(), error: null };
   }
 
-  const { data: guardians, error: guardiansError } = await withOrgScope(client, 'guardians', orgId)
-    .select('id, first_name, middle_name, last_name, phone, email')
-    .in('id', guardianIds);
+  const { data: guardians, error: guardiansError } = await selectInChunks(
+    () => withOrgScope(client, 'guardians', orgId).select('id, first_name, middle_name, last_name, phone, email'),
+    'id',
+    guardianIds,
+  );
 
   if (guardiansError) {
     return { data: new Map(), error: guardiansError };
@@ -318,7 +333,7 @@ function extractStudentId(context, req, body) {
 }
 
 async function findStudentByIdentityNumber(client, orgId, identityNumber, { excludeId } = {}) {
-  const { data: clientProfile, error } = await findClientProfileByIdentityNumber(client, identityNumber);
+  const { data: clientProfile, error } = await findClientProfileByIdentityNumber(client, identityNumber, { orgId });
   if (error || !clientProfile?.id) {
     return { data: null, error };
   }
@@ -365,7 +380,7 @@ async function fetchPrimaryGuardian(client, orgId, studentId) {
     .maybeSingle();
   if (studentError) return { guardian: null, error: studentError };
   if (!student?.client_profile_id) return { guardian: null, error: null };
-  return fetchPrimaryGuardianForClientProfile(client, student.client_profile_id);
+  return fetchPrimaryGuardianForClientProfile(client, orgId, student.client_profile_id);
 }
 
 function parseTimeToMinutes(value) {
@@ -388,37 +403,6 @@ function parseTimeToMinutes(value) {
   return (hours * 60) + minutes;
 }
 
-function compareNameParts(left, right) {
-  const leftName = [left?.first_name, left?.middle_name, left?.last_name]
-    .map((value) => normalizeString(value))
-    .filter(Boolean)
-    .join(' ');
-  const rightName = [right?.first_name, right?.middle_name, right?.last_name]
-    .map((value) => normalizeString(value))
-    .filter(Boolean)
-    .join(' ');
-
-  return leftName.localeCompare(rightName, 'he');
-}
-
-function compareScheduleEntries(left, right) {
-  const safeLeftDay = daySortValue(left?.default_day_of_week);
-  const safeRightDay = daySortValue(right?.default_day_of_week);
-
-  if (safeLeftDay !== safeRightDay) {
-    return safeLeftDay - safeRightDay;
-  }
-
-  const leftTime = parseTimeToMinutes(left?.default_session_time);
-  const rightTime = parseTimeToMinutes(right?.default_session_time);
-
-  if (leftTime !== rightTime) {
-    return leftTime - rightTime;
-  }
-
-  return compareNameParts(left, right);
-}
-
 function compareTemplateSchedule(left, right) {
   const dayDiff = daySortValue(left?.day_of_week) - daySortValue(right?.day_of_week);
   if (dayDiff !== 0) {
@@ -426,114 +410,6 @@ function compareTemplateSchedule(left, right) {
   }
 
   return parseTimeToMinutes(left?.time_of_day) - parseTimeToMinutes(right?.time_of_day);
-}
-
-function choosePrimarySchedule(currentValue, candidateValue) {
-  if (!currentValue) {
-    return candidateValue;
-  }
-
-  return compareScheduleEntries(candidateValue, currentValue) < 0 ? candidateValue : currentValue;
-}
-
-async function fetchPrimarySchedulesByStudentIds(client, orgId, studentIds) {
-  if (!Array.isArray(studentIds) || studentIds.length === 0) {
-    return { data: new Map(), error: null };
-  }
-
-  // Direct single-student templates
-  const { data: directRows, error } = await withOrgScope(client, 'lesson_templates', orgId)
-    .select('id, student_id, instructor_employee_id, service_id, day_of_week, time_of_day')
-    .in('student_id', studentIds)
-    .eq('is_active', true);
-
-  if (error) {
-    return { data: new Map(), error };
-  }
-
-  // Multi-student templates via lesson_template_participants
-  let participantTemplateRows = [];
-  const { data: participantLinks } = await withOrgScope(client, 'lesson_template_participants', orgId)
-    .select('student_id, template_id')
-    .in('student_id', studentIds);
-
-  if (participantLinks?.length) {
-    const templateIds = [...new Set(participantLinks.map((p) => p.template_id).filter(Boolean))];
-    if (templateIds.length) {
-      const { data: tplRows } = await withOrgScope(client, 'lesson_templates', orgId)
-        .select('id, instructor_employee_id, service_id, day_of_week, time_of_day')
-        .in('id', templateIds)
-        .eq('is_active', true);
-
-      if (tplRows?.length) {
-        const tplMap = new Map(tplRows.map((t) => [t.id, t]));
-        participantTemplateRows = participantLinks
-          .map((p) => {
-            const tpl = tplMap.get(p.template_id);
-            return tpl ? { id: tpl.id, student_id: p.student_id, ...tpl } : null;
-          })
-          .filter(Boolean);
-      }
-    }
-  }
-
-  // Merge both sources, deduplicating by template_id + student_id
-  const seen = new Set();
-  const allRows = [];
-  for (const row of [...(directRows || []), ...participantTemplateRows]) {
-    const key = `${row.id}|${row.student_id}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      allRows.push(row);
-    }
-  }
-
-  const schedules = new Map();
-  for (const row of allRows) {
-    const studentId = normalizeString(row?.student_id);
-    if (!studentId) {
-      continue;
-    }
-
-    const normalizedDay = normalizeDayToken(row?.day_of_week);
-    const candidate = {
-      default_day_of_week: normalizedDay,
-      default_session_time: row?.time_of_day ?? null,
-      instructor_employee_id: normalizeString(row?.instructor_employee_id) || null,
-      service_id: normalizeString(row?.service_id) || null,
-      active_template_count: 1,
-      has_multiple_templates: false,
-      templates: [
-        {
-          instructor_employee_id: normalizeString(row?.instructor_employee_id) || null,
-          service_id: normalizeString(row?.service_id) || null,
-          day_of_week: normalizedDay,
-          time_of_day: row?.time_of_day ?? null,
-        },
-      ],
-    };
-
-    const existing = schedules.get(studentId);
-    if (!existing) {
-      schedules.set(studentId, candidate);
-      continue;
-    }
-
-    const mergedCount = (existing.active_template_count || 1) + 1;
-    const primary = choosePrimarySchedule(existing, candidate);
-
-    schedules.set(studentId, {
-      ...primary,
-      active_template_count: mergedCount,
-      has_multiple_templates: mergedCount > 1,
-      templates: [
-        ...(Array.isArray(existing.templates) ? existing.templates : []),
-        ...(Array.isArray(candidate.templates) ? candidate.templates : []),
-      ],
-    });
-  }
-
-  return { data: schedules, error: null };
 }
 
 function mergeStudentSchedules(students, scheduleMap) {
@@ -1044,7 +920,7 @@ export default async function handler(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('students-list missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -1130,7 +1006,7 @@ export default async function handler(context, req) {
       // Non-admin instructors can only view their own students
       if (!canManageRoster) {
         const { studentIds: instructorStudentIds, error: accessError } =
-          await fetchStudentIdsByInstructor(supabase, userId);
+          await fetchStudentIdsForSignedInInstructor(supabase, userId, { orgId });
         if (accessError) {
           context.log?.error?.('students-list failed to verify instructor student access', {
             message: accessError.message,
@@ -1182,7 +1058,7 @@ export default async function handler(context, req) {
       ));
     }
 
-    // ── List GET (existing behaviour) ──
+    // ── List GET: filtered, sorted and paged in Postgres (public.list_students_roster) ──
     const paginationRequested = isPaginationRequested(req?.query);
     const { limit, offset } = parsePagination(req?.query);
     const dayFilter = parseDayFilter(req?.query);
@@ -1190,44 +1066,55 @@ export default async function handler(context, req) {
     const searchTerm = normalizeString(req?.query?.search);
     const studentSearch = parseStudentSearchQuery(searchTerm);
     const tagFilter = normalizeString(req?.query?.tag ?? req?.query?.tags);
-    const requiresDerivedSchedule = sortOrder === 'schedule' || sortOrder === 'name' || dayFilter !== null || studentSearch.requiresRefinement;
 
     if (Number.isNaN(dayFilter)) {
       return respond(context, 400, { message: 'invalid_day_filter' });
     }
 
+    const respondEmptyRoster = () => {
+      if (!paginationRequested) {
+        return respond(context, 200, []);
+      }
+      return respond(context, 200, {
+        data: [],
+        total: 0,
+        page_size: limit,
+        page: Math.floor(offset / limit) + 1,
+        offset,
+        has_more: false,
+      });
+    };
+
     let instructorsCanViewInactive = true; // Default for admins
-    
+
     // Non-admin users need to check the setting
     if (!canManageRoster) {
-      try {
-        const { data: settingRow, error: settingError } = await withOrgScope(supabase, 'Settings', orgId)
-          .select('settings_value')
-          .eq('key', 'instructors_can_view_inactive_students')
-          .maybeSingle();
-
-        if (!settingError && settingRow && typeof settingRow.settings_value === 'boolean') {
-          instructorsCanViewInactive = settingRow.settings_value === true;
-        } else {
-          instructorsCanViewInactive = false;
-        }
-      } catch (settingsError) {
+      const { value, error: settingsError } = await readInstructorsCanViewInactiveStudents(supabase, orgId);
+      if (settingsError) {
         context.log?.warn?.('students-list failed to read inactive visibility setting', {
           message: settingsError?.message,
           orgId,
         });
-        instructorsCanViewInactive = false;
       }
+      instructorsCanViewInactive = value;
     }
-
-    let builder = withOrgScope(supabase, 'students', orgId)
-      .select('*', paginationRequested ? { count: 'exact' } : undefined);
 
     let instructorFilterId = '';
 
-    // Non-admin users (instructors) can only see their assigned students via lesson_templates
+    // Non-admin users (instructors) can only see the students of their own active templates. The
+    // templates name the employee ("Employees".id), so resolve the signed-in user's employee row.
     if (!canManageRoster) {
-      instructorFilterId = userId;
+      const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
+      if (instructorError) {
+        context.log?.error?.('students-list failed to resolve the signed-in instructor', { message: instructorError.message });
+        return respondStudentsListError(context, 500, 'failed_to_load_students', instructorError, {
+          action: 'resolve_signed_in_instructor',
+        });
+      }
+      if (!instructorId) {
+        return respondEmptyRoster();
+      }
+      instructorFilterId = instructorId;
     } else {
       // Admins can optionally filter by instructor
       const assignedInstructorId = normalizeString(req?.query?.assigned_instructor_id);
@@ -1240,130 +1127,80 @@ export default async function handler(context, req) {
       }
     }
 
-    if (instructorFilterId) {
-      const { studentIds, error: lessonError } = await fetchStudentIdsByInstructor(
-        supabase,
-        instructorFilterId,
-      );
-
-      if (lessonError) {
-        context.log?.error?.('students-list failed to fetch instructor lesson templates', {
-          message: lessonError.message,
-          instructorEmployeeId: instructorFilterId,
-        });
-        return respondStudentsListError(context, 500, 'failed_to_load_students', lessonError, {
-          action: 'load_instructor_student_ids',
-          instructor_employee_id: instructorFilterId,
-        });
-      }
-
-      if (!studentIds.length) {
-        if (!paginationRequested) {
-          return respond(context, 200, []);
-        }
-
-        return respond(context, 200, {
-          data: [],
-          total: 0,
-          page_size: limit,
-          page: Math.floor(offset / limit) + 1,
-          offset,
-          has_more: false,
-        });
-      }
-
-      builder = builder.in('id', studentIds);
+    // Only the first tag filters, as before.
+    const firstTag = tagFilter
+      ? tagFilter.split(',').map((value) => normalizeString(value)).find(Boolean) || ''
+      : '';
+    if (firstTag && !UUID_PATTERN.test(firstTag)) {
+      return respond(context, 400, { message: 'invalid_tag_filter' });
     }
 
-    const statusFilter = determineStatusFilter(req?.query, instructorsCanViewInactive);
-    const normalizedTags = tagFilter
-      ? tagFilter
-        .split(',')
-        .map((value) => normalizeString(value))
-        .filter(Boolean)
-      : [];
-
-    const shouldFilterByClientProfile = statusFilter || studentSearch.hasQuery || normalizedTags.length > 0;
-    if (shouldFilterByClientProfile) {
-      let profileQuery = withOrgScope(supabase, 'client_profiles', orgId)
-        .select('id, first_name, middle_name, last_name, identity_number, phone, email, is_active, tags');
-
-      if (statusFilter === 'active') {
-        profileQuery = profileQuery.eq('is_active', true);
-      } else if (statusFilter === 'inactive') {
-        profileQuery = profileQuery.eq('is_active', false);
-      }
-
-      if (normalizedTags.length) {
-        profileQuery = profileQuery.contains('tags', [normalizedTags[0]]);
-      }
-
-      let matchingClientProfileIds = null;
-      if (studentSearch.hasQuery) {
-        const { ids, error: searchError } = await fetchMatchingStudentClientProfileIds(supabase, studentSearch, { limit: 5000 });
-        if (searchError) {
-          context.log?.error?.('students-list failed to query client profiles for search', { message: searchError.message });
-          return respondStudentsListError(context, 500, 'failed_to_load_students', searchError, {
-            action: 'search_client_profiles',
-            search_present: true,
-          });
-        }
-        matchingClientProfileIds = ids;
-      }
-
-      const { data: filteredProfiles, error: filteredProfilesError } = await profileQuery;
-      if (filteredProfilesError) {
-        context.log?.error?.('students-list failed to load filtered client profiles', { message: filteredProfilesError.message });
-        return respondStudentsListError(context, 500, 'failed_to_load_students', filteredProfilesError, {
-          action: 'load_filtered_client_profiles',
-          status_filter: statusFilter || null,
-          tag_count: normalizedTags.length,
-        });
-      }
-
-      let filteredProfileIds = (filteredProfiles || []).map((profile) => profile.id).filter(Boolean);
-      if (matchingClientProfileIds) {
-        const matchingSet = new Set(matchingClientProfileIds);
-        filteredProfileIds = filteredProfileIds.filter((id) => matchingSet.has(id));
-      }
-
-      if (!filteredProfileIds.length) {
-        if (!paginationRequested) {
-          return respond(context, 200, []);
-        }
-
-        return respond(context, 200, {
-          data: [],
-          total: 0,
-          page_size: limit,
-          page: Math.floor(offset / limit) + 1,
-          offset,
-          has_more: false,
-        });
-      }
-
-      builder = builder.in('client_profile_id', filteredProfileIds);
+    // A search made only of characters the search ignores (%, _ and commas) matches nobody.
+    if (studentSearch.hasQuery && !studentSearch.primaryTerm) {
+      return respondEmptyRoster();
     }
 
-    if (paginationRequested && !requiresDerivedSchedule) {
-      builder = builder.range(offset, offset + limit - 1);
-    }
+    const rosterParams = buildRosterRpcParams({
+      orgId,
+      status: determineStatusFilter(req?.query, instructorsCanViewInactive),
+      tagId: firstTag || null,
+      search: studentSearch,
+      instructorEmployeeId: instructorFilterId || null,
+      day: dayFilter,
+      sort: sortOrder,
+      paginated: paginationRequested,
+      limit,
+      offset,
+    });
 
-    const { data, error, count } = await builder;
-
-    if (error) {
-      context.log?.error?.('students-list failed to fetch roster', { message: error.message });
-      return respondStudentsListError(context, 500, 'failed_to_load_students', error, {
+    const { total, rows: rosterRows, error: rosterError } = await loadStudentsRoster(supabase, rosterParams);
+    if (rosterError) {
+      context.log?.error?.('students-list failed to load the roster', { message: rosterError.message });
+      return respondStudentsListError(context, 500, 'failed_to_load_students', rosterError, {
         action: 'load_students_roster',
         pagination_requested: paginationRequested,
+        instructor_filter: Boolean(instructorFilterId),
+        search_present: studentSearch.hasQuery,
       });
     }
 
-    let normalizedData = Array.isArray(data) ? data : [];
+    if (!rosterRows.length) {
+      if (!paginationRequested) {
+        return respond(context, 200, []);
+      }
+      return respond(context, 200, {
+        data: [],
+        total,
+        page_size: limit,
+        page: Math.floor(offset / limit) + 1,
+        offset,
+        has_more: false,
+      });
+    }
+
+    // Full rows for this page only, in roster order.
+    const rosterStudentIds = rosterRows.map((row) => row.student_id);
+    const { data: studentRows, error: studentsError } = await selectInChunks(
+      () => withOrgScope(supabase, 'students', orgId).select('*'),
+      'id',
+      rosterStudentIds,
+    );
+
+    if (studentsError) {
+      context.log?.error?.('students-list failed to fetch roster', { message: studentsError.message });
+      return respondStudentsListError(context, 500, 'failed_to_load_students', studentsError, {
+        action: 'load_roster_students',
+        student_count: rosterStudentIds.length,
+      });
+    }
+
+    const studentsById = new Map((studentRows || []).map((row) => [row.id, row]));
+    let normalizedData = rosterStudentIds.map((id) => studentsById.get(id)).filter(Boolean);
+    const rosterClientProfileIds = normalizedData.map((student) => student?.client_profile_id).filter(Boolean);
 
     const { data: clientProfilesById, error: profilesError } = await fetchClientProfilesByIds(
       supabase, orgId,
-      normalizedData.map((student) => student?.client_profile_id).filter(Boolean),
+      rosterClientProfileIds,
     );
 
     if (profilesError) {
@@ -1376,7 +1213,7 @@ export default async function handler(context, req) {
 
     const { data: guardiansByClientProfileId, error: guardiansError } = await fetchPrimaryGuardiansByClientProfileIds(
       supabase, orgId,
-      normalizedData.map((student) => student?.client_profile_id).filter(Boolean),
+      rosterClientProfileIds,
     );
 
     if (guardiansError) {
@@ -1389,57 +1226,13 @@ export default async function handler(context, req) {
       guardiansByClientProfileId.get(student.client_profile_id) || null,
     ));
 
-    if (sortOrder === 'name') {
-      normalizedData.sort(compareNameParts);
-    }
+    normalizedData = mergeStudentSchedules(normalizedData, buildScheduleMapFromRoster(rosterRows));
 
-    if (studentSearch.hasQuery) {
-      normalizedData = filterStudentsBySearchTerms(normalizedData, studentSearch);
-    }
-
-    const studentIds = normalizedData.map((student) => student?.id).filter(Boolean);
-    const { data: scheduleMap, error: scheduleError } = await fetchPrimarySchedulesByStudentIds(
-      supabase, orgId,
-      studentIds,
-    );
-
-    if (scheduleError) {
-      context.log?.error?.('students-list failed to load lesson templates for roster schedule', {
-        message: scheduleError.message,
-      });
-      return respondStudentsListError(context, 500, 'failed_to_load_students', scheduleError, {
-        action: 'load_roster_primary_schedules',
-        student_count: studentIds.length,
-      });
-    }
-
-    normalizedData = mergeStudentSchedules(normalizedData, scheduleMap);
-
-    if (requiresDerivedSchedule) {
-      if (dayFilter !== null) {
-        normalizedData = normalizedData.filter(
-          (student) => normalizeDayToken(student?.default_day_of_week) === dayFilter,
-        );
-      }
-
-      if (sortOrder === 'schedule') {
-        normalizedData.sort(compareScheduleEntries);
-      } else {
-        normalizedData.sort(compareNameParts);
-      }
-    }
-
-    const total = requiresDerivedSchedule
-      ? normalizedData.length
-      : (Number.isFinite(count) ? count : normalizedData.length);
     const pageSize = limit;
     const page = Math.floor(offset / pageSize) + 1;
-    const pagedData = requiresDerivedSchedule
-      ? normalizedData.slice(offset, offset + limit)
-      : normalizedData;
-    const hasMore = offset + pagedData.length < total;
+    const hasMore = offset + normalizedData.length < total;
 
-    let responseRows = paginationRequested ? pagedData : normalizedData;
+    let responseRows = normalizedData;
     try {
       responseRows = await attachPaymentSources(supabase, orgId, responseRows);
     } catch (paymentSourceError) {
@@ -1625,7 +1418,7 @@ export default async function handler(context, req) {
     }
 
     const { data: clientProfilesAfterCreate } = await fetchClientProfilesByIds(supabase, orgId, [clientProfileResult.clientProfileId]);
-    const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, clientProfileResult.clientProfileId);
+    const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileResult.clientProfileId);
     const responsePayload = mergeStudentWithClientProfile(
       data,
       clientProfilesAfterCreate.get(clientProfileResult.clientProfileId) || null,
@@ -1751,6 +1544,7 @@ export default async function handler(context, req) {
 
     if (desiredIdentityNumber) {
       const { data: conflict, error: lookupError } = await findClientProfileByIdentityNumber(supabase, desiredIdentityNumber, {
+        orgId,
         excludeId: existingStudent.client_profile_id,
       });
 
@@ -2014,7 +1808,7 @@ export default async function handler(context, req) {
   const mergedResponse = mergeStudentWithClientProfile(
     data,
     clientProfileAfterUpdate || clientProfilesAfterUpdate.get(existingStudent.client_profile_id) || null,
-    (await fetchPrimaryGuardianForClientProfile(supabase, existingStudent.client_profile_id)).guardian || null,
+    (await fetchPrimaryGuardianForClientProfile(supabase, orgId, existingStudent.client_profile_id)).guardian || null,
   );
 
   if (

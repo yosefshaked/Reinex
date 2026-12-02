@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond, parseRequestBody } from '../_shared/org-bff.js';
 import { readBrevoConfig } from '../_shared/brevo.js';
@@ -110,7 +111,7 @@ export default async function contactRequest(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('contact-request missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
@@ -160,7 +161,7 @@ export default async function contactRequest(context, req) {
 
   if (insertError) {
     context.log?.error?.('contact-request failed to insert', { message: insertError.message });
-    return respond(context, 500, { message: 'failed_to_save_request' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_request', error: insertError });
   }
 
   // Send notification email — best-effort; failure does not block the response

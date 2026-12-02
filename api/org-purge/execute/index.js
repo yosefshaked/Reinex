@@ -24,6 +24,7 @@
  * See README Sections 6, 7, 9, and 14 for the full contract.
  */
 
+import { respondWithTracking } from '../../_shared/error-events.js';
 import { createHash } from 'node:crypto';
 import { resolveBearerAuthorization } from '../../_shared/http.js';
 import {
@@ -100,7 +101,7 @@ export default async function executePurge(context, req) {
   try {
     admin = await ensureSystemAdmin(req, client, authorization, { context });
   } catch (err) {
-    return respond(context, err.statusCode ?? 403, { error: err.message });
+    return respondWithTracking(context, req, client, err.statusCode ?? 403, { error: err.message }, { error: err });
   }
 
   // 2. Parse + validate request body.
@@ -119,7 +120,7 @@ export default async function executePurge(context, req) {
   const challengeSecret = env.ORG_PURGE_CHALLENGE_SECRET;
   if (!challengeSecret || challengeSecret.length < 32) {
     context.log?.error?.('[org-purge/execute] ORG_PURGE_CHALLENGE_SECRET is missing or too short');
-    return respond(context, 500, { error: 'SERVER_MISCONFIGURED' });
+    return respondWithTracking(context, req, client, 500, { error: 'SERVER_MISCONFIGURED' });
   }
 
   // 3. Fetch plan from active_routing (single DB read, works across all instances).

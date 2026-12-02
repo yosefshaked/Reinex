@@ -8,6 +8,7 @@
  * Returns 501 if the email_log table doesn't exist yet (setup-sql.js
  * not yet re-run against this environment).
  */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureSystemAdmin, normalizeString, readEnv, respond } from '../_shared/org-bff.js';
@@ -62,13 +63,13 @@ async function handleGet(context, req, supabase) {
 
   if (error) {
     if (isTableMissingError(error)) {
-      return respond(context, 501, {
+      return respondWithTracking(context, req, supabase, 501, {
         message: 'table_not_found',
         hint: 'Re-run setup-sql.js to create the email_log table.',
-      });
+      }, { error });
     }
     context.log?.error?.('system-admin-email-log GET: query failed', { message: error.message });
-    return respond(context, 500, { message: 'query_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'query_failed', error });
   }
 
   return respond(context, 200, {
@@ -90,7 +91,7 @@ export default async function systemAdminEmailLog(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -103,13 +104,13 @@ export default async function systemAdminEmailLog(context, req) {
   try {
     await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   try {
     return await handleGet(context, req, supabase);
   } catch (error) {
     context.log?.error?.('system-admin-email-log: unexpected error', { message: error?.message });
-    return respond(context, 500, { message: 'internal_error' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'internal_error', error });
   }
 }

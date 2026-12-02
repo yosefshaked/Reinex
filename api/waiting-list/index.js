@@ -20,7 +20,7 @@ import {
   normalizeFormSchema,
   normalizeVisibilityRules,
 } from '../_shared/forms-runtime.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 const STATUS_OPTIONS = new Set(['new', 'open', 'matched', 'closed', 'active', 'all']);
 
@@ -333,7 +333,7 @@ export default async function waitingList(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('waiting-list missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);

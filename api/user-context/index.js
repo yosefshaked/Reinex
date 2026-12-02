@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond as _respond } from '../_shared/org-bff.js';
@@ -88,7 +89,7 @@ export default async function userContext(context, req) {
 
   if (!supabaseUrl || !serviceRoleKey) {
     context.log?.error?.('user-context missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured', headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (String(req.method || 'GET').toUpperCase() !== 'GET') {
@@ -130,13 +131,13 @@ export default async function userContext(context, req) {
       .maybeSingle();
   } catch (error) {
     context.log?.error?.('user-context profile query failed', { message: error?.message, userId });
-    return respond(context, 500, { message: 'failed_to_load_profile' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_profile', error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (profileResponse.error) {
     const status = profileResponse.error.status || 500;
     context.log?.error?.('user-context profile query error', { status, userId });
-    return respond(context, status, { message: 'failed_to_load_profile' });
+    return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_profile' }, { error: profileResponse.error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   const profile = profileResponse.data || {};
@@ -166,19 +167,19 @@ export default async function userContext(context, req) {
     }
   } catch (error) {
     context.log?.error?.('user-context primary queries failed', { message: error?.message, userId });
-    return respond(context, 500, { message: 'failed_to_load_memberships' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_memberships', error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (membershipsResponse.error) {
     const status = membershipsResponse.error.status || 500;
     context.log?.error?.('user-context memberships query error', { status, userId });
-    return respond(context, status, { message: 'failed_to_load_memberships' });
+    return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_memberships' }, { error: membershipsResponse.error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (invitesResponse.error) {
     const status = invitesResponse.error.status || 500;
     context.log?.error?.('user-context invites query error', { status, userId });
-    return respond(context, status, { message: 'failed_to_load_invitations' });
+    return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_invitations' }, { error: invitesResponse.error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   const memberships = Array.isArray(membershipsResponse.data) ? membershipsResponse.data : [];
@@ -209,13 +210,13 @@ export default async function userContext(context, req) {
         .in('id', idsArray);
     } catch (error) {
       context.log?.error?.('user-context enrichment queries failed', { message: error?.message, userId });
-      return respond(context, 500, { message: 'failed_to_load_organizations' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_organizations', error, userId, headers: { 'Cache-Control': 'no-store' } });
     }
 
     if (organizationsResponse.error) {
       const status = organizationsResponse.error.status || 500;
       context.log?.error?.('user-context organizations query error', { status, userId });
-      return respond(context, status, { message: 'failed_to_load_organizations' });
+      return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_organizations' }, { error: organizationsResponse.error, userId, headers: { 'Cache-Control': 'no-store' } });
     }
   }
 

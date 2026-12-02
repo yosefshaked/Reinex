@@ -2,7 +2,7 @@
  * Drift Check Validator — runs before every org-purge prepare call.
  *
  * Implements checks C1–C7 defined in:
- *   implementations/admin-page/org-nuke/README.md  Section 5
+ *   docs/project-rules/org-purge.md  Section 5
  *
  * The validator does NOT drive deletion order — it only gates the prepare step.
  * All seven checks run even when earlier ones fail, so the caller gets a

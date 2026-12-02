@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { utcDateKey } from './local-time.js';
 import { randomBytes } from 'node:crypto';
 import { respond } from './org-bff.js';
 
@@ -18,7 +19,7 @@ function normalizeString(value, fallback = '') {
 }
 
 export function generateSupportCode(now = new Date()) {
-  const stamp = now.toISOString().slice(0, 10).replace(/-/g, '');
+  const stamp = utcDateKey(now).replace(/-/g, '');
   return `ERR-${stamp}-${randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
@@ -99,6 +100,28 @@ async function cleanupExpiredErrorEvents(context, supabase, now = new Date()) {
   }
 }
 
+/**
+ * Writes the failure that tracking could not save to the operational log: the original error and
+ * why tracking failed. It never tries to track again, so a tracking failure cannot recurse.
+ */
+function logTrackingFailure(context, trackingError, { status, publicMessage, route, method, error }) {
+  const log = context?.log;
+  const write = typeof log?.error === 'function' ? log.error : log?.warn;
+  write?.call(log, 'error-events: tracking failed', {
+    trackingError,
+    status,
+    publicMessage,
+    route: route || null,
+    method: method || null,
+    originalError: serializeError(error),
+  });
+}
+
+/**
+ * Saves a failure to error_events and returns its support code, or null when nothing was saved
+ * (no client, or the insert failed). A caller shows a support code to the user only when one is
+ * returned, so every code the user sees points to a record that the support search can find.
+ */
 export async function trackErrorEvent(context, req, supabase, options = {}) {
   const status = normalizeStatus(options.status);
   const now = options.now instanceof Date ? options.now : new Date();
@@ -108,9 +131,10 @@ export async function trackErrorEvent(context, req, supabase, options = {}) {
   const publicMessage = normalizeString(options.message, 'internal_error');
   const expiresAt = new Date(now.getTime() + RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
+  const logged = { status, publicMessage, route, method, error: options.error };
   if (!supabase?.from) {
-    context?.log?.warn?.('error-events missing supabase client', { supportCode, publicMessage, status });
-    return supportCode;
+    logTrackingFailure(context, 'no_tracking_client', logged);
+    return null;
   }
 
   try {
@@ -134,19 +158,15 @@ export async function trackErrorEvent(context, req, supabase, options = {}) {
       expires_at: expiresAt,
     });
     if (error) throw error;
-  } catch (error) {
-    context?.log?.warn?.('error-events insert failed', {
-      message: error?.message,
-      supportCode,
-      publicMessage,
-      status,
-    });
+  } catch (trackingError) {
+    logTrackingFailure(context, String(trackingError?.message || trackingError || 'insert_failed'), logged);
+    return null;
   }
 
   return supportCode;
 }
 
-export async function respondTrackedError(context, req, supabase, options = {}) {
+async function sendTrackedError(context, req, supabase, options, publicBody) {
   const status = normalizeStatus(options.status);
   const message = normalizeString(options.message, 'internal_error');
   const errorId = await trackErrorEvent(context, req, supabase, {
@@ -154,7 +174,29 @@ export async function respondTrackedError(context, req, supabase, options = {}) 
     status,
     message,
   });
-  return respond(context, status, { message, error_id: errorId });
+  const body = publicBody ?? { message };
+  if (errorId) body.error_id = errorId;
+  return respond(context, status, body, options.headers);
+}
+
+export function respondTrackedError(context, req, supabase, options = {}) {
+  return sendTrackedError(context, req, supabase, options);
+}
+
+// Keep the normal response contract for mixed-status results. Only an actual server
+// failure gets a support event. Never forward arbitrary exception text or details.
+export function respondWithTracking(context, req, client, status, body, options = {}) {
+  if (!(status >= 500 && status <= 599)) return respond(context, status, body, options.headers);
+  const code = body?.error || body?.message;
+  const message = typeof code === 'string' && /^[a-z][a-z0-9_]{0,99}$/i.test(code)
+    ? code : 'internal_error';
+  const publicBody = body?.error ? { error: message } : { message };
+  if (body?.success === false) publicBody.success = false;
+  if (body?.checked_at) publicBody.checked_at = body.checked_at;
+  return sendTrackedError(context, req, client, {
+    ...options, status, message,
+    error: options.error ?? body?.detail ?? body?.message ?? message,
+  }, publicBody);
 }
 
 export function attachErrorTracking(context, req, supabase, options = {}) {
@@ -175,7 +217,14 @@ export function attachErrorTracking(context, req, supabase, options = {}) {
 export async function respondTracked(context, status, body, extraHeaders, options = {}) {
   const tracking = context?.__errorTracking || null;
   if (!tracking?.supabase?.from) {
-    return respond(context, status, body, extraHeaders);
+    // attachErrorTracking did not run in this request: answer without a support code, and keep
+    // the original error in the operational log instead of losing it.
+    logTrackingFailure(context, 'tracking_not_attached', {
+      status,
+      publicMessage: body?.message || body?.error || null,
+      error: options.error,
+    });
+    return respond(context, status, { message: body?.message || body?.error || 'internal_error' }, extraHeaders);
   }
 
   const responseBody = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -186,6 +235,7 @@ export async function respondTracked(context, status, body, extraHeaders, option
     orgId: options.orgId || tracking.orgId || null,
     userId: options.userId || tracking.userId || null,
     error: options.error || null,
+    headers: extraHeaders,
     metadata: {
       ...(tracking.metadata && typeof tracking.metadata === 'object' ? tracking.metadata : {}),
       ...(options.metadata && typeof options.metadata === 'object' ? options.metadata : {}),
