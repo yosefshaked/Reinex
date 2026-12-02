@@ -97,6 +97,7 @@ Missing step 2 causes PostgreSQL error `42P10` at runtime — silent in code rev
 
 ## Finding and running tests
 - Node tests use `node --test`. A unit test may sit next to its module (`api/**`, `src/**`); shared tests are in `tests/`; tests that need a running local DB or API are in `tests/integration/` (run one with `node --test <file>` against the local stack, never production; `npm run test:isolation-stress-test`); browser and API scenarios are in `tests/automatic-tester/` (runner: `node tests/automatic-tester/runner.js --script <name>`; each run's report is written to `local/reports/automatic-tester/run-<timestamp>/report.html`).
+- On Windows, `tests\automatic-tester\setup.bat --all` prepares local Supabase, private S3 backup storage and the Functions host, then runs every scenario in a visible browser. It reports warnings and returns a failure exit code when a workflow fails. Use a dedicated local QA database: scenarios modify its fixtures and settings.
 - Find the tests for a module with `git grep -l "<module or function name>" -- "*.test.js" tests/automatic-tester/scripts`.
 - `npm run test:finance-calendar` runs a fixed list of files (finance and others); `npm run verify:beta` runs it too. Neither `npm run build` nor CI runs it.
 - CI runs `tests/validate-plans-index.test.js` ("Plan registry" workflow) and `tests/check-doc-links.test.js` ("Doc links" workflow) directly.

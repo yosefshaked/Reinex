@@ -250,7 +250,10 @@ async function runApiCall(page, params, ctx) {
     data: resolvedBody ? JSON.stringify(resolvedBody) : undefined,
   });
 
-  if (!response.ok() && !ignoreStatus.includes(response.status())) {
+  const unexpectedStatus = params.expectedStatus !== undefined
+    ? response.status() !== params.expectedStatus
+    : !response.ok() && !ignoreStatus.includes(response.status());
+  if (unexpectedStatus) {
     const text = await response.text();
     throw new Error(
       `API call ${method} ${endpoint} returned ${response.status()}\n  Body: ${text.slice(0, 500)}`
@@ -258,6 +261,17 @@ async function runApiCall(page, params, ctx) {
   }
 
   const data = await response.json().catch(() => ({}));
+  for (const [field, minimum] of Object.entries(params.minimumFields || {})) {
+    if (!Number.isFinite(data[field]) || data[field] < minimum) {
+      throw new Error(`API call ${method} ${endpoint}: expected ${field} >= ${minimum}, got ${data[field]}`);
+    }
+  }
+
+  for (const [field, expected] of Object.entries(params.expectedFields || {})) {
+    if (data[field] !== expected) {
+      throw new Error(`API call ${method} ${endpoint}: expected ${field}=${expected}, got ${data[field]}`);
+    }
+  }
 
   function resolveField(obj, fieldPath) {
     if (!fieldPath) return obj;

@@ -37,9 +37,9 @@ echo.
 echo Checking Supabase...
 where supabase >nul 2>&1
 if errorlevel 1 (
-    echo [WARN] Supabase CLI not found - assuming it is already running.
+    echo [ERROR] The Supabase CLI is required to configure local S3 storage.
     echo        Install CLI: https://supabase.com/docs/guides/cli
-    goto :after_supabase
+    exit /b 1
 )
 
 set "SUPABASE_STATUS_LOG=%TEMP%\reinex-supabase-status-%RANDOM%.log"
@@ -77,16 +77,13 @@ if not exist "%TESTER_ROOT%\supabase\config.toml" (
     )
 )
 
-echo Supabase is not running. Starting it now in a new window...
-start "Supabase" /D "%TESTER_ROOT%" cmd /k "call supabase start"
-echo.
-echo Supabase is starting in that window.
-echo When you see "Started supabase local development setup" press any key here.
-pause
+echo Starting the local tester Supabase stack...
+call supabase start >nul
+if errorlevel 1 exit /b 1
 
 echo Verifying Supabase after startup...
 pushd "%TESTER_ROOT%"
-call supabase status
+call supabase status >nul
 set "SUPABASE_STATUS_ERROR=%ERRORLEVEL%"
 popd
 if not "%SUPABASE_STATUS_ERROR%"=="0" (
@@ -98,32 +95,6 @@ echo [OK] Supabase is running
 
 :after_supabase
 
-REM == 4. Reinex app ==
-echo.
-echo Checking Reinex app (port 4280 or 5173)...
-curl -sf --max-time 2 http://localhost:4280/api/config >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] App is running on port 4280
-    goto :after_app
-)
-curl -sf --max-time 2 http://localhost:5173/api/config >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] App is running on port 5173
-    goto :after_app
-)
-
-echo App is not running. Starting it now in two new windows...
-pushd "%~dp0..\.."
-start "Reinex API" cmd /k "cd api && npm install && func start"
-start "Reinex Dev" cmd /k "npm run dev"
-popd
-echo.
-echo The app is starting in those windows.
-echo Wait until you see "Local: http://localhost:5173" in the Reinex Dev window.
-pause
-
-:after_app
-
 REM == 5. npm install ==
 echo.
 echo Installing npm dependencies...
@@ -133,6 +104,40 @@ if errorlevel 1 (
     pause & exit /b 1
 )
 echo [OK] Dependencies installed
+
+call node setup-storage.js
+if errorlevel 1 exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TESTER_ROOT%\setup-functions.ps1"
+if errorlevel 1 exit /b 1
+
+REM == 4. Reinex app ==
+echo.
+echo Checking Reinex app (port 4280 or 5173)...
+curl -sf --max-time 2 http://localhost:4280/api/config >nul 2>&1
+if not errorlevel 1 (
+    echo [OK] App is running on port 4280
+    goto :after_app
+)
+curl -sf --max-time 2 http://127.0.0.1:5173/ >nul 2>&1
+if not errorlevel 1 goto :after_app
+curl -sf --max-time 2 http://localhost:5173/ >nul 2>&1
+if not errorlevel 1 (
+    echo [OK] App is running on port 5173
+    goto :after_app
+)
+
+echo Starting the local frontend...
+pushd "%~dp0..\.."
+start "Reinex Dev" /min cmd /c "npm run dev"
+popd
+for /l %%i in (1,1,60) do (
+    curl -sf --max-time 2 http://localhost:5173/api/config >nul 2>&1 && goto :after_app
+    ping -n 2 127.0.0.1 >nul
+)
+echo [ERROR] Frontend did not become ready.
+exit /b 1
+
+:after_app
 
 REM == 6. Playwright browsers ==
 echo.
@@ -151,11 +156,7 @@ call node setup.js
 if errorlevel 1 (
     echo.
     echo [ERROR] setup.js failed. See the output above for details.
-    if not exist ".env" (
-        echo         No .env was created. Fix the error and re-run this script.
-        pause & exit /b 1
-    )
-    echo [WARN] setup.js had errors but .env already exists - continuing.
+    exit /b 1
 ) else (
     echo [OK] Setup complete - .env is ready
 )
@@ -170,11 +171,17 @@ echo   Run tests:       node runner.js --all --headed
 echo   One script:      node runner.js --script student-lifecycle --headed
 echo   Validate only:   node runner.js --validate
 echo.
+if /i "%~1"=="--all" goto :run_all
 set /p RUN_NOW=Run all tests now? [Y/N]:
 if /i "!RUN_NOW!"=="Y" (
     echo.
-    call npm run test:headed
+    goto :run_all
 )
 
 echo.
 pause
+exit /b 0
+
+:run_all
+call npm run test:headed -- --no-stop-on-fail
+exit /b %ERRORLEVEL%

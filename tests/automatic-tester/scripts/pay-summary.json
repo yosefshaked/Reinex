@@ -328,6 +328,7 @@
         {
           "id": "wait-table",
           "action": "waitForSelector",
+          "timeout": 90000,
           "selector": "[data-payroll-table]"
         },
         {
@@ -339,6 +340,7 @@
         {
           "id": "assert-employee-row",
           "action": "waitForSelector",
+          "timeout": 90000,
           "selector": "[data-payroll-row='{{PAY_INSTRUCTOR_ID}}']:has-text('סיכום שכר {{RUN_NUMERIC_ID}}'):has-text('לא סומן: 1'):has-text('₪150.00')"
         },
         {

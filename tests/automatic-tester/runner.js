@@ -139,6 +139,7 @@ async function runPreflight(env) {
   if (warnings.length === 0 && issues.length === 0) {
     console.log(`  ${C.green('✓')} Environment looks good.`);
   }
+  return warnings.length;
 }
 
 // ─── Script loading ───────────────────────────────────────────────────────
@@ -244,9 +245,7 @@ async function main() {
 
   // ── Phase 0: Pre-flight ───────────────────────────────────────────────
 
-  if (!opts.validateOnly) {
-    await runPreflight(env);
-  }
+  const preflightWarnings = opts.validateOnly ? 0 : await runPreflight(env);
 
   // ── Phase 1: Validation ───────────────────────────────────────────────
 
@@ -319,7 +318,7 @@ async function main() {
   // ── Phase 4: Execute scripts ──────────────────────────────────────────
 
   const runResults = [];
-  let hasAnyFailure = false;
+  let hasAnyFailure = invalidCount > 0;
 
   for (const { script } of targetScripts) {
     console.log(C.bold(`▶ ${script.meta.name}`));
@@ -435,6 +434,8 @@ async function main() {
 
   console.log(C.bold('\n── Summary ──────────────────────────────────────────────\n'));
   console.log(`  Workflows : ${C.green(passWf + ' passed')}  ${failWf > 0 ? C.red(failWf + ' failed') : C.grey('0 failed')}`);
+  console.log(`  Warnings  : ${preflightWarnings} environment, ${warnCount} script validation`);
+  if (invalidCount) console.log(C.red(`  Invalid scripts: ${invalidCount} (see report)`));
   console.log(`  Report    : ${reportPath}\n`);
 
   process.exit(hasAnyFailure ? 1 : 0);
