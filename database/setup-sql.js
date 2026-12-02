@@ -6736,8 +6736,9 @@ CREATE INDEX IF NOT EXISTS "RateHistory_employee_basis_effective_date_idx"
 --     ('active' default, 'inactive', 'all');
 --   - tag: the profile's tags contain p_tag_id;
 --   - search: p_search_primary (the first term, lower case) in any of first, middle and last name,
---     identity number, phone or email; with several terms, every term in the joined text, where an
---     anonymized profile's identity number, phone and email are hidden;
+--     identity number, phone or email; with several terms, every term in the joined text. An
+--     anonymized profile's identity number, phone and email never match (they are hidden in every
+--     response), even when an old value is still stored;
 --   - instructor: the student is on an active template of that instructor, directly or as a
 --     participant of a group template;
 --   - primary schedule: the earliest day (Sunday first), then time, over the student's active
@@ -6870,9 +6871,14 @@ AS $function$
         OR strpos(lower(COALESCE(cp.first_name, '')), p_search_primary) > 0
         OR strpos(lower(COALESCE(cp.middle_name, '')), p_search_primary) > 0
         OR strpos(lower(COALESCE(cp.last_name, '')), p_search_primary) > 0
-        OR strpos(lower(COALESCE(cp.identity_number, '')), p_search_primary) > 0
-        OR strpos(lower(COALESCE(cp.phone, '')), p_search_primary) > 0
-        OR strpos(lower(COALESCE(cp.email, '')), p_search_primary) > 0
+        OR (
+          cp.privacy_status IS DISTINCT FROM 'anonymized'
+          AND (
+            strpos(lower(COALESCE(cp.identity_number, '')), p_search_primary) > 0
+            OR strpos(lower(COALESCE(cp.phone, '')), p_search_primary) > 0
+            OR strpos(lower(COALESCE(cp.email, '')), p_search_primary) > 0
+          )
+        )
       )
       AND (
         COALESCE(cardinality(p_search_terms), 0) = 0

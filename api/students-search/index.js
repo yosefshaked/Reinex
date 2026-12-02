@@ -1,10 +1,7 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
-import {
-  filterStudentsBySearchTerms,
-  parseStudentSearchQuery,
-} from '../_shared/student-search.js';
+import { parseStudentSearchQuery } from '../_shared/student-search.js';
 import {
   ensureMembership,
   isAdminOrOffice,
@@ -17,7 +14,13 @@ import {
 } from '../_shared/org-bff.js';
 import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
-import { buildRosterRpcParams, loadStudentsRoster } from '../_shared/students-roster.js';
+import {
+  buildRosterRpcParams,
+  buildStudentSearchResults,
+  loadStudentsRoster,
+  readInstructorsCanViewInactiveStudents,
+  resolveSearchRosterStatus,
+} from '../_shared/students-roster.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 function respondStudentsSearchError(context, status, message, error, metadata = {}) {
@@ -132,10 +135,24 @@ export default async function (context, req) {
     instructorEmployeeId = instructorId;
   }
 
+  // Inactive students: the same rule as the roster list. Managers find every student; an
+  // instructor finds inactive students of their own templates only when the organisation allows it.
+  let instructorsCanViewInactive = false;
+  if (!isAdminOrOffice(role)) {
+    const { value, error: settingsError } = await readInstructorsCanViewInactiveStudents(supabase, orgId);
+    if (settingsError) {
+      context.log?.warn?.('students-search failed to read inactive visibility setting', {
+        message: settingsError?.message,
+        orgId,
+      });
+    }
+    instructorsCanViewInactive = value;
+  }
+
   // The matches, by name, in Postgres (no id list in the request URL): at most 25 candidates, as before.
   const { rows: rosterRows, error: rosterError } = await loadStudentsRoster(supabase, buildRosterRpcParams({
     orgId,
-    status: 'all',
+    status: resolveSearchRosterStatus({ canManageRoster: isAdminOrOffice(role), instructorsCanViewInactive }),
     search: searchSpec,
     instructorEmployeeId,
     sort: 'name',
@@ -169,7 +186,8 @@ export default async function (context, req) {
           identity_number,
           phone,
           email,
-          is_active
+          is_active,
+          privacy_status
         )
       `),
     'id',
@@ -184,26 +202,9 @@ export default async function (context, req) {
     });
   }
 
-  const data = rosterData;
-
-  const results = (Array.isArray(data) ? data : []).map((row) => ({
-    id: row.id,
-    client_profile_id: row.client_profile_id,
-    first_name: row.client_profile?.first_name || '',
-    middle_name: row.client_profile?.middle_name || null,
-    last_name: row.client_profile?.last_name || '',
-    identity_number: row.client_profile?.identity_number || null,
-    phone: row.client_profile?.phone || null,
-    email: row.client_profile?.email || null,
-    is_active: row.client_profile?.is_active !== false,
-    client_profile: row.client_profile || null,
-  }));
-  const filteredResults = filterStudentsBySearchTerms(results, searchSpec)
-    .sort((left, right) => {
-      const leftName = [left?.first_name, left?.middle_name, left?.last_name].filter(Boolean).join(' ');
-      const rightName = [right?.first_name, right?.middle_name, right?.last_name].filter(Boolean).join(' ');
-      return leftName.localeCompare(rightName, 'he');
-    });
-
-  return respond(context, 200, filteredResults.slice(0, 8));
+  // Masked (an anonymized profile's identity number, phone and email are hidden), in the roster's
+  // order (by name, Hebrew collation); the first 8, as before. The search terms were already
+  // applied in list_students_roster, on the masked text.
+  const results = buildStudentSearchResults(rosterRows, rosterData);
+  return respond(context, 200, results.slice(0, 8));
 }

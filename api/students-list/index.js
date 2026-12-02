@@ -22,6 +22,7 @@ import {
   buildRosterRpcParams,
   buildScheduleMapFromRoster,
   loadStudentsRoster,
+  readInstructorsCanViewInactiveStudents,
 } from '../_shared/students-roster.js';
 import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
 import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
@@ -1088,24 +1089,14 @@ export default async function handler(context, req) {
 
     // Non-admin users need to check the setting
     if (!canManageRoster) {
-      try {
-        const { data: settingRow, error: settingError } = await withOrgScope(supabase, 'Settings', orgId)
-          .select('settings_value')
-          .eq('key', 'instructors_can_view_inactive_students')
-          .maybeSingle();
-
-        if (!settingError && settingRow && typeof settingRow.settings_value === 'boolean') {
-          instructorsCanViewInactive = settingRow.settings_value === true;
-        } else {
-          instructorsCanViewInactive = false;
-        }
-      } catch (settingsError) {
+      const { value, error: settingsError } = await readInstructorsCanViewInactiveStudents(supabase, orgId);
+      if (settingsError) {
         context.log?.warn?.('students-list failed to read inactive visibility setting', {
           message: settingsError?.message,
           orgId,
         });
-        instructorsCanViewInactive = false;
       }
+      instructorsCanViewInactive = value;
     }
 
     let instructorFilterId = '';
