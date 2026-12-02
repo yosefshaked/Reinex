@@ -47,6 +47,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 import { validateScript }              from './engine/validator.js';
 import { runWorkflow }                 from './engine/executor.js';
 import { generateReport }              from './engine/reporter.js';
+import { observeErrorNotices }          from './engine/error-notices.js';
 import { preflightCheck, diagnoseFailure } from './engine/diagnostics.js';
 
 // ─── CLI argument parsing ─────────────────────────────────────────────────
@@ -337,6 +338,13 @@ async function main() {
       viewport: { width: 1280, height: 800 },
     });
     const page = await browserCtx.newPage();
+    let errorNotices = [];
+    await page.exposeBinding('recordTesterErrorNotice', ({ frame }, text) => {
+      if (frame === page.mainFrame() && typeof text === 'string') {
+        errorNotices.push({ time: new Date().toISOString(), text: text.slice(0, 1200) });
+      }
+    });
+    await page.addInitScript(observeErrorNotices);
 
     // Shared variable map: dynamic date helpers < script variables < env credentials
     // Scripts can override dynamic vars (e.g. to pin a date while debugging).
@@ -349,6 +357,7 @@ async function main() {
     let scriptFailed = false;
 
     for (const workflow of (script.workflows || [])) {
+      errorNotices = [];
       // Check if we should reset the browser context between workflows
       if (workflow.resetSession) {
         await browserCtx.clearCookies();
@@ -372,6 +381,7 @@ async function main() {
         opts.timeout
       );
 
+      wfResult.errorNotices = errorNotices;
       scriptResult.workflows.push(wfResult);
 
       const passed  = wfResult.steps.filter(s => s.status === 'pass').length;
@@ -386,6 +396,7 @@ async function main() {
         `${statusStr}  ${C.grey(`${passed}✓ ${failed}✗ ${skipped}– · ${(wfResult.duration / 1000).toFixed(1)}s`)}`
       );
 
+      if (errorNotices.length) console.log(C.yellow(`    UI error notices: ${errorNotices.length} (see report)`));
       if (wfResult.status === 'fail') {
         scriptFailed = true;
         hasAnyFailure = true;

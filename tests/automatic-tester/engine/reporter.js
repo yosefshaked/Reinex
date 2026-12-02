@@ -92,6 +92,7 @@ function renderStepRow(step) {
 }
 
 function renderWorkflow(wf) {
+  const notices = wf.errorNotices || [];
   const stepRows = wf.steps.map(renderStepRow).join('');
   const passCount = wf.steps.filter(s => s.status === 'pass').length;
   const failCount = wf.steps.filter(s => s.status === 'fail').length;
@@ -103,6 +104,7 @@ function renderWorkflow(wf) {
         <summary class="workflow-summary">
           ${statusBadge(wf.status)}
           <span class="workflow-name">${escHtml(wf.name)}</span>
+          ${notices.length ? `<span class="warn">UI error notices: ${notices.length}</span>` : ''}
           <span class="workflow-meta">
             ${fmtMs(wf.duration)} &nbsp;·&nbsp;
             <span class="pass-c">${passCount} passed</span>,
@@ -111,6 +113,7 @@ function renderWorkflow(wf) {
           </span>
         </summary>
         ${wf.description ? `<p class="workflow-desc">${escHtml(wf.description)}</p>` : ''}
+        ${notices.length ? `<ul dir="auto">${notices.map(n => `<li><time>${escHtml(n.time)}</time> · ${escHtml(n.text)}</li>`).join('')}</ul>` : ''}
         <table class="steps-table">
           <thead>
             <tr><th>Status</th><th>Step</th><th>Time</th><th>Screenshot</th></tr>
