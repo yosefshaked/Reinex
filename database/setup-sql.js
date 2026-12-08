@@ -6847,6 +6847,8 @@ BEGIN
   END IF;
 
   -- The versions ----------------------------------------------------------------------------
+  -- A suspension replaces the versions inside it. A return ("active from a date") is from that
+  -- date onward: later versions, such as a suspension scheduled ahead, are removed.
   IF p_status = 'inactive' THEN
     DELETE FROM public.client_settings_history
     WHERE org_id = p_org_id
@@ -6854,6 +6856,12 @@ BEGIN
       AND setting_key = 'status'
       AND effective_date > p_effective_date
       AND effective_date < v_until;
+  ELSE
+    DELETE FROM public.client_settings_history
+    WHERE org_id = p_org_id
+      AND client_profile_id = p_client_profile_id
+      AND setting_key = 'status'
+      AND effective_date > p_effective_date;
   END IF;
 
   INSERT INTO public.client_settings_history

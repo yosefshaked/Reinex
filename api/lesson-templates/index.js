@@ -23,7 +23,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { ensureStudentForClientProfile } from '../_shared/client-profiles.js';
-import { applyStatusToday, withStatusToday } from '../_shared/client-status.js';
+import { applyStatusToday, loadStatusTodayByProfile, withStatusToday } from '../_shared/client-status.js';
 import { ceilClockTimeToGrid } from '../_shared/time-grid.js';
 import { respondTrackedError } from '../_shared/error-events.js';
 
@@ -234,6 +234,48 @@ function normalizeTemplateRecord(template) {
     // Keep legacy student_id field for backward compat with generator fallback.
     participants,
   };
+}
+
+/**
+ * Each participant's student gets the client status today and the next scheduled change, so the
+ * template screens can mute a suspended student (with the return date) and hide an inactive one.
+ * Display only: when the status cannot be read, the participants are returned as they are.
+ */
+async function attachParticipantStatusToTemplateRecords(client, orgId, records, context) {
+  const rows = Array.isArray(records) ? records : [];
+  const clientProfileIds = rows.flatMap((template) => (
+    Array.isArray(template?.participants)
+      ? template.participants.map((participant) => participant?.student?.client_profile_id).filter(Boolean)
+      : []
+  ));
+  if (!clientProfileIds.length) return rows;
+
+  let statusByProfile;
+  try {
+    statusByProfile = await loadStatusTodayByProfile(client, orgId, clientProfileIds);
+  } catch (error) {
+    context?.log?.warn?.('lesson-templates failed to load participant client status', { message: error?.message });
+    return rows;
+  }
+
+  return rows.map((template) => ({
+    ...template,
+    participants: Array.isArray(template?.participants)
+      ? template.participants.map((participant) => {
+          const status = statusByProfile.get(participant?.student?.client_profile_id);
+          if (!status || !participant?.student) return participant;
+          return {
+            ...participant,
+            student: {
+              ...participant.student,
+              is_active: status.is_active,
+              status_next: status.next_status,
+              status_next_on: status.next_status_on,
+            },
+          };
+        })
+      : [],
+  }));
 }
 
 async function attachPrimaryGuardiansToTemplateRecords(client, orgId, records, context) {
@@ -610,12 +652,12 @@ export default async function lessonTemplates(context, req) {
         return tracked500('failed_to_load_lesson_templates', error);
       }
 
-      const rows = await attachPrimaryGuardiansToTemplateRecords(
+      const rows = await attachParticipantStatusToTemplateRecords(supabase, orgId, await attachPrimaryGuardiansToTemplateRecords(
         supabase,
         orgId,
         (Array.isArray(data) ? [...data] : []).map(normalizeTemplateRecord),
         context,
-      );
+      ), context);
       rows.sort(compareTemplatesByDayAndTime);
 
       return respond(context, 200, rows);
@@ -690,12 +732,12 @@ export default async function lessonTemplates(context, req) {
       return tracked500('failed_to_load_lesson_templates', error);
     }
 
-    const rows = await attachPrimaryGuardiansToTemplateRecords(
+    const rows = await attachParticipantStatusToTemplateRecords(supabase, orgId, await attachPrimaryGuardiansToTemplateRecords(
       supabase,
       orgId,
       (Array.isArray(data) ? data : []).map(normalizeTemplateRecord),
       context,
-    );
+    ), context);
     return respond(context, 200, rows);
   }
 

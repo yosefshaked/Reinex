@@ -131,7 +131,9 @@ Calendar
 │   ├── Select instructor, service, time, students
 │   └── Save → lesson appears on calendar
 ├── [יצירה ידנית] → Manual Generation Dialog
-│   └── Bulk-generate lessons from template for a date range
+│   ├── Bulk-generate lessons from template for a date range
+│   ├── Warning when the range starts in the past
+│   └── Students inactive on a date are skipped (count shown in the result)
 └── Workspace dock (bottom)
     └── Queued / in-progress lesson actions
 
@@ -139,7 +141,8 @@ Template Manager `/calendar/templates`
 ├── Weekly grid (days × instructor)
 ├── Template slot (click) → Edit Template Dialog
 │   ├── Service, time, capacity, instructor
-│   ├── Participants list (multi-student)
+│   ├── Participants list (multi-student): a suspended student muted with the return date;
+│   │   inactive students hidden behind "הצג N תלמידים לא פעילים"
 │   └── Waiting list candidates toggle (capacity / clear-space)
 ├── [+ הוסף תבנית] → Add Template Dialog
 ├── [הסתר/הצג ממתינים] toggle (visible when candidates exist)
@@ -164,6 +167,10 @@ Students List
 └── Student row (click) → Student Detail Page `/students/:id`
 
 Student Detail `/students/:id/:tab?`
+├── Header status badge: פעיל / פעיל · השהיה מ-… / מושהה, חוזר ב-… / לא פעיל
+├── ⋮ → השהיה → Suspend Dialog: from date (today by default), optional return date; scheduled
+│   lessons in the range that were not documented are removed; the student stays in templates
+├── ⋮ → ביטול השהיה: active from today (also cancels a suspension scheduled ahead)
 ├── Tab: סקירה (Overview)
 │   ├── Personal info, contact, guardians
 │   └── Quick-edit fields

@@ -1,5 +1,5 @@
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { toAgorot, toShekel } from '@/lib/currency.js';
+import { toAgorot } from '@/lib/currency.js';
 import { normalizeTagIdsForWrite } from '@/features/students/utils/tags.js';
 
 function normalizeSpecialRate(value) {
@@ -46,57 +46,27 @@ export async function updateStudentFromForm(payload, { orgId, session, overrides
   });
 }
 
-function buildStudentFormPayloadFromRecord(student, isActive) {
-  return {
-    id: student.id,
-    firstName: student.first_name || '',
-    middleName: student.middle_name || null,
-    lastName: student.last_name || '',
-    identityNumber: student.identity_number || '',
-    dateOfBirth: student.date_of_birth || null,
-    phone: student.phone || null,
-    email: student.email || null,
-    medicalProvider: student.medical_provider || null,
-    notificationMethod: student.default_notification_method || 'whatsapp',
-    specialRate: student.special_rate == null ? null : toShekel(student.special_rate),
-    notesInternal: student.notes_internal || null,
-    tags: Array.isArray(student.tags) ? student.tags : [],
-    isActive,
-    guardianId: student.guardian?.id || null,
-    guardianRelationship: student.guardian?.relationship || null,
-  };
-}
-
-export async function updateStudentStatus(student, isActive, { orgId, session } = {}) {
+/**
+ * Changes a student's dated status in one call: active or inactive from `effectiveDate` (today
+ * when empty), and for a suspension an optional `returnDate`. The server writes the status
+ * versions and removes the undocumented scheduled lessons of the suspension in one transaction.
+ * Returns the student with `status_change` (the counts of what changed).
+ */
+export async function changeStudentStatus(student, { isActive, effectiveDate = '', returnDate = '', notes = '' }, { orgId, session } = {}) {
   if (!student?.id || !orgId) {
     throw new Error('missing_student_update_context');
   }
-
-  const updatedStudent = await authenticatedFetch(`students-list/${student.id}`, {
+  return authenticatedFetch(`students-list/${student.id}`, {
     method: 'PATCH',
     body: {
       org_id: orgId,
-      isActive,
+      is_active: Boolean(isActive),
+      effective_date: effectiveDate || undefined,
+      return_date: returnDate || undefined,
+      notes: notes || undefined,
     },
     session,
   });
-
-  if (updatedStudent?.is_active !== isActive) {
-    throw new Error('student_status_update_not_persisted');
-  }
-
-  const verifiedStudent = await fetchStudentById(student.id, { orgId, session });
-  if (verifiedStudent?.is_active === isActive) {
-    return verifiedStudent;
-  }
-
-  await updateStudentFromForm(buildStudentFormPayloadFromRecord(student, isActive), { orgId, session });
-  const retriedStudent = await fetchStudentById(student.id, { orgId, session });
-  if (retriedStudent?.is_active !== isActive) {
-    throw new Error('student_status_update_not_persisted');
-  }
-
-  return retriedStudent;
 }
 
 export async function fetchStudentById(studentId, { orgId, session } = {}) {

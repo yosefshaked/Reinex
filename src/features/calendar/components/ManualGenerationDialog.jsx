@@ -444,6 +444,15 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
             </div>
           </div>
 
+          {activeMode === 'full_range' && startDate && startDate < getTodayLocalDateString() && (
+            <Alert className="border-amber-200 bg-amber-50 text-amber-950">
+              <AlertTriangle className="h-4 w-4 text-amber-700" />
+              <AlertDescription>
+                הטווח מתחיל בתאריך שעבר: שיעורים ייווצרו גם בימים שכבר עברו.
+              </AlertDescription>
+            </Alert>
+          )}
+
           {activeMode === 'retry_failed' && (
             <Alert className="border-blue-200 bg-blue-50 text-blue-950">
               <AlertTriangle className="h-4 w-4 text-blue-700" />
@@ -476,6 +485,14 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                 <div className="rounded border bg-white p-2">מועמדים: <span className="font-medium">{result.summary?.candidate_slots ?? 0}</span></div>
                 <div className="rounded border bg-white p-2">להוספה: <span className="font-medium">{result.summary?.to_insert_instances ?? 0}</span></div>
                 <div className="rounded border bg-white p-2">קונפליקטים: <span className="font-medium">{result.summary?.conflicts ?? 0}</span></div>
+                {(result.summary?.skipped_inactive_students ?? 0) > 0 && (
+                  <div
+                    className="rounded border bg-white p-2"
+                    title="תלמידים מושהים או לא פעילים בתאריך השיעור נשארים בתבנית אבל לא נוצר להם שיעור."
+                  >
+                    דולגו (תלמיד לא פעיל): <span className="font-medium">{result.summary.skipped_inactive_students}</span>
+                  </div>
+                )}
                 <div className="rounded border bg-white p-2">שגיאות החלה: <span className="font-medium">{result.summary?.apply_errors ?? 0}</span></div>
               </div>
 

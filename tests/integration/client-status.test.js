@@ -154,6 +154,20 @@ async function generate(org, startDate, endDate) {
   return merged;
 }
 
+async function rosterIds(org, status) {
+  const context = contextFor();
+  await studentsListHandler(context, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${org.token}`, 'x-org-id': org.orgId },
+    query: { org_id: org.orgId, status },
+    params: {},
+  });
+  const result = readBody(context);
+  assert.equal(result.status, 200, `${JSON.stringify(result.body)} ${result.errors.join(' | ')}`);
+  const rows = Array.isArray(result.body) ? result.body : result.body?.data || result.body?.students || [];
+  return new Set(rows.map((row) => row.id));
+}
+
 /** The local dates of a student's lessons, sorted. */
 async function lessonDatesOf(org, student) {
   const { data, error } = await admin
@@ -296,6 +310,35 @@ describe('dated client status', () => {
       const dates = await lessonDatesOf(org, student);
       for (const monday of SUSPENDED_MONDAYS) assert.ok(!dates.includes(monday), monday);
     }
+  });
+
+  it('a return from today cancels a suspension scheduled ahead', async () => {
+    const scheduled = await patchStatus(org, groupStaying, { is_active: false, effective_date: '2027-03-15' });
+    assert.equal(scheduled.status, 200, `${JSON.stringify(scheduled.body)} ${scheduled.errors.join(' | ')}`);
+    assert.equal(scheduled.body.is_active, true);
+    assert.equal(scheduled.body.status_next, 'inactive');
+    assert.equal(scheduled.body.status_next_on, '2027-03-15');
+    assert.ok(!(await lessonDatesOf(org, groupStaying)).includes('2027-03-15'));
+
+    const cancelled = await patchStatus(org, groupStaying, { is_active: true });
+    assert.equal(cancelled.status, 200, `${JSON.stringify(cancelled.body)} ${cancelled.errors.join(' | ')}`);
+    assert.equal(cancelled.body.status_next, null);
+    assert.ok((await lessonDatesOf(org, groupStaying)).includes('2027-03-15'));
+  });
+
+  it('the roster list follows the status today: suspended is inactive, a suspension ahead is still active', async () => {
+    const ahead = await seedStudent(org, 'השהיה-עתידית');
+    const scheduled = await patchStatus(org, ahead, { is_active: false, effective_date: '2027-05-03' });
+    assert.equal(scheduled.status, 200, `${JSON.stringify(scheduled.body)} ${scheduled.errors.join(' | ')}`);
+    const suspendedNow = await seedStudent(org, 'מושהה-היום');
+    const now = await patchStatus(org, suspendedNow, { is_active: false, return_date: '2027-05-03' });
+    assert.equal(now.status, 200, `${JSON.stringify(now.body)} ${now.errors.join(' | ')}`);
+
+    const active = await rosterIds(org, 'active');
+    const inactive = await rosterIds(org, 'inactive');
+    assert.ok(active.has(ahead.studentId) && !inactive.has(ahead.studentId));
+    assert.ok(inactive.has(suspendedNow.studentId) && !active.has(suspendedNow.studentId));
+    assert.ok(active.has(groupStaying.studentId));
   });
 
   it('refuses a return date that is not after the suspension date', async () => {

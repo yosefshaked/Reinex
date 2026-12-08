@@ -214,6 +214,10 @@ function buildDynamicVars() {
     CURRENT_YEAR: todayKey().slice(0, 4),
     TODAY_DISPLAY: todayKey().split('-').reverse().join('.'),
     NEXT_MONTH_FIRST_DAY: addMonths(firstDayOfMonth(todayKey()), 1),
+    NEXT_MONTH_FIRST_DAY_DISPLAY: addMonths(firstDayOfMonth(todayKey()), 1).split('-').reverse().join('.'),
+    // A future range for a scheduled suspension and its return date (dated client status).
+    MONTH_AFTER_NEXT_FIRST_DAY: addMonths(firstDayOfMonth(todayKey()), 2),
+    MONTH_AFTER_NEXT_FIRST_DAY_DISPLAY: addMonths(firstDayOfMonth(todayKey()), 2).split('-').reverse().join('.'),
     RUN_ID:              `run-${runNumericId}`,
     RUN_UUID:            randomUUID(),
     RUN_NUMERIC_ID:      runNumericId,

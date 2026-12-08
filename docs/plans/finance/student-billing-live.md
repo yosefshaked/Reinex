@@ -1,10 +1,11 @@
 # Student billing: live charges, one wallet, HMO pipeline (stage 7)
 
 ## Resume here
-- **Stage:** S0 and S1 are done (2026-12-08). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S2. Student status by date and suspension.
-- **S1 needs migration 0007 run by hand on the shared database before `setup-sql.js`,** as every migration.
-- **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `tests/billing-calculation.test.js` (S5 and S6), `tests/client-status.test.js` (S2), and `npm run test:billing-scale` against a local stack (S5 and S6).
+- **Stage:** S0, S1 and S2 are done (2026-12-08). The plan was written on 2026-12-07 after the owner's decisions below.
+- **Next subtask:** S3. Dated policies and prices.
+- **Migrations 0007 (S1) and 0008 (S2) run by hand on the shared database before `setup-sql.js`,** as every migration.
+- **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `tests/billing-calculation.test.js` (S5 and S6), and `npm run test:billing-scale` against a local stack (S5 and S6).
+- **Integration tests on a local stack:** `npm run test:billing-scale` and `npm run test:client-status-integration`.
 - **Blockers:** none.
 - **Before building S7,** the owner approves a mockup of the HMO pipeline.
 - **Branch:** `fix/stage7-student-billing`. It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
@@ -129,7 +130,7 @@ Each subtask is one commit, and the tests run before the next one starts.
   - `tests/billing-calculation.test.js`: the price and policy on the lesson date, a policy change that does not re-price the past, the waiver, unmarked as attended and its flag, the personal price against the copay, a no-show under `student_private_rate` and `copay_only`, what is claimable, the slot order (an unmarked lesson takes a slot, marked lessons first, no slot for a no-show, a submitted line keeps its slot), the local month of a lesson at 00:30 on the 1st, the wallet sum, and a cancelled payment cancelled twice.
   - `tests/client-status.test.js` (`api/_shared/client-status.js`): the status on a date, the owner's Monday example, a future suspension, the template display (suspended with a return date, inactive), generation skipping, and the opening row for a profile inactive today.
 - [x] S0.2 `tests/integration/billing-scale.test.js` (`npm run test:billing-scale`), on a local stack at the regular URL limit. Today it fails both ways: the billing page of a student with 300 lessons returns 500 "URI too long", and the overview lists 200 of 250 students. The policy-save case is not kept as a regression test, because S3 removes the resync that failed.
-- [ ] Still to write with the stage that builds the code: concurrent submissions on the last slot (S5, against the database), the client-profile wallet across a one-time customer who becomes a student (S6), two partial HMO payments for one month (S7), and the suspension RPC (S2, tester scenario).
+- [ ] Still to write with the stage that builds the code: concurrent submissions on the last slot (S5, against the database), the client-profile wallet across a one-time customer who becomes a student (S6), two partial HMO payments for one month (S7), and the suspension RPC (S2: done, `tests/integration/client-status.test.js` and the tester scenario `student-suspension`).
 
 ### S1: foreign keys on `"SettingsHistory"` (dedicated commit)
 - [x] Migration 0007 and the snapshot: `created_by` → `auth.users` (`ON DELETE SET NULL`) and `employee_id` → `"Employees"` (no action on delete, as `RateHistory`; the migration stops if a version names a missing employee); the all-zero value → `NULL`; the index is now `settings_history_version_uidx`, `NULLS NOT DISTINCT`.
@@ -138,13 +139,13 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [x] Proven on the isolated stack: the migration twice, the snapshot twice, a duplicate organisation version refused, and the real save, replace and cancel through PostgREST with a `NULL` employee.
 
 ### S2: student status by date and suspension
-- [ ] `client_settings_history`, with its FKs, RLS, purge manifest and backup lists.
-- [ ] The status view and the opening rows for profiles inactive today; the roster RPC, search, instructor access and every other reader and writer of `is_active` move to it. The list, search and instructor access are compared for an active client, an inactive client and a future suspension before `is_active` is dropped.
-- [ ] One atomic suspension, as an RPC: store the dated status, remove the student from generated unmarked and undocumented lessons after the date, and delete a lesson left empty. The templates are not changed. Reactivation stores its dated status.
-- [ ] `calendar-generate` skips a client who is not active on the lesson date, also through the `lesson_templates.student_id` fallback.
-- [ ] Templates: a temporarily suspended student is shown muted with the return date; an inactive student is hidden, with an option to show.
-- [ ] A warning in the generate dialog when the range includes past dates.
-- [ ] A tester scenario for the whole suspension flow, including the owner's example: suspended on 1.11.26 and reactivated on 1.12.26 on Mondays, so the last lesson is on 26.10 and the first one back is on 7.12. It also covers a group template, an old single-student template and a lesson already documented.
+- [x] `client_settings_history`, with its FKs, RLS and the purge manifest (v1.3, step 12.4). Backups list every table with `org_id`, so no backup list changes.
+- [x] The `client_status_today` view and the opening rows for profiles inactive in the old column (migration 0008, which then drops `client_profiles.is_active`). The roster RPC, search, check-id, link search, maintenance export and import, bulk create, imports, waiting-list matches and erasure read and write through it. The roster list is compared for an active client, a client suspended today and a suspension ahead in the integration test.
+- [x] One atomic RPC, `set_client_profile_status`: the dated status (with an optional return date); removes the student from scheduled, undocumented lessons in the range and deletes a lesson left empty; the templates are not changed. A return is "active from the date onward": it removes a suspension scheduled ahead and adds the student back to the scheduled lessons of their templates.
+- [x] `calendar-generate` skips a client who is not active on the lesson date, also through the `lesson_templates.student_id` fallback, and reports `skipped_inactive_students`.
+- [x] Templates: a temporarily suspended student is shown muted with the return date; an inactive student is hidden, with "הצג N תלמידים לא פעילים".
+- [x] A warning in the generate dialog when the range starts in the past, and the skipped count in its result.
+- [x] Tests: `tests/client-status.test.js` and `tests/student-status.test.js` (in `test:finance-calendar`); `tests/integration/client-status.test.js` with the owner's example moved into 2027 (suspended Sunday 31.1, back Tuesday 2.3, Mondays: last lesson 25.1, first back 8.3), a group template, a legacy template, a documented lesson, regeneration and the roster; the tester scenario `student-suspension` (schedule, cancel, suspend with a return date).
 
 ### S3: dated policies and prices
 - [ ] Billing policies as dated keys; one save path for Settings and Financials, with an effective date; the resync is removed.
@@ -203,4 +204,5 @@ Each subtask is one commit, and the tests run before the next one starts.
 - 2026-12-07: the plan was written. No code has changed yet.
 - 2026-12-08: S1 done: `SettingsHistory` foreign keys, migration 0007.
 - 2026-12-08: S0 written; the new Node tests fail on the missing modules, and `test:billing-scale` fails on the isolated stack with "URI too long" and 200 of 250 students.
+- 2026-12-08: S2 done: the dated client status, migration 0008. The tester scenario passed against a Functions host of this checkout; the shared tester database got 0007, 0008 and the snapshot, and `client_profiles.is_active` was added back there only, so other local checkouts that still write it keep working.
 - 2026-12-08: Codex reviewed the plan. Added: the payment-reversal distinction, the wallet keyed by client profile, the authorization on a submission (moved to S5), opening rows for inactive profiles, payment status per provider and month, and suspension that keeps the student in the template.

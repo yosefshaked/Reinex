@@ -1954,8 +1954,8 @@ export default async function handler(context, req) {
   const returnDate = normalizeString(body?.return_date ?? body?.returnDate) || null;
   const oldIsActive = existingClientProfile.is_active !== false;
 
-  // Nothing to do: the same status from today, with no return date.
-  if (oldIsActive === newIsActive && effectiveDate === todayKey() && !returnDate) {
+  // Nothing to do: the same status from today, with no return date and no change scheduled.
+  if (oldIsActive === newIsActive && effectiveDate === todayKey() && !returnDate && !existingClientProfile.status_next) {
     return respond(context, 200, mergeStudentWithClientProfile(existingStudent, existingClientProfile));
   }
 
