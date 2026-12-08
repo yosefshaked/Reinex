@@ -1,8 +1,9 @@
 # Student billing: live charges, one wallet, HMO pipeline (stage 7)
 
 ## Resume here
-- **Stage:** S0, the tests-first stage, has not started. The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S0.1. Failing tests for the proven bugs.
+- **Stage:** S0 is done (2026-12-08): the failing tests are written. The plan was written on 2026-12-07 after the owner's decisions below.
+- **Next subtask:** S1. Foreign keys on `"SettingsHistory"`.
+- **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `tests/billing-calculation.test.js` (S5 and S6), `tests/client-status.test.js` (S2), and `npm run test:billing-scale` against a local stack (S5 and S6).
 - **Blockers:** none.
 - **Before building S7,** the owner approves a mockup of the HMO pipeline.
 - **Branch:** `fix/stage7-student-billing`. It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
@@ -123,21 +124,11 @@ This is the starting list. Each item is checked against every reader before it i
 Each subtask is one commit, and the tests run before the next one starts.
 
 ### S0: tests that fail on today's code
-- [ ] S0.1 Node tests, each failing today:
-  - a policy change does not re-price lessons before its effective date;
-  - the student billing page and the policy save work with 300+ participants;
-  - a lesson at 00:30 on the 1st belongs to that month;
-  - a suspension does not create `cancelled_student` charges;
-  - a suspension from a future date leaves the student active until that date;
-  - week generation skips a suspended student;
-  - a waived participant is not charged;
-  - an unmarked past lesson takes an authorization slot;
-  - the overview includes every student;
-  - a cancelled payment of ₪100 leaves the balance as it was before the payment, and a second cancellation does nothing;
-  - a one-time customer's prepayment, then becoming a student, a lesson and a refund: the student and client pages show the same balance at every step;
-  - two submissions at once on the last authorization slot, a resubmission, and a lesson changed after its submission;
-  - two partial HMO payments for one month add up to paid in full.
-- [ ] S0.2 Isolated-stack harness scenarios for the two URL-limit cases, which are kept as regression scripts.
+- [x] S0.1 Node tests that state the rules, each failing today because the module does not exist yet. The engine follows the payroll shape: pure functions in `api/_shared/billing-calculation.js`, fed by loaders that read through RPC or paged queries, never URL id lists.
+  - `tests/billing-calculation.test.js`: the price and policy on the lesson date, a policy change that does not re-price the past, the waiver, unmarked as attended and its flag, the personal price against the copay, a no-show under `student_private_rate` and `copay_only`, what is claimable, the slot order (an unmarked lesson takes a slot, marked lessons first, no slot for a no-show, a submitted line keeps its slot), the local month of a lesson at 00:30 on the 1st, the wallet sum, and a cancelled payment cancelled twice.
+  - `tests/client-status.test.js` (`api/_shared/client-status.js`): the status on a date, the owner's Monday example, a future suspension, the template display (suspended with a return date, inactive), generation skipping, and the opening row for a profile inactive today.
+- [x] S0.2 `tests/integration/billing-scale.test.js` (`npm run test:billing-scale`), on a local stack at the regular URL limit. Today it fails both ways: the billing page of a student with 300 lessons returns 500 "URI too long", and the overview lists 200 of 250 students. The policy-save case is not kept as a regression test, because S3 removes the resync that failed.
+- [ ] Still to write with the stage that builds the code: concurrent submissions on the last slot (S5, against the database), the client-profile wallet across a one-time customer who becomes a student (S6), two partial HMO payments for one month (S7), and the suspension RPC (S2, tester scenario).
 
 ### S1: foreign keys on `"SettingsHistory"` (dedicated commit)
 - [ ] Migration 0007 and the snapshot: `created_by` and `employee_id` get FKs; the all-zero value → `NULL`; the index becomes `NULLS NOT DISTINCT`.
@@ -208,4 +199,5 @@ Each subtask is one commit, and the tests run before the next one starts.
 
 ## Progress log
 - 2026-12-07: the plan was written. No code has changed yet.
+- 2026-12-08: S0 written; the new Node tests fail on the missing modules, and `test:billing-scale` fails on the isolated stack with "URI too long" and 200 of 250 students.
 - 2026-12-08: Codex reviewed the plan. Added: the payment-reversal distinction, the wallet keyed by client profile, the authorization on a submission (moved to S5), opening rows for inactive profiles, payment status per provider and month, and suspension that keeps the student in the template.
