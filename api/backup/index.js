@@ -1,7 +1,9 @@
 /* eslint-env node */
+import { utcDateKey } from '../_shared/local-time.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { createSingleClient, readEnv, respond } from '../_shared/org-bff.js';
+import { getSupabaseAdminClient } from '../_shared/supabase-admin.js';
 import {
   encryptBackup,
   exportTenantData,
@@ -9,7 +11,7 @@ import {
 import { appendBackupHistory } from '../_shared/backup-history.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 
 const SERVICE_KEY_HEADER = 'x-backup-service-key';
@@ -22,7 +24,7 @@ function getHeaderValue(req, name) {
 }
 
 function buildBackupFilename(orgId, date = new Date()) {
-  return `backups/${orgId}/${date.toISOString().slice(0, 10)}.enc`;
+  return `backups/${orgId}/${utcDateKey(date)}.enc`;
 }
 
 function extractBackupDate(key) {
@@ -37,7 +39,9 @@ export default async function backupRun(context, req) {
     const expectedServiceKey = env?.BACKUP_SERVICE_KEY;
     if (!expectedServiceKey) {
       context.log?.error?.('backup-run missing BACKUP_SERVICE_KEY');
-      return respond(context, 500, { message: 'server_misconfigured' });
+      return respondTrackedError(context, req, getSupabaseAdminClient(env), {
+        status: 500, message: 'server_misconfigured', error: 'missing_backup_service_key',
+      });
     }
 
     const suppliedServiceKey = getHeaderValue(req, SERVICE_KEY_HEADER);
@@ -148,7 +152,7 @@ export default async function backupRun(context, req) {
     }
 
     try {
-      const cutoffDate = new Date(Date.now() - RETENTION_DAYS * DAY_MS).toISOString().slice(0, 10);
+      const cutoffDate = utcDateKey(new Date(Date.now() - RETENTION_DAYS * DAY_MS));
       const files = await storageDriver.listByPrefix('backups/');
       const staleFiles = files.filter((file) => {
         const fileDate = extractBackupDate(file.key);

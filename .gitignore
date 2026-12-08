@@ -14,7 +14,7 @@ release
 *.local
 
 # Editor directories and files
-.claude/
+.claude/*
 .vscode/*
 !.vscode/extensions.json
 .idea
@@ -25,6 +25,8 @@ release
 *.sln
 *.sw?
 settings.json
+# Shared Claude Code project settings are versioned; local overrides stay ignored.
+!/.claude/settings.json
 .env
 
 /api/local.settings.json
@@ -34,12 +36,13 @@ settings.json
 /.github/agents
 /supabase
 
+# Local output: tester reports, backups, local data and scratch files (see local/README.md)
+/local/*
+!/local/README.md
+# The backup tool's Supabase CLI link state (created by `supabase link` in its folder)
+/tools/backup/supabase
+
 # Temporary data
-/test-data
 /tools/Amir-System-Migration/__pycache__
-/tools/Amir-System-Migration/output/
-/manual-db-backup/backups
-/manual-db-backup/supabase
 /supabase/.temp
-/test/automatic-tester/reports
 /.cache

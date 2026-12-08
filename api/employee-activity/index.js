@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -119,7 +120,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('employee-activity missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -159,7 +160,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -178,7 +179,7 @@ export default async function (context, req) {
 
   if (employeeError) {
     context.log?.error?.('employee-activity failed to load employee', { message: employeeError.message, employeeId });
-    return respond(context, 500, { message: 'failed_to_load_employee' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employee', error: employeeError, orgId, userId });
   }
   if (!employee) {
     return respond(context, 404, { message: 'employee_not_found' });
@@ -198,7 +199,7 @@ export default async function (context, req) {
 
   if (auditError) {
     context.log?.error?.('employee-activity failed to query audit log', { message: auditError.message, employeeId });
-    return respond(context, 500, { message: 'failed_to_load_activity' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_activity', error: auditError, orgId, userId });
   }
 
   const items = (auditRows || [])

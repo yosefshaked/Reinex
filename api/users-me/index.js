@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond } from '../_shared/org-bff.js';
@@ -17,7 +18,7 @@ export default async function (context, req) {
 
   if (!supabaseUrl || !serviceRoleKey) {
     context.log?.error?.('users-me missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -56,7 +57,7 @@ export default async function (context, req) {
       userId,
       message: error?.message,
     });
-    return respond(context, 500, { message: 'failed_to_load_user' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_user', error, userId });
   }
 
   if (adminResult.error) {
@@ -68,7 +69,7 @@ export default async function (context, req) {
     if (status === 404) {
       return respond(context, 404, { message: 'user_not_found' });
     }
-    return respond(context, status, { message: 'failed_to_load_user' });
+    return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_user' }, { error: adminResult.error, userId });
   }
 
   const user = adminResult.data?.user;

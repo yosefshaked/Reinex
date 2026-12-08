@@ -32,7 +32,7 @@ import {
   findClientProfileByIdentityNumber,
 } from '../_shared/client-profiles.js';
 import { normalizePreferredTimesToGrid } from '../_shared/time-grid.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import {
   getNowIso,
   getFutureIso,
@@ -1036,6 +1036,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
   let identityConflictStudentId = '';
   if (identityNumber) {
     const { data: conflictProfile, error } = await findClientProfileByIdentityNumber(client, identityNumber, {
+      orgId,
       excludeId: submission.client_profile_id,
     });
     if (error) {
@@ -1428,7 +1429,7 @@ export default async function waitingListIntake(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('waiting-list-intake missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const controlClient = createSupabaseAdminClient(adminConfig, {

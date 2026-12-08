@@ -451,7 +451,7 @@ export function OrgProvider({ children }) {
   }, [authStatus, authClient, userId, loadMemberships, determineStatus, resetState, applyActiveOrg, hasRuntimeConfig]);
 
   useEffect(() => {
-    // Directory (members + invites) lives in the control DB and does not depend on tenant runtime config
+    // Directory (members + invites) lives in the shared org tables and does not depend on tenant runtime config
     if (!hasRuntimeConfig) {
       return;
     }

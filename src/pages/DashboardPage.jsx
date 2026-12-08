@@ -99,7 +99,7 @@ function groupDashboardTasks(tasks = []) {
 /**
  * Build greeting with proper fallback chain:
  * 1. Instructor name (from tenant DB Instructors table)
- * 2. Account profile name (from control DB profiles table)
+ * 2. Account profile name (from the profiles table)
  * 3. Auth metadata display name (from Supabase Auth user_metadata)
  * 4. Email address 
  */
@@ -112,7 +112,7 @@ function buildGreeting(instructorName, profileName, authName, email) {
     }
   }
 
-  // Priority 2: Profile name from control DB
+  // Priority 2: Profile name from the profiles table
   if (profileName && typeof profileName === "string") {
     const name = profileName.trim()
     if (name) {

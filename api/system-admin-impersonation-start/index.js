@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
 import {
@@ -119,7 +120,7 @@ export default async function adminImpersonationStart(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-impersonation-start: missing supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -133,7 +134,7 @@ export default async function adminImpersonationStart(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   let body = {};
@@ -164,7 +165,7 @@ export default async function adminImpersonationStart(context, req) {
     targetUser = await lookupTargetUser(supabase, targetEmail);
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-start: lookup failed', { message: error?.message });
-    return respond(context, 500, { message: 'target_lookup_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'target_lookup_failed', error });
   }
 
   if (!targetUser) {
@@ -184,12 +185,12 @@ export default async function adminImpersonationStart(context, req) {
     linkData = result.data;
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-start: generateLink failed', { message: error?.message });
-    return respond(context, 500, { message: 'generate_link_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'generate_link_failed', error });
   }
 
   const hashedToken = linkData?.properties?.hashed_token;
   if (!hashedToken) {
-    return respond(context, 500, { message: 'generate_link_missing_token' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'generate_link_missing_token' });
   }
 
   const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
@@ -197,7 +198,7 @@ export default async function adminImpersonationStart(context, req) {
 
   // Record the session. If the impersonation_sessions table is missing we
   // surface a clear error (501) rather than silently failing — the SSOT
-  // setup script at src/lib/setup-sql.js must be applied against the DB.
+  // setup script at database/setup-sql.js must be applied against the DB.
   let sessionRow;
   try {
     const { data, error } = await supabase
@@ -226,17 +227,17 @@ export default async function adminImpersonationStart(context, req) {
         hint: error.hint,
       });
       if (String(error.code) === '42P01') {
-        return respond(context, 501, {
+        return respondWithTracking(context, req, supabase, 501, {
           message: 'impersonation_table_missing',
-          hint: 'Run the SSOT setup script at src/lib/setup-sql.js against your database',
-        });
+          hint: 'Run the SSOT setup script at database/setup-sql.js against your database',
+        }, { error });
       }
       throw error;
     }
     sessionRow = data;
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-start: session insert failed', { message: error?.message });
-    return respond(context, 500, { message: 'session_insert_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_insert_failed', error });
   }
 
   // Audit the start. Failure of audit does not fail the request — but we do

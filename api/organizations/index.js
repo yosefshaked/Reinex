@@ -1,5 +1,7 @@
 /* eslint-env node */
+import { respondWithTracking } from '../_shared/error-events.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
+import { withUserMessage } from '../_shared/user-message.js';
 
 function jsonResponse(context, status, payload, extraHeaders = {}) {
   context.res = {
@@ -237,7 +239,7 @@ export default async function (context, req) {
 
   if (!supabaseUrl || !serviceRoleKey) {
     context.log.error('Supabase metadata credentials are missing.');
-    jsonResponse(context, 500, { error: 'server_misconfigured' });
+    await respondWithTracking(context, req, null, 500, { error: 'server_misconfigured' }, { headers: { 'Cache-Control': 'no-store' } });
     return;
   }
 
@@ -300,7 +302,7 @@ export default async function (context, req) {
   const trimmedName = typeof body.name === 'string' ? body.name.trim() : '';
 
   if (!trimmedName) {
-    jsonResponse(context, 400, { error: 'missing_name', message: 'יש להזין שם ארגון.' });
+    jsonResponse(context, 400, withUserMessage({ error: 'missing_name', message: 'יש להזין שם ארגון.' }));
     return;
   }
 
@@ -356,16 +358,16 @@ export default async function (context, req) {
     });
 
     if (error?.code === '23505') {
-      jsonResponse(context, 409, {
+      jsonResponse(context, 409, withUserMessage({
         error: 'duplicate_organization',
         message: 'ארגון עם שם זה כבר קיים.',
-      });
+      }));
       return;
     }
 
-    jsonResponse(context, 500, {
+    await respondWithTracking(context, req, supabase, 500, {
       error: 'server_error',
       message: 'יצירת הארגון נכשלה. נסה שוב מאוחר יותר.',
-    });
+    }, { error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 }

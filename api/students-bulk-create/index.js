@@ -1,5 +1,6 @@
 // @ts-check
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -11,6 +12,7 @@ import {
   respond,
   resolveOrgId,
   withOrgScope,
+  withUserMessage,
 } from '../_shared/org-bff.js';
 import {
   coerceBooleanFlag,
@@ -150,7 +152,7 @@ export default async function handler(context, req) {
 
   if (!supabaseAdminConfig.supabaseUrl || !supabaseAdminConfig.serviceRoleKey) {
     context.log?.error?.('students-bulk-create missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(supabaseAdminConfig);
@@ -181,7 +183,7 @@ export default async function handler(context, req) {
     role = await ensureMembership(supabase, orgId, userId);
   } catch (membershipError) {
     context.log?.error?.('students-bulk-create failed to verify membership', { message: membershipError?.message, orgId, userId });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -230,12 +232,12 @@ export default async function handler(context, req) {
 
   if (unrecognizedColumns.length > 0) {
     const hebrewCols = Object.keys(COLUMN_MAP).filter((k) => /[\u0590-\u05FF]/.test(k));
-    return respond(context, 400, {
+    return respond(context, 400, withUserMessage({
       code: 'unrecognized_columns',
       message: `עמודות לא מוכרות: ${unrecognizedColumns.join(', ')}`,
       columns: unrecognizedColumns,
       hint: `עמודות חוקיות: ${hebrewCols.join(', ')}`,
-    });
+    }));
   }
 
   const coveredFields = new Set(columnToField.values());
@@ -243,22 +245,22 @@ export default async function handler(context, req) {
   const hasGuardianColumns = coveredFields.has('guardian_first_name') || coveredFields.has('guardian_phone') || coveredFields.has('guardian_relationship');
 
   if (!hasStudentPhone && !hasGuardianColumns) {
-    return respond(context, 400, {
+    return respond(context, 400, withUserMessage({
       code: 'missing_required_columns',
       message: 'חסרה עמודת טלפון (לתלמיד) או עמודות אפוטרופוס (שם פרטי אפוטרופוס, טלפון אפוטרופוס, קשר לתלמיד)',
       missing_fields: ['phone'],
-    });
+    }));
   }
 
   const ALWAYS_REQUIRED = ['first_name', 'last_name', 'identity_number'];
   const missingBase = ALWAYS_REQUIRED.filter((f) => !coveredFields.has(f));
   if (missingBase.length > 0) {
     const LABELS = { first_name: 'שם פרטי', last_name: 'שם משפחה', identity_number: 'מספר זהות' };
-    return respond(context, 400, {
+    return respond(context, 400, withUserMessage({
       code: 'missing_required_columns',
       message: `חסרות עמודות חובה: ${missingBase.map((f) => LABELS[f] || f).join(', ')}`,
       missing_fields: missingBase,
-    });
+    }));
   }
 
   // Load tags catalog
@@ -477,7 +479,7 @@ export default async function handler(context, req) {
 
     if (profileLookupError) {
       context.log?.error?.('students-bulk-create failed to check existing identity numbers', { message: profileLookupError.message, orgId });
-      return respond(context, 500, { message: 'failed_to_validate_identity_numbers' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_validate_identity_numbers', error: profileLookupError, orgId, userId });
     }
 
     for (const row of existingProfiles || []) {
@@ -512,7 +514,7 @@ export default async function handler(context, req) {
 
     if (guardianLookupError) {
       context.log?.error?.('students-bulk-create failed to look up guardians', { message: guardianLookupError.message, orgId });
-      return respond(context, 500, { message: 'failed_to_lookup_guardians' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_lookup_guardians', error: guardianLookupError, orgId, userId });
     }
 
     for (const g of guardians || []) {
@@ -586,11 +588,11 @@ export default async function handler(context, req) {
     (c) => !guardianResolutionMap.has(c.line_number),
   );
   if (unresolvedConflicts.length > 0) {
-    return respond(context, 409, {
+    return respond(context, 409, withUserMessage({
       code: 'unresolved_guardian_name_conflicts',
       message: 'יש התנגשויות שמות אפוטרופוס שלא נפתרו.',
       guardian_name_conflicts: unresolvedConflicts,
-    });
+    }));
   }
 
   // --- Live run: create students ---

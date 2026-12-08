@@ -159,7 +159,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('documents-check: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   // Extract query params
@@ -263,7 +263,7 @@ export default async function (context, req) {
     context.log?.error?.('documents-check: failed to verify membership', {
       message: membershipError?.message,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -282,7 +282,7 @@ export default async function (context, req) {
       entityType,
       entityId,
     });
-    return respond(context, 500, { message: 'failed_to_validate_permissions' });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_validate_permissions', error: permissionError, orgId, userId });
   }
 
   if (!hasPermission) {

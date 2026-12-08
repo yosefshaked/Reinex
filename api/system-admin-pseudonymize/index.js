@@ -1,4 +1,6 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
+import { dateKeyFromUtcCalendarDate } from '../_shared/local-time.js';
 import crypto from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -66,7 +68,7 @@ function buildBucketUpdate(keyBuf, row, fields) {
     const raw = row[field];
     if (raw === null || raw === undefined) continue;
     if (raw instanceof Date) {
-      bucket[field] = raw.toISOString().split('T')[0];
+      bucket[field] = dateKeyFromUtcCalendarDate(raw);
     } else if (typeof raw === 'object') {
       // jsonb arrives from Supabase as a parsed JS object
       bucket[field] = JSON.stringify(raw);
@@ -98,7 +100,7 @@ export default async function systemAdminPseudonymize(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-pseudonymize: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -112,7 +114,7 @@ export default async function systemAdminPseudonymize(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   // ── Input validation ──────────────────────────────────────────────────────
@@ -139,7 +141,7 @@ export default async function systemAdminPseudonymize(context, req) {
   const keyHex = normalizeString(env.STUDENT_PII_ENCRYPTION_KEY || '');
   if (!keyHex || keyHex.length !== 64 || !/^[0-9a-fA-F]+$/.test(keyHex)) {
     context.log?.error?.('system-admin-pseudonymize: STUDENT_PII_ENCRYPTION_KEY missing or invalid');
-    return respond(context, 500, { message: 'server_misconfigured', detail: 'encryption_key_invalid' });
+    return respondWithTracking(context, req, supabase, 500, { message: 'server_misconfigured', detail: 'encryption_key_invalid' });
   }
   const keyBuf = Buffer.from(keyHex, 'hex');
 
@@ -176,7 +178,7 @@ export default async function systemAdminPseudonymize(context, req) {
     context.log?.error?.('system-admin-pseudonymize: student load failed', {
       message: studentError.message,
     });
-    return respond(context, 500, { message: 'database_error' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'database_error', error: studentError });
   }
   if (!student) {
     return respond(context, 404, { message: 'student_not_found' });
@@ -205,7 +207,7 @@ export default async function systemAdminPseudonymize(context, req) {
     context.log?.error?.('system-admin-pseudonymize: billing snapshot failed', {
       message: err?.message,
     });
-    return respond(context, 500, { message: 'billing_check_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'billing_check_failed', error: err });
   }
   if (snapshot?.summary?.balance !== 0) {
     return respond(context, 409, {
@@ -239,7 +241,7 @@ export default async function systemAdminPseudonymize(context, req) {
       message: studentUpdateError.message,
     });
     // students failed — abort before touching any other row
-    return respond(context, 500, { message: 'student_update_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'student_update_failed', error: studentUpdateError });
   }
 
   // ── Step 2: Encrypt client_profiles row ───────────────────────────────────

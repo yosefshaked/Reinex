@@ -14,11 +14,12 @@ import {
   withOrgScope,
   respond,
 } from '../_shared/org-bff.js';
+import { invalidVerifyBody, otpInvalidOrExpiredBody, verifyLockdownBody } from './verify-responses.js';
 import { sendAndLogBrevoEmail } from '../_shared/email-log.js';
-import { fetchStudentIdsByInstructor } from '../_shared/instructor-student-scope.js';
+import { resolveStudentSubmissionsSubject } from '../_shared/submission-subject.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import {
   buildSharedBlockMap,
   collectSharedBlockIds,
@@ -33,14 +34,12 @@ import {
 } from '../_shared/forms-runtime.js';
 import { resolvePublicAppBaseUrl } from '../_shared/public-app-url.js';
 import { resolveClientProfileDeliveryDestination } from '../_shared/form-delivery-destination.js';
+import { formatInstant } from '../_shared/local-time.js';
 const OTP_DIGITS = 6;
 const OTP_TTL_MINUTES = 15;
 const ROUTING_CATEGORY = 'form_submission';
 const FAILED_VERIFY_WINDOW_MINUTES = 5;
 const MAX_VERIFY_FAILURES = 5;
-const INVALID_VERIFY_MESSAGE = 'מזהה או קוד אימות שגויים';
-const OTP_INVALID_OR_EXPIRED_MESSAGE = 'קוד האימות שגוי או שפג תוקפו';
-const VERIFY_LOCKDOWN_MESSAGE = 'מטעמי אבטחה, כל הקישורים הפעילים עבור תלמיד זה בוטלו עקב יותר מדי נסיונות כושלים. יש ליצור קשר עם המרפאה לקבלת קוד חדש.';
 const WAITING_LIST_ROUTING_CATEGORY = 'waiting_list_intake';
 
 function respondFormSubmissionError(context, status, message, error, metadata = {}) {
@@ -624,15 +623,10 @@ async function resolveOrganizationSenderName(controlClient, orgId, context) {
 
 function formatExpirationForDelivery(expiresAt) {
   if (!expiresAt) return '';
-  try {
-    return new Intl.DateTimeFormat('he-IL', {
-      timeZone: 'Asia/Jerusalem',
-      dateStyle: 'short',
-      timeStyle: 'short',
-    }).format(new Date(expiresAt));
-  } catch {
-    return String(expiresAt);
-  }
+  return formatInstant(expiresAt, {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }) || String(expiresAt);
 }
 
 function buildSubmissionAccessText(submitLink, otpCode, identityNumber, formName, expiresAt) {
@@ -1051,9 +1045,30 @@ async function listStudentSubmissions(context, req, { controlClient, env, orgId,
   const requestedClientProfileId = normalizeString(req?.query?.client_profile_id || req?.query?.clientProfileId);
   const limit = parseLimit(req?.query?.limit, 50, 200);
 
-  if (!UUID_PATTERN.test(requestedStudentId) && !UUID_PATTERN.test(requestedClientProfileId)) {
-    return respond(context, 400, { message: 'invalid_client_profile_or_student_id' });
+  // Whose submissions: decided before anything is read or changed. An instructor's client profile
+  // is always the authorised student's own profile (resolveStudentSubmissionsSubject).
+  const subject = await resolveStudentSubmissionsSubject(controlClient, orgId, {
+    userId,
+    canManageRoster,
+    requestedStudentId,
+    requestedClientProfileId,
+  });
+  if (!subject.ok) {
+    if (subject.status >= 500) {
+      context.log?.error?.('form-submissions failed to resolve whose submissions to list', {
+        message: subject.error?.message,
+        userId,
+      });
+      return respondFormSubmissionError(context, subject.status, subject.message, subject.error, {
+        action: subject.action,
+      });
+    }
+    if (subject.status === 400) {
+      return respond(context, 400, { message: subject.message });
+    }
+    return respond(context, 403, { message: subject.message });
   }
+  const { studentId, clientProfileId } = subject;
 
   try {
     await expirePendingOtps(controlClient, orgId, controlClient, context.log);
@@ -1065,43 +1080,6 @@ async function listStudentSubmissions(context, req, { controlClient, env, orgId,
     return respondFormSubmissionError(context, 500, 'failed_to_load_form_submissions', cleanupError, {
       action: 'expire_pending_otps_before_list',
     });
-  }
-
-  let studentId = UUID_PATTERN.test(requestedStudentId) ? requestedStudentId : '';
-  let clientProfileId = UUID_PATTERN.test(requestedClientProfileId) ? requestedClientProfileId : '';
-
-  if (studentId && !clientProfileId) {
-    const { data: student, error: studentError } = await withOrgScope(controlClient, 'students', orgId)
-      .select('id, client_profile_id')
-      .eq('id', studentId)
-      .maybeSingle();
-    if (studentError) {
-      context.log?.error?.('form-submissions failed resolving student client profile', {
-        message: studentError?.message,
-        studentId,
-      });
-      return respondFormSubmissionError(context, 500, 'failed_to_load_form_submissions', studentError, {
-        action: 'resolve_student_client_profile',
-        student_id: studentId,
-      });
-    }
-    clientProfileId = student?.client_profile_id || '';
-  }
-
-  if (!canManageRoster) {
-    const { studentIds, error: lessonError } = await fetchStudentIdsByInstructor(controlClient, userId, { orgId });
-    if (lessonError) {
-      context.log?.error?.('form-submissions failed to resolve instructor student access', {
-        message: lessonError?.message,
-        userId,
-      });
-      return respondFormSubmissionError(context, 500, 'failed_to_check_student_access', lessonError, {
-        action: 'resolve_instructor_student_access',
-      });
-    }
-    if (!studentId || !studentIds.includes(studentId)) {
-      return respond(context, 403, { message: 'forbidden' });
-    }
   }
 
   let submissionsQuery = withOrgScope(controlClient, 'form_submissions', orgId)
@@ -1772,7 +1750,7 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
   const otpCode = normalizeOtp(body?.otp);
 
   if (!identityNumber || otpCode.length !== OTP_DIGITS) {
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   const ipAddress = resolveClientIp(req);
@@ -1795,14 +1773,14 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
         ipAddress,
       });
       if (result.shouldLockDown) {
-        return respond(context, 429, { message: VERIFY_LOCKDOWN_MESSAGE });
+        return respond(context, 429, verifyLockdownBody());
       }
     } catch (rateError) {
       context.log?.warn?.('form-submissions verify failed to process failed attempt', {
         message: rateError?.message,
       });
     }
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   const orgId = normalizeString(routingRow.org_id);
@@ -1816,14 +1794,14 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
         ipAddress,
       });
       if (result.shouldLockDown) {
-        return respond(context, 429, { message: VERIFY_LOCKDOWN_MESSAGE });
+        return respond(context, 429, verifyLockdownBody());
       }
     } catch (rateError) {
       context.log?.warn?.('form-submissions verify failed to process invalid routing attempt', {
         message: rateError?.message,
       });
     }
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   attachErrorTracking(context, req, controlClient, {
@@ -1858,14 +1836,14 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
         ipAddress,
       });
       if (result.shouldLockDown) {
-        return respond(context, 429, { message: VERIFY_LOCKDOWN_MESSAGE });
+        return respond(context, 429, verifyLockdownBody());
       }
     } catch (rateError) {
       context.log?.warn?.('form-submissions verify failed to process missing submission attempt', {
         message: rateError?.message,
       });
     }
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   const subject = await resolveSubmissionSubject(controlClient, orgId, {
@@ -1895,14 +1873,14 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
         ipAddress,
       });
       if (result.shouldLockDown) {
-        return respond(context, 429, { message: VERIFY_LOCKDOWN_MESSAGE });
+        return respond(context, 429, verifyLockdownBody());
       }
     } catch (rateError) {
       context.log?.warn?.('form-submissions verify failed to process student mismatch attempt', {
         message: rateError?.message,
       });
     }
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   let otpChallenge;
@@ -1929,14 +1907,14 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
         ipAddress,
       });
       if (result.shouldLockDown) {
-        return respond(context, 429, { message: VERIFY_LOCKDOWN_MESSAGE });
+        return respond(context, 429, verifyLockdownBody());
       }
     } catch (rateError) {
       context.log?.warn?.('form-submissions verify failed to process invalid otp attempt', {
         message: rateError?.message,
       });
     }
-    return respond(context, 401, { message: OTP_INVALID_OR_EXPIRED_MESSAGE });
+    return respond(context, 401, otpInvalidOrExpiredBody());
   }
 
   const verifyMetadata = normalizeJsonObject(submission.metadata, {});
@@ -2025,7 +2003,7 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
   const ipAddress = resolveClientIp(req);
 
   if (!UUID_PATTERN.test(submissionId) || otpCode.length !== OTP_DIGITS) {
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   let routingRow;
@@ -2040,12 +2018,12 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
   }
 
   if (!routingRow) {
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   const orgId = normalizeString(routingRow.org_id);
   if (!UUID_PATTERN.test(orgId)) {
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   attachErrorTracking(context, req, controlClient, {
@@ -2096,7 +2074,7 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
   }
 
   if (!otpChallenge) {
-    return respond(context, 401, { message: INVALID_VERIFY_MESSAGE });
+    return respond(context, 401, invalidVerifyBody());
   }
 
   const nowIso = getNowIso();
@@ -2290,7 +2268,7 @@ export default async function formSubmissions(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('form-submissions missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const controlClient = createSupabaseAdminClient(adminConfig, {

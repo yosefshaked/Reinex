@@ -2,8 +2,8 @@
 // session-reports — internal, tokenless report write path (Session Reports Phase 2/4/5)
 // A "report" is a form_submissions row: source='internal', is_legacy=false, bound to
 // exactly one lesson_participant_id. See
-// implementations/session-reports/implementation-plan.md (Invariants block) and
-// implementations/session-reports/phase0-delta-audit.md (§2, §3).
+// docs/plans/session-reports/session-reports.md (Invariants block) and
+// docs/plans/session-reports/session-reports/phase0-delta-audit.md (§2, §3).
 //
 // GET   /api/session-reports?student_id=:id
 // GET   /api/session-reports?lesson_instance_id=:id
@@ -357,8 +357,8 @@ async function createReport(context, req, { supabase, orgId, userId, role }) {
       // Rendering contract: the report must always render against the exact
       // schema it was filled with, even after the form is edited/republished
       // later. `forms` only keeps the CURRENT schema, so snapshot it here,
-      // untrimmed, at create time. See implementations/session-reports/
-      // implementation-plan.md ("The report entity" section).
+      // untrimmed, at create time. See docs/plans/session-reports/
+      // session-reports.md ("The report entity" section).
       form_schema_snapshot: formSchema,
       visibility_rules_snapshot: publicFormState.visibility_rules,
       alert_rules_snapshot: publicFormState.alert_rules,

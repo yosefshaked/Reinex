@@ -4,7 +4,7 @@ import { readEnv, respond as _respond } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { getAuthUsersByIds } from '../_shared/auth-users.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 function resolveAdminConfig(context) {
   return readSupabaseAdminConfig(readEnv(context));
@@ -271,8 +271,7 @@ export default async function directory(context, req) {
   const { client: supabase, error } = getAdminClient(context);
   if (error || !supabase) {
     context.log?.error?.('directory missing admin credentials', { message: error?.message });
-    respond(context, 500, { message: 'missing_admin_credentials' });
-    return;
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'missing_admin_credentials', error, headers: { 'Cache-Control': 'no-store' } });
   }
 
   const authUser = await getAuthenticatedUser(context, req, supabase);

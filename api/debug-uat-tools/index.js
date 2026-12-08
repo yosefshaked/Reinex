@@ -1,4 +1,6 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
+import { localDateKey, todayKey } from '../_shared/local-time.js';
 import { Buffer } from 'node:buffer';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
@@ -39,55 +41,9 @@ function safePasswordEquals(candidate, expected) {
   return timingSafeEqual(Buffer.from(left), Buffer.from(right));
 }
 
-async function lockLessonForPayroll({ client, orgId, lessonInstanceId, userId }) {
-  const now = new Date();
-  const periodStart = now.toISOString().slice(0, 10);
-
-  const { data: payrollRun, error: payrollRunError } = await withOrgScope(client, 'payroll_runs', orgId)
-    .insert({
-      period_start: periodStart,
-      period_end: periodStart,
-      status: 'finalized',
-      finalized_at: now.toISOString(),
-      finalized_by: userId,
-      metadata: {
-        debug_uat_tool: true,
-      },
-    })
-    .select('id, status, finalized_at')
-    .single();
-
-  if (payrollRunError) {
-    throw payrollRunError;
-  }
-
-  const { data: lock, error: lockError } = await withOrgScope(client, 'instance_locks', orgId)
-    .insert({
-      lesson_instance_id: lessonInstanceId,
-      lock_source_type: 'payroll_run',
-      lock_source_id: payrollRun.id,
-      lock_reason: 'debug_uat_payroll_lock',
-      created_by: userId,
-      metadata: {
-        debug_uat_tool: true,
-      },
-    })
-    .select('id, lesson_instance_id, lock_source_type, lock_source_id, lock_reason, created_at')
-    .single();
-
-  if (lockError) {
-    throw lockError;
-  }
-
-  return {
-    lock,
-    source: payrollRun,
-  };
-}
-
 async function lockLessonForPaidClaim({ client, orgId, lessonInstanceId, userId }) {
   const now = new Date();
-  const periodStart = now.toISOString().slice(0, 10);
+  const periodStart = todayKey(undefined, now);
 
   const { data: claimBatch, error: claimBatchError } = await withOrgScope(client, 'claim_batches', orgId)
     .insert({
@@ -192,6 +148,7 @@ async function inspectHmoChargeContext({
   const studentId = normalizeString(selectedParticipant.student_id);
   const coverageDecision = studentId
     ? await resolveLessonCoverageDecision(client, {
+      orgId,
       studentId,
       serviceId: instance.service_id,
       lessonDate: instance.datetime_start,
@@ -200,6 +157,7 @@ async function inspectHmoChargeContext({
 
   const allActiveAuthorizationsForStudent = studentId
     ? await loadHmoAuthorizations(client, {
+      orgId,
       studentId,
       activeOnly: true,
     })
@@ -215,7 +173,7 @@ async function inspectHmoChargeContext({
     }
     : selectedParticipant;
 
-  const policies = await loadFinancePolicies(client, orgId);
+  const policies = await loadFinancePolicies(client, orgId, { asOf: localDateKey(instance.datetime_start) || todayKey() });
   const chargeDecision = buildDesiredChargeDescriptors({
     participant: effectiveParticipant,
     service,
@@ -272,7 +230,7 @@ export default async function debugUatTools(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -307,7 +265,7 @@ export default async function debugUatTools(context, req) {
     role = await ensureMembership(supabase, orgId, userId);
   } catch (membershipError) {
     context.log?.error?.('debug-uat-tools failed to verify membership', { message: membershipError?.message });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -354,7 +312,7 @@ export default async function debugUatTools(context, req) {
     return respond(context, 400, { message: 'missing_lesson_instance_id' });
   }
 
-  if (action === 'lock_lesson' && !['payroll', 'paid_claim'].includes(lockKind)) {
+  if (action === 'lock_lesson' && lockKind !== 'paid_claim') {
     return respond(context, 400, { message: 'invalid_lock_kind' });
   }
 
@@ -365,7 +323,7 @@ export default async function debugUatTools(context, req) {
 
   if (instanceError) {
     context.log?.error?.('debug-uat-tools failed to load lesson instance', { message: instanceError.message, lessonInstanceId });
-    return respond(context, 500, { message: 'failed_to_load_lesson_instance' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_lesson_instance', error: instanceError, orgId, userId });
   }
 
   if (!instance) {
@@ -408,9 +366,7 @@ export default async function debugUatTools(context, req) {
       });
     }
 
-    const result = lockKind === 'payroll'
-      ? await lockLessonForPayroll({ client: supabase, orgId, lessonInstanceId, userId })
-      : await lockLessonForPaidClaim({ client: supabase, orgId, lessonInstanceId, userId });
+    const result = await lockLessonForPaidClaim({ client: supabase, orgId, lessonInstanceId, userId });
 
     await logAuditEvent(supabase, {
       orgId,
@@ -455,6 +411,6 @@ export default async function debugUatTools(context, req) {
       lessonInstanceId,
       lockKind,
     });
-    return respond(context, 500, { message: 'failed_to_create_lock' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_lock', error, orgId, userId });
   }
 }

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { todayKey as orgTodayKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -17,7 +18,7 @@ import {
   fetchBillingSnapshot,
 } from '../_shared/student-billing.js';
 import { resolveDashboardTask } from '../_shared/dashboard-tasks.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 
 
 const MAX_BODY_BYTES = 96 * 1024;
@@ -302,7 +303,7 @@ async function buildHmoClaimsReadModel({
 
   const serviceMap = new Map((services || []).map((row) => [row.id, row]));
   const providerMap = new Map((providers || []).map((row) => [row.id, row]));
-  const todayKey = normalizeDateKey(new Date().toISOString().slice(0, 10));
+  const todayKey = normalizeDateKey(orgTodayKey());
 
   const { data: activeAuthorizationStudents, error: activeAuthorizationStudentsError } = await withOrgScope(client, 'hmo_authorizations', orgId)
     .select(`
@@ -604,7 +605,7 @@ export default async function (context, req) {
   const env = readEnv(context);
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -959,7 +960,7 @@ export default async function (context, req) {
       details: error?.details || null,
     });
     const mapped = mapBillingActionError(error?.message || error?.code, error);
-    return respond(context, mapped.status, mapped.body);
+    return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
   }
 
   return respond(context, 405, { message: 'method_not_allowed' });

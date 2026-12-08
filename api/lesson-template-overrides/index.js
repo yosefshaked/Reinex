@@ -13,6 +13,8 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { checkInstructorRateForLesson } from '../_shared/employee-finance.js';
+import { respondTrackedError } from '../_shared/error-events.js';
 
 function normalizeUuid(value) {
   const normalized = normalizeString(value);
@@ -118,7 +120,7 @@ export default async function lessonTemplateOverrides(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('lesson-template-overrides missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -160,7 +162,7 @@ export default async function lessonTemplateOverrides(context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -188,7 +190,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: error.message,
         templateId,
       });
-      return respond(context, 500, { message: 'failed_to_load_template_overrides' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_template_overrides', error, orgId, userId });
     }
 
     return respond(context, 200, Array.isArray(data) ? data : []);
@@ -253,7 +255,7 @@ export default async function lessonTemplateOverrides(context, req) {
     }
 
     const { data: existingTemplate, error: existingTemplateError } = await withOrgScope(supabase, 'lesson_templates', orgId)
-      .select('id, valid_from, valid_until')
+      .select('id, instructor_employee_id, service_id, valid_from, valid_until')
       .eq('id', templateId)
       .maybeSingle();
 
@@ -262,7 +264,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: existingTemplateError.message,
         templateId,
       });
-      return respond(context, 500, { message: 'failed_to_create_template_override' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_template_override', error: existingTemplateError, orgId, userId });
     }
 
     if (!existingTemplate) {
@@ -271,6 +273,23 @@ export default async function lessonTemplateOverrides(context, req) {
 
     if (!isDateWithinTemplateRange(targetDate, existingTemplate)) {
       return respond(context, 400, { message: 'target_date_outside_template_range' });
+    }
+
+    // Giving one date of a template to another instructor or service is a person's choice, so it
+    // must pay, like any other lesson someone adds or moves.
+    if (overrideType === 'modify' && (newInstructorEmployeeId || newServiceId)) {
+      const rateCheck = await checkInstructorRateForLesson(supabase, {
+        orgId,
+        instructorEmployeeId: newInstructorEmployeeId || existingTemplate.instructor_employee_id,
+        serviceId: newServiceId || existingTemplate.service_id,
+        lessonDate: targetDate,
+      }, context);
+      if (rateCheck?.error) {
+        return respondTrackedError(context, req, supabase, {
+          status: 500, message: rateCheck.body.message, orgId, userId, error: rateCheck.error, metadata: { template_id: templateId },
+        });
+      }
+      if (rateCheck) return respond(context, 422, rateCheck.body);
     }
 
     const { data, error } = await withOrgScope(supabase, 'lesson_template_overrides', orgId)
@@ -287,7 +306,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: error.message,
         templateId,
       });
-      return respond(context, 500, { message: 'failed_to_create_template_override' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_template_override', error, orgId, userId });
     }
 
     try {
@@ -340,7 +359,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: existingOverrideError.message,
         overrideId,
       });
-      return respond(context, 500, { message: 'failed_to_delete_template_override' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_template_override', error: existingOverrideError, orgId, userId });
     }
 
     if (!existingOverride) {
@@ -356,7 +375,7 @@ export default async function lessonTemplateOverrides(context, req) {
         message: error.message,
         overrideId,
       });
-      return respond(context, 500, { message: 'failed_to_delete_template_override' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_template_override', error, orgId, userId });
     }
 
     try {

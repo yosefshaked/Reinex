@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureSystemAdmin, readEnv, respond } from '../_shared/org-bff.js';
@@ -30,7 +31,7 @@ export default async function systemAdminOperations(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-operations: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -44,7 +45,7 @@ export default async function systemAdminOperations(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   const limit = normalizeLimit(req?.query?.limit);
@@ -147,6 +148,6 @@ export default async function systemAdminOperations(context, req) {
       code: error?.code,
       userId: admin.userId,
     });
-    return respond(context, 500, { message: 'failed_to_load_operations' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_operations', error });
   }
 }

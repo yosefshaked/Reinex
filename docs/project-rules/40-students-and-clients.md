@@ -1,0 +1,67 @@
+# 40 Students And Clients
+
+## When to read
+- Student roster or student detail work.
+- Client profiles, one-time customers, guardians, tags, filters, or student search work.
+
+## Start here
+These files are an entry point, not a boundary: follow imports, callers (grep the symbol), dependencies, cross-domain effects and tests as far as the change needs.
+- [`../../src/features/students/pages/StudentsPage.jsx`](../../src/features/students/pages/StudentsPage.jsx)
+- [`../../src/features/students/pages/StudentDetailPage.jsx`](../../src/features/students/pages/StudentDetailPage.jsx)
+- [`../../src/features/students/components/`](../../src/features/students/components/)
+- [`../../src/features/clients/pages/OneTimeCustomersPage.jsx`](../../src/features/clients/pages/OneTimeCustomersPage.jsx)
+- [`../../api/students-list/index.js`](../../api/students-list/index.js)
+- [`../../api/client-profiles/index.js`](../../api/client-profiles/index.js)
+- [`../../api/guardians/index.js`](../../api/guardians/index.js)
+- [`../../api/_shared/client-profiles.js`](../../api/_shared/client-profiles.js)
+- [`../../api/_shared/student-validation.js`](../../api/_shared/student-validation.js)
+- [`../../api/_shared/student-search.js`](../../api/_shared/student-search.js)
+- [`../../api/_shared/instructor-student-scope.js`](../../api/_shared/instructor-student-scope.js)
+- [`../../api/_shared/students-roster.js`](../../api/_shared/students-roster.js)
+- [`../../src/features/students/utils/`](../../src/features/students/utils/)
+
+## Shared helpers to reuse
+- `useStudents`, `useClientProfiles`, `useGuardians`
+- `createOrReuseClientProfile`, `createOrReuseGuardian`, `upsertClientGuardianLink`, `fetchPrimaryGuardianForClientProfile`
+- Student validators/search helpers in [`../../api/_shared/student-validation.js`](../../api/_shared/student-validation.js) and [`../../api/_shared/student-search.js`](../../api/_shared/student-search.js)
+- `normalizeTagIdsForWrite`, `normalizeTagCatalog`, `buildTagDisplayList`
+- `updateStudentFromForm`, `updateStudentStatus`, `fetchStudentById` in [`../../src/features/students/api/students.js`](../../src/features/students/api/students.js) for student detail/status updates; keep edit modals on the shared PUT form path and header/suspend status actions on the shared verified status path. Header status actions must verify with a fresh student read before showing success.
+- `saveFilterState`, `loadFilterState`
+- `describeSchedule`, `formatDefaultTime`, `formatStudentName`
+
+## Known patterns / do not reinvent
+- **Contact rule.** A student needs their own phone unless a guardian is linked: `api/students-list` refuses with `phone_required_without_guardian`, and `api/students-bulk-create` reports the same code per row. Email is always optional. A guardian needs a first name, a valid Israeli phone (`invalid_phone` otherwise, `api/guardians`) and a relationship (`missing_guardian_phone` in the bulk import). With a guardian linked, the guardian's phone is the primary contact.
+- Student responses are composed from `students` + `client_profiles` + optional guardian data; keep the merged shape consistent.
+- **The roster list (`GET /api/students-list`) is filtered, sorted and paged in Postgres** by `public.list_students_roster` (`database/setup-sql.js`, "Students roster"), called through [`../../api/_shared/students-roster.js`](../../api/_shared/students-roster.js). The API then loads the full rows of that page only, each id list through `selectInChunks`. Add a new filter or sort order to the function, not as a JavaScript pass over every student.
+  - **Why:** the old list sent every matching id in the request URL; from about 200 students Kong refused it (414) and the page returned 500.
+  - **Rules it keeps:**
+    - only students with a client profile;
+    - status (`active` by default, `inactive`, `all`);
+    - the first tag only;
+    - search: the first term in a name, ID number, phone or email, and with several terms every term in the joined text; an anonymized profile's ID, phone and email never match;
+    - the instructor's direct and group templates;
+    - the primary schedule (the earliest day from Sunday, then time);
+    - sort `schedule` (day, time, name; no template last) or `name`, with the Hebrew ICU collation; equal names by `created_at`, then id;
+    - `limit` at most 100;
+    - no `pagination` flag returns every row.
+  - **Privileges:** the function is `SECURITY INVOKER`, granted to `service_role` only (`database/function-privileges.js`). The API authorises first (membership, role, the instructor scope) and passes `p_org_id`.
+- Student writes are split between student fields and client-profile fields in [`../../api/students-list/index.js`](../../api/students-list/index.js); do not hand-merge updates in a new way.
+- Client-profile-to-student promotion must copy `org_id` from `client_profiles` into `students`; `ensureStudentForClientProfile` in [`../../api/_shared/client-profiles.js`](../../api/_shared/client-profiles.js) is the shared path and must remain tenant-safe.
+- Suspending a student from the student header or by saving the edit form as inactive must go through the shared suspend flow, so future lessons are cancelled together with the status change. Do not introduce a separate "inactive only" path in edit UI that skips lesson cancellation.
+- One-time customers stay in `client_profiles` and may remain non-students.
+- Instructors are scoped to their own students via lesson-template-derived IDs in [`../../api/_shared/instructor-student-scope.js`](../../api/_shared/instructor-student-scope.js).
+  - **For the signed-in user, use `fetchStudentIdsForSignedInInstructor`** (or, when only the employee id is needed, `resolveActorInstructorId` in `api/_shared/calendar-editing.js`). The templates name the employee (`"Employees".id`), which is not the auth user id. `fetchStudentIdsByInstructor` takes an employee id.
+  - **Why:** until 2026-12-01, `students-list`, `students-search` and `form-submissions` passed the user id, so an instructor saw no students and got 403 on their own student.
+  - A user with no employee row in the organisation sees no students.
+  - **Who sees every student:** `admin`, `owner` and `office` (`isAdminOrOffice`) in the roster list, a single student, `students-search` and the form submissions of a student; everyone else is scoped as an instructor. Owner decision, 2026-12-01: office manages the roster, so search follows the list.
+  - **`students-search`** uses `list_students_roster` too (sorted by name, 25 candidates), then returns the first 8 in that order.
+    - **Inactive students:** the same rule as the roster list. Managers find every student. An instructor finds an inactive student of their own templates only when the organisation setting `instructors_can_view_inactive_students` is `true` (`readInstructorsCanViewInactiveStudents`, `resolveSearchRosterStatus` in `api/_shared/students-roster.js`). When it is off or missing, they do not find one even by exact name.
+    - **Anonymized profiles:** identity number, phone and email never match, even when an old value is still stored; the response is masked with `maskIfAnonymized`, at the top level and in `client_profile`.
+  - **A student's form submissions** (`GET /api/form-submissions?student_id=`): an instructor's client profile is always the authorised student's own profile (`resolveStudentSubmissionsSubject`, [`../../api/_shared/submission-subject.js`](../../api/_shared/submission-subject.js)). Another `client_profile_id` is refused before anything is read.
+- Roster pages persist filter state and reuse shared role helpers in [`../../src/features/students/utils/endpoints.js`](../../src/features/students/utils/endpoints.js).
+- Roster rows may display `finance_payment_source` from `students-list`: active HMO authorization shows the provider as a small finance tag; no active HMO authorization is displayed as regular billing and is not an error state.
+- Student detail lesson-balance displays must reuse backend-provided lesson-count buckets (`consumed_lessons`, `reserved_lessons`, `available_lessons_to_book`) rather than recomputing "lessons left" inside React components.
+- Student detail and one-time-customer detail should share the same tabs-shell layout source where possible; differ by tab set/capabilities, not by inventing a separate page framework for each profile type.
+- Student detail and one-time-customer detail headers should reuse the shared master-strip UI in [`../../src/components/ui/ProfileMasterStrip.jsx`](../../src/components/ui/ProfileMasterStrip.jsx); keep identity, KPI, and action layout aligned across both profile types, and only vary the data/actions passed into the strip.
+- One-time customers use `client_profiles` as their canonical subject record and should reuse form-submission flows by `client_profile_id` rather than inventing a second forms-delivery path.
+- When `session_reports_enabled` is on, student detail exposes the read-only "דוחות מפגשים" tab through [`../../src/features/students/components/StudentReportsTab.jsx`](../../src/features/students/components/StudentReportsTab.jsx). Its data must come from the org-scoped `session-reports` API and remain limited to internal lesson-anchored submissions; do not query all `form_submissions` as though every form were a session report.

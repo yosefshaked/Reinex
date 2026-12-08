@@ -3,7 +3,8 @@ import process from 'node:process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SETUP_SQL_SCRIPT } from '../src/lib/setup-sql.js';
+import { SETUP_SQL_SCRIPT } from '../database/setup-sql.js';
+import { checkFunctionPrivileges } from '../database/function-privileges.js';
 
 const sql = String(SETUP_SQL_SCRIPT || '');
 
@@ -26,6 +27,7 @@ const RULES = {
   UNQUALIFIED_JOIN_AGGREGATE: 'SQL016',
   UNQUALIFIED_CTE_ID_REFERENCE: 'SQL017',
   UPSERT_CONFLICT_INDEX_COVERAGE: 'SQL018',
+  FUNCTION_EXECUTE_PRIVILEGES: 'SQL019',
   BROAD_EXCEPTION_SWALLOW: 'SQL101',
   DESTRUCTIVE_DROP_TABLE: 'SQL102',
 };
@@ -153,6 +155,8 @@ const TABLES_WITHOUT_APP_USER_GRANT = new Set([
   'contact_requests',
   'email_log',
   'error_events',
+  // Written only by the migration files, which run as the database owner.
+  'schema_migrations',
 ]);
 
 // These control-DB tables have hand-written RLS policies and are intentionally
@@ -170,6 +174,8 @@ const TABLES_WITH_CUSTOM_RLS = new Set([
   'contact_requests',
   'email_log',
   'error_events',
+  // Written only by the migration files, which run as the database owner.
+  'schema_migrations',
 ]);
 
 function validatePresenceCoverage() {
@@ -443,13 +449,7 @@ function collectFilesRecursive(rootDir, predicate) {
 
 function collectFrontendRpcNames() {
   const srcRoot = path.join(repoRoot, 'src');
-  const files = collectFilesRecursive(srcRoot, (filePath) => {
-    const normalized = filePath.replace(/\\/g, '/');
-    if (normalized.endsWith('/src/lib/setup-sql.js')) {
-      return false;
-    }
-    return /\.(js|jsx|ts|tsx)$/i.test(filePath);
-  });
+  const files = collectFilesRecursive(srcRoot, (filePath) => /\.(js|jsx|ts|tsx)$/i.test(filePath));
 
   const names = new Set();
   const rpcPattern = /\.rpc\(\s*['"](?:public\.)?([a-zA-Z_][a-zA-Z0-9_]*)['"]/g;
@@ -640,6 +640,14 @@ function validateUnqualifiedCteIdReferences() {
   }
 }
 
+// SQL019: every SECURITY DEFINER function is revoked from the API roles and granted only as
+// database/function-privileges.js lists, in the snapshot's last section.
+function validateFunctionExecutePrivileges() {
+  for (const problem of checkFunctionPrivileges(sql)) {
+    addError(RULES.FUNCTION_EXECUTE_PRIVILEGES, problem);
+  }
+}
+
 function validateWarnings() {
   const broadSwallows = Array.from(sql.matchAll(/WHEN others THEN NULL;/gi));
   for (const match of broadSwallows) {
@@ -740,14 +748,14 @@ function printGitHubOutput() {
     const column = finding.column ?? 1;
     const title = escapeGitHubMessage(finding.ruleId);
     const message = escapeGitHubMessage(finding.message);
-    console.log(`::${type} file=src/lib/setup-sql.js,line=${line},col=${column},title=${title}::${message}`);
+    console.log(`::${type} file=database/setup-sql.js,line=${line},col=${column},title=${title}::${message}`);
   }
 }
 
 function printJsonOutput(options, exitCode) {
   const payload = {
     tool: 'validate-setup-sql',
-    file: 'src/lib/setup-sql.js',
+    file: 'database/setup-sql.js',
     strict: options.strict,
     maxWarnings: options.maxWarnings,
     exitCode,
@@ -805,6 +813,7 @@ function main() {
     validateUnqualifiedJoinAggregates();
     validateUnqualifiedCteIdReferences();
     validateUpsertConflictIndexCoverage();
+    validateFunctionExecutePrivileges();
     validateWarnings();
   }
 
