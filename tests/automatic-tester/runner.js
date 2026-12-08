@@ -23,6 +23,7 @@
  */
 
 import { readFileSync, readdirSync } from 'fs';
+import { randomUUID } from 'node:crypto';
 import { mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -213,6 +214,7 @@ function buildDynamicVars() {
     TODAY_DISPLAY: todayKey().split('-').reverse().join('.'),
     NEXT_MONTH_FIRST_DAY: addMonths(firstDayOfMonth(todayKey()), 1),
     RUN_ID:              `run-${runNumericId}`,
+    RUN_UUID:            randomUUID(),
     RUN_NUMERIC_ID:      runNumericId,
     ...buildClockChangeVars(),
   };

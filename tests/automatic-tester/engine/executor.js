@@ -19,6 +19,7 @@
 
 import { mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
+import { assertFormEmail } from './local-mail.js';
 
 // ─── Variable interpolation ────────────────────────────────────────────────
 
@@ -268,8 +269,9 @@ async function runApiCall(page, params, ctx) {
   }
 
   for (const [field, expected] of Object.entries(params.expectedFields || {})) {
-    if (data[field] !== expected) {
-      throw new Error(`API call ${method} ${endpoint}: expected ${field}=${expected}, got ${data[field]}`);
+    const actual = field.split('.').reduce((row, key) => row?.[key], data);
+    if (actual !== expected) {
+      throw new Error(`API call ${method} ${endpoint}: unexpected response field ${field}`);
     }
   }
 
@@ -480,6 +482,10 @@ async function executeStep(page, rawStep, ctx) {
     }
 
     // ── API calls ─────────────────────────────────────────────────────────
+    case 'assertFormEmail': {
+      await assertFormEmail(step);
+      break;
+    }
     case 'apiCall': {
       await runApiCall(page, step, ctx);
       break;

@@ -4,7 +4,7 @@
     "name": "Form Sending",
     "description": "Tests sending forms from every entry point in the app: student header (WhatsApp), student forms tab (email), one-time customers (WhatsApp), and service-required forms with shared contact resolution.",
     "version": "1.2.0",
-    "last_validated_at": "2026-05-24T13:51:46Z",
+    "last_validated_at": "2026-12-08T09:04:23Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
@@ -72,7 +72,7 @@
           "endpoint": "/api/forms",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
-            "name": "{{FORM_NAME}}",
+            "name": "{{FORM_NAME}} {{RUN_UUID}}",
             "blocks": []
           },
           "store": "FORM_ID",
@@ -117,7 +117,8 @@
           "action": "apiCall",
           "description": "GET student list to resolve UUID (works regardless of 201 or 409 above)",
           "method": "GET",
-          "endpoint": "/api/students-list?org_id={{TEST_ORG_ID}}&q={{STUDENT_ID}}",
+          "endpoint": "/api/students-list?org_id={{TEST_ORG_ID}}&search={{STUDENT_ID}}",
+          "expectedFields": { "0.identity_number": "{{STUDENT_ID}}" },
           "store": "STUDENT_UUID",
           "storeField": "0.id",
           "stores": [
@@ -328,7 +329,7 @@
         {
           "id": "select-test-form",
           "action": "click",
-          "selector": "[role='option']:has-text('{{FORM_NAME}}')",
+          "selector": "[role='option']:has-text('{{FORM_NAME}} {{RUN_UUID}}')",
           "first": true,
           "description": "Select our published test form template"
         },
@@ -413,7 +414,7 @@
         {
           "id": "select-test-form",
           "action": "click",
-          "selector": "[role='option']:has-text('{{FORM_NAME}}')",
+          "selector": "[role='option']:has-text('{{FORM_NAME}} {{RUN_UUID}}')",
           "first": true,
           "description": "Select our published test form"
         },
@@ -437,23 +438,22 @@
           "description": "Click the send button"
         },
         {
-          "id": "wait-for-send-api",
-          "action": "waitForNetwork",
-          "pattern": "/api/form-submissions",
-          "description": "Wait for the form-submissions API to respond (proves the email path was triggered)",
-          "timeout": 15000
+          "id": "wait-for-send-confirmation",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] :text-is('נשלח בהצלחה למייל')"
         },
         {
-          "id": "sleep-after-send",
-          "action": "sleep",
-          "ms": 1000,
-          "description": "Let the dialog settle (email delivery success/failure depends on local Brevo config)"
+          "id": "verify-delivered-form-email",
+          "action": "assertFormEmail",
+          "recipient": "{{STUDENT_EMAIL}}",
+          "subject": "קישור למילוי טופס - {{FORM_NAME}} {{RUN_UUID}}",
+          "identityNumber": "{{STUDENT_ID}}"
         },
         {
           "id": "screenshot-email-result",
           "action": "screenshot",
           "name": "form-send-email-result",
-          "description": "Capture dialog state – shows success if Brevo is configured, or form still open if not"
+          "description": "Capture the confirmed email delivery"
         },
         {
           "id": "close-dialog",
@@ -503,7 +503,7 @@
         {
           "id": "select-test-form",
           "action": "click",
-          "selector": "[role='option']:has-text('{{FORM_NAME}}')",
+          "selector": "[role='option']:has-text('{{FORM_NAME}} {{RUN_UUID}}')",
           "first": true,
           "description": "Select our published test form"
         },

@@ -4,6 +4,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 
+import { ensureLocalMail, mailSettings } from './engine/local-mail.js';
+
 const settingsPath = new URL('../../api/local.settings.json', import.meta.url);
 const bucket = 'reinex-tester-backups';
 
@@ -56,6 +58,14 @@ async function setupStorage() {
     BACKUP_SERVICE_KEY: values.BACKUP_SERVICE_KEY || randomBytes(32).toString('hex'),
   };
   if (!/^[a-f\d]{64}$/i.test(fields.BACKUP_ENCRYPTION_KEY)) throw new Error('Existing backup encryption key is invalid');
+  for (const [key, value] of Object.entries(mailSettings)) {
+    if ([values[key], values['APP_' + key], process.env[key], process.env['APP_' + key]]
+        .some(current => current && current !== value)) {
+      throw new Error('Existing Brevo configuration needs review before enabling the local mailbox');
+    }
+  }
+  await ensureLocalMail();
+  Object.assign(fields, mailSettings);
   const original = source;
   for (const [key, value] of Object.entries(fields)) {
     if (values[key] !== value) source = applyEdits(source, modify(source, ['Values', key], value, {
@@ -63,7 +73,7 @@ async function setupStorage() {
     }));
   }
   if (source !== original) writeFileSync(settingsPath, source);
-  console.log('Private local tester backup storage ready.');
+  console.log('Private backup storage and local transactional mail ready.');
 }
 
 setupStorage().catch(error => {
