@@ -38,6 +38,8 @@
           "headers": {
             "x-backup-service-key": "{{BACKUP_SERVICE_KEY}}"
           },
+          "expectedFields": { "failed": 0 },
+          "minimumFields": { "succeeded": 1 },
           "stores": [
             { "variable": "BACKUP_SUCCEEDED", "field": "succeeded" },
             { "variable": "BACKUP_FAILED",    "field": "failed" }
@@ -54,7 +56,7 @@
     {
       "id": "backup-auth-guard",
       "name": "Backup — reject request without service key",
-      "description": "POST to the backup endpoint without the x-backup-service-key header. The endpoint must return 401. ignoreStatus prevents the runner from throwing on the expected 401 — a 200 here would indicate a broken auth guard.",
+      "description": "POST to the backup endpoint without the x-backup-service-key header. The endpoint must return 401. expectedStatus requires the 401 — a 200 here would indicate a broken auth guard.",
       "steps": [
         {
           "id": "no-key-rejected",
@@ -62,7 +64,7 @@
           "action": "apiCall",
           "method": "POST",
           "endpoint": "/api/backup-run",
-          "ignoreStatus": [401]
+          "expectedStatus": 401
         },
         {
           "id": "screenshot-auth-guard",

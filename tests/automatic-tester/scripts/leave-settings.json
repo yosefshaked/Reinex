@@ -335,6 +335,12 @@
           "selector": "button:has-text('עריכת כרטיס העובד')"
         },
         {
+          "id": "wait-for-saved-working-days",
+          "action": "waitForSelector",
+          "state": "attached",
+          "selector": "[role='dialog'] button.bg-blue-600:has(div.font-semibold) >> nth=5"
+        },
+        {
           "id": "assert-six-days-stored",
           "description": "Six working days persisted for the instructor",
           "action": "assert",

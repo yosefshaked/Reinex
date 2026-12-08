@@ -19,6 +19,7 @@
 
 import { mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
+import { assertFormEmail } from './local-mail.js';
 
 // ─── Variable interpolation ────────────────────────────────────────────────
 
@@ -250,7 +251,10 @@ async function runApiCall(page, params, ctx) {
     data: resolvedBody ? JSON.stringify(resolvedBody) : undefined,
   });
 
-  if (!response.ok() && !ignoreStatus.includes(response.status())) {
+  const unexpectedStatus = params.expectedStatus !== undefined
+    ? response.status() !== params.expectedStatus
+    : !response.ok() && !ignoreStatus.includes(response.status());
+  if (unexpectedStatus) {
     const text = await response.text();
     throw new Error(
       `API call ${method} ${endpoint} returned ${response.status()}\n  Body: ${text.slice(0, 500)}`
@@ -258,6 +262,18 @@ async function runApiCall(page, params, ctx) {
   }
 
   const data = await response.json().catch(() => ({}));
+  for (const [field, minimum] of Object.entries(params.minimumFields || {})) {
+    if (!Number.isFinite(data[field]) || data[field] < minimum) {
+      throw new Error(`API call ${method} ${endpoint}: expected ${field} >= ${minimum}, got ${data[field]}`);
+    }
+  }
+
+  for (const [field, expected] of Object.entries(params.expectedFields || {})) {
+    const actual = field.split('.').reduce((row, key) => row?.[key], data);
+    if (actual !== expected) {
+      throw new Error(`API call ${method} ${endpoint}: unexpected response field ${field}`);
+    }
+  }
 
   function resolveField(obj, fieldPath) {
     if (!fieldPath) return obj;
@@ -466,6 +482,10 @@ async function executeStep(page, rawStep, ctx) {
     }
 
     // ── API calls ─────────────────────────────────────────────────────────
+    case 'assertFormEmail': {
+      await assertFormEmail(step);
+      break;
+    }
     case 'apiCall': {
       await runApiCall(page, step, ctx);
       break;

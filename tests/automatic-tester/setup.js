@@ -25,6 +25,7 @@ import { writeFile as writeFileAsync } from 'fs/promises';
 import { join, dirname } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import os from 'os';
+import { parse as parseSettings } from 'jsonc-parser';
 
 const __dirname   = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT   = join(__dirname, '..', '..');
@@ -140,7 +141,7 @@ async function discoverSupabaseConfig() {
   const localSettings = join(REPO_ROOT, 'api', 'local.settings.json');
   if (existsSync(localSettings)) {
     try {
-      const parsed = JSON.parse(readFileSync(localSettings, 'utf8'));
+      const parsed = parseSettings(readFileSync(localSettings, 'utf8'));
       const vals = parsed.Values || {};
       if (vals.SUPABASE_URL && vals.SUPABASE_SERVICE_ROLE_KEY) {
         ok(`Found api/local.settings.json`);
@@ -1108,7 +1109,7 @@ function resolveBackupServiceKey(repoRoot) {
 
   if (existsSync(settingsPath)) {
     try {
-      const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+      const settings = parseSettings(readFileSync(settingsPath, 'utf8'));
       const existing = settings.Values?.BACKUP_SERVICE_KEY;
       if (existing && existing.trim()) {
         ok('BACKUP_SERVICE_KEY read from api/local.settings.json');

@@ -97,6 +97,8 @@ Missing step 2 causes PostgreSQL error `42P10` at runtime — silent in code rev
 
 ## Finding and running tests
 - Node tests use `node --test`. A unit test may sit next to its module (`api/**`, `src/**`); shared tests are in `tests/`; tests that need a running local DB or API are in `tests/integration/` (run one with `node --test <file>` against the local stack, never production; `npm run test:isolation-stress-test`); browser and API scenarios are in `tests/automatic-tester/` (runner: `node tests/automatic-tester/runner.js --script <name>`; each run's report is written to `local/reports/automatic-tester/run-<timestamp>/report.html`).
+- On Windows, `tests\automatic-tester\setup.bat --all` prepares local Supabase, private S3 backup storage, a loopback Brevo-compatible endpoint backed by Mailpit, and the Functions host, then runs every scenario in a visible browser. It reports warnings and returns a failure exit code when a workflow fails. Use a dedicated local QA database: scenarios modify its fixtures and settings.
+- The form-sending scenario checks delivery to the local Mailpit inbox at `http://127.0.0.1:54324`. QA uses the application's ordinary Brevo HTTP client and a local test key. The scenario verifies the recipient, subject and access link in both message formats.
 - Find the tests for a module with `git grep -l "<module or function name>" -- "*.test.js" tests/automatic-tester/scripts`.
 - `npm run test:finance-calendar` runs a fixed list of files (finance and others); `npm run verify:beta` runs it too. Neither `npm run build` nor CI runs it.
 - CI runs `tests/validate-plans-index.test.js` ("Plan registry" workflow) and `tests/check-doc-links.test.js` ("Doc links" workflow) directly.
