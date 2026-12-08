@@ -221,7 +221,7 @@ async function loadPendingWaitingListIntakeInvites(client, orgId) {
       : Promise.resolve({ data: [], error: null }),
     clientProfileIds.length > 0
       ? withOrgScope(client, 'client_profiles', orgId)
-        .select('id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, is_active, tags')
+        .select('id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, tags')
         .in('id', clientProfileIds)
       : Promise.resolve({ data: [], error: null }),
     serviceIds.length > 0
@@ -304,7 +304,7 @@ function buildWaitingListSelect() {
     'created_at',
     'metadata',
     'student:students(id, client_profile_id)',
-    'client_profile:client_profiles(id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, is_active, tags)',
+    'client_profile:client_profiles(id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, tags)',
     'service:Services(id, name)',
   ].join(',');
 }

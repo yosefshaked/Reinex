@@ -71,6 +71,11 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     grants: ['service_role'],
     reason: 'api/students-list (the list GET) after ensureMembership and the instructor scope; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
+  {
+    signature: 'public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid)',
+    grants: ['service_role'],
+    reason: 'api/students-list (PATCH) after ensureMembership and the admin/office check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
   // Finance RPCs: no caller today. They trust p_org_id and p_actor_user_id, so never the browser.
   {
     signature: 'public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid)',

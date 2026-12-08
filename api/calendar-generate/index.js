@@ -23,6 +23,7 @@ import {
 } from '../_shared/clock-change-rules.js';
 import { resolveLessonCoverageDecision } from '../_shared/hmo.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { clientStatusOnDate, loadClientStatusRows } from '../_shared/client-status.js';
 
 
 const MAX_BODY_BYTES = 128 * 1024;
@@ -77,6 +78,18 @@ function extractTimePart(dateTimeValue) {
 
 function overlaps(startA, endA, startB, endB) {
   return startA < endB && endA > startB;
+}
+
+/** Client status rows grouped by client profile id, for clientStatusOnDate on each date. */
+function groupStatusRowsByProfile(rows) {
+  const byProfile = new Map();
+  for (const row of rows || []) {
+    const id = normalizeString(row?.client_profile_id);
+    if (!id) continue;
+    if (!byProfile.has(id)) byProfile.set(id, []);
+    byProfile.get(id).push(row);
+  }
+  return byProfile;
 }
 
 function isCancelledStatus(statusValue) {
@@ -457,6 +470,7 @@ function buildDiffResponse({
   warningsNotice,
   skippedExisting,
   skippedOverrides,
+  skippedInactiveStudents = [],
   applied,
 }) {
   const actionableIssues = buildActionableIssues({ conflicts, applied });
@@ -472,6 +486,7 @@ function buildDiffResponse({
       to_insert_instances: proposals.length,
       skipped_existing: skippedExisting.length,
       skipped_overrides: skippedOverrides.length,
+      skipped_inactive_students: skippedInactiveStudents.length,
       conflicts: conflicts.length,
       hmo_coverage_warnings: Array.isArray(warnings) ? warnings.length : 0,
       applied_instances: applied ? applied.createdInstances.length : 0,
@@ -484,6 +499,7 @@ function buildDiffResponse({
     warnings_notice: warningsNotice || null,
     skipped_existing: skippedExisting,
     skipped_overrides: skippedOverrides,
+    skipped_inactive_students: skippedInactiveStudents,
     applied: applied || null,
     actionable_issues: actionableIssues,
     retryable_failures: applied
@@ -635,6 +651,7 @@ export default async function calendarGenerate(context, req) {
       warningsNotice: null,
       skippedExisting: [],
       skippedOverrides: [],
+      skippedInactiveStudents: [],
       applied: dryRun ? null : { createdInstances: [], createdParticipants: [], errors: [] },
     }));
   }
@@ -698,6 +715,16 @@ export default async function calendarGenerate(context, req) {
   const clientProfileById = new Map(
     (templateClientProfiles || []).map((row) => [row.id, row]),
   );
+
+  // The dated client status (client_settings_history): a lesson is generated only for students
+  // whose client is active on that date. All status rows of the org, paged (no id list).
+  let statusRowsByProfileId;
+  try {
+    statusRowsByProfileId = groupStatusRowsByProfile(await loadClientStatusRows(supabase, orgId));
+  } catch (statusError) {
+    context.log?.error?.('calendar/generate failed to load client status', { message: statusError.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_students' }, undefined, { error: statusError });
+  }
   const studentNameByStudentId = new Map(
     (templateStudentRows || []).map((row) => [
       row.id,
@@ -806,6 +833,7 @@ export default async function calendarGenerate(context, req) {
   const projectedCoveredUsageOffsets = new Map();
   const skippedExisting = [];
   const skippedOverrides = [];
+  const skippedInactiveStudents = [];
   let candidateSlots = 0;
 
   for (const template of templateRows) {
@@ -852,11 +880,31 @@ export default async function calendarGenerate(context, req) {
 
       // Resolve all participants for this template.
       const templateStudentList = participantsByTemplateId.get(template.id) || [];
-      const resolvedParticipants = templateStudentList.map((sid) => ({
+      const templateParticipants = templateStudentList.map((sid) => ({
         student_id: sid,
         client_profile_id: clientProfileIdByStudentId.get(sid) || null,
         student_name: studentNameByStudentId.get(sid) || '',
       }));
+      // A student suspended or inactive on this date stays in the template but gets no lesson.
+      const resolvedParticipants = [];
+      for (const participant of templateParticipants) {
+        const statusRows = statusRowsByProfileId.get(participant.client_profile_id) || [];
+        if (participant.client_profile_id && clientStatusOnDate(statusRows, date) === 'inactive') {
+          skippedInactiveStudents.push({
+            template_id: template.id,
+            student_id: participant.student_id,
+            student_name: participant.student_name,
+            client_profile_id: participant.client_profile_id,
+            target_date: date,
+            reason: 'client_inactive_on_date',
+          });
+          continue;
+        }
+        resolvedParticipants.push(participant);
+      }
+      if (templateParticipants.length > 0 && resolvedParticipants.length === 0) {
+        continue;
+      }
 
       // For backward-compat display fields on errors, use the first participant.
       const primaryStudentId = resolvedParticipants[0]?.student_id || template.student_id || null;
@@ -1217,6 +1265,7 @@ export default async function calendarGenerate(context, req) {
     warningsNotice: hmoWarningsNotice,
     skippedExisting,
     skippedOverrides,
+    skippedInactiveStudents,
     applied: dryRun ? null : applied,
   });
 

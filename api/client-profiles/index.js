@@ -24,6 +24,7 @@ import {
   validateIsraeliPhone,
 } from '../_shared/student-validation.js';
 import { createOrReuseClientProfile, fetchPrimaryGuardianForClientProfile, maskIfAnonymized } from '../_shared/client-profiles.js';
+import { applyStatusToday, takeStatusFromPayload, withStatusToday } from '../_shared/client-status.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 
@@ -207,9 +208,10 @@ export default async function handler(context, req) {
         .maybeSingle();
       if (error) return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error });
       if (!profile) return respond(context, 404, { message: 'client_profile_not_found' });
+      const [profileWithStatus] = await withStatusToday(supabase, orgId, [profile]);
       const { data: student } = await withOrgScope(supabase, 'students', orgId).select('id').eq('client_profile_id', clientProfileId).maybeSingle();
       const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileId);
-      return respond(context, 200, mergeClientProfile(profile, student?.id || null, guardian || null));
+      return respond(context, 200, mergeClientProfile(profileWithStatus, student?.id || null, guardian || null));
     }
 
     const paginationRequested = isPaginationRequested(req?.query);
@@ -276,7 +278,7 @@ export default async function handler(context, req) {
     }
 
     const totalRows = rows.length;
-    const pagedRows = paginationRequested ? rows.slice(offset, offset + limit) : rows;
+    const pagedRows = await withStatusToday(supabase, orgId, paginationRequested ? rows.slice(offset, offset + limit) : rows);
 
     const mergedRows = [];
     for (const row of pagedRows) {
@@ -381,7 +383,8 @@ export default async function handler(context, req) {
       .eq('client_profile_id', result.clientProfileId)
       .maybeSingle();
     const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, result.clientProfileId);
-    const merged = mergeClientProfile(profile, student?.id || null, guardian || null);
+    const [profileWithStatus] = await withStatusToday(supabase, orgId, [profile]);
+    const merged = mergeClientProfile(profileWithStatus, student?.id || null, guardian || null);
 
     try {
       await logTenantAuditEvent(supabase, {
@@ -429,9 +432,11 @@ export default async function handler(context, req) {
   if (beforeError) return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: beforeError });
   if (!beforeProfile) return respond(context, 404, { message: 'client_profile_not_found' });
 
-  const { data: updated, error } = await withOrgScope(supabase, 'client_profiles', orgId)
+  // The status is dated: a change here applies from today, through the atomic RPC.
+  const { columns: columnUpdates, isActive } = takeStatusFromPayload(normalized.updates);
+  const { data: updatedRow, error } = await withOrgScope(supabase, 'client_profiles', orgId)
     .update({
-      ...normalized.updates,
+      ...columnUpdates,
       updated_at: new Date().toISOString(),
     })
     .eq('id', clientProfileId)
@@ -439,7 +444,14 @@ export default async function handler(context, req) {
     .maybeSingle();
 
   if (error) return respondTracked(context, 500, { message: 'failed_to_update_client_profile' }, undefined, { error });
-  if (!updated) return respond(context, 404, { message: 'client_profile_not_found' });
+  if (!updatedRow) return respond(context, 404, { message: 'client_profile_not_found' });
+
+  try {
+    await applyStatusToday(supabase, { orgId, clientProfileId, isActive, actorUserId: userId });
+  } catch (statusError) {
+    return respondTracked(context, 500, { message: 'failed_to_update_client_status' }, undefined, { error: statusError });
+  }
+  const [updated] = await withStatusToday(supabase, orgId, [updatedRow]);
 
   const { data: student } = await withOrgScope(supabase, 'students', orgId).select('id').eq('client_profile_id', clientProfileId).maybeSingle();
   const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileId);

@@ -73,7 +73,7 @@ async function seedOrg(label) {
 
 async function seedStudents(org, count) {
   const profiles = await insertRows('client_profiles', Array.from({ length: count }, (_, index) => ({
-    org_id: org.orgId, first_name: 'תלמיד', last_name: `${index + 1}`, is_active: true,
+    org_id: org.orgId, first_name: 'תלמיד', last_name: `${index + 1}`,
   })));
   const students = await insertRows('students', profiles.map((profile) => ({
     org_id: org.orgId, client_profile_id: profile.id,
