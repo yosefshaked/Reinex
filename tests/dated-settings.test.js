@@ -16,6 +16,7 @@ import {
   checkCancelableVersion,
   isDatedSettingKey,
   listSettingVersions,
+  normalizeSettingsHistoryRestoreRow,
   resolveSettingOnDate,
   validateSettingEffectiveDate,
 } from '../api/_shared/dated-settings.js';
@@ -99,6 +100,7 @@ describe('cancelling a future version', () => {
         const chain = {
           delete() { calls.push(['delete', table]); return chain; },
           eq(column, value) { filters[column] = value; return chain; },
+          is(column, value) { filters[column] = value; return chain; },
           select() {
             const hit = rows.filter((row) => Object.entries(filters).every(([column, value]) => row[column] === value));
             for (const row of hit) rows.splice(rows.indexOf(row), 1);
@@ -110,7 +112,7 @@ describe('cancelling a future version', () => {
       },
     };
   }
-  const row = (id, key, effectiveDate, orgId = 'org-1') => ({ id, org_id: orgId, key, employee_id: '00000000-0000-0000-0000-000000000000', effective_date: effectiveDate });
+  const row = (id, key, effectiveDate, orgId = 'org-1') => ({ id, org_id: orgId, key, employee_id: null, effective_date: effectiveDate });
 
   it('deletes only the future version of that key in that org, through the org scope', async () => {
     const rows = [
@@ -123,7 +125,7 @@ describe('cancelling a future version', () => {
     const result = await cancelDatedSettingVersion(client, 'org-1', { key: 'leave_pay_policy', effectiveDate: '2026-12-01', today: TODAY });
     assert.equal(result.deleted, 1);
     assert.deepEqual(rows.map((entry) => entry.id), ['past', 'other-key', 'other-org']);
-    assert.deepEqual(client.calls.find(([name]) => name === 'filters')[1], { org_id: 'org-1', key: 'leave_pay_policy', employee_id: '00000000-0000-0000-0000-000000000000', effective_date: '2026-12-01' });
+    assert.deepEqual(client.calls.find(([name]) => name === 'filters')[1], { org_id: 'org-1', key: 'leave_pay_policy', employee_id: null, effective_date: '2026-12-01' });
   });
 
   it('refuses a past or current version without touching the table, and reports a missing one', async () => {
@@ -305,7 +307,6 @@ describe('one screen that saves two dated settings from one date', () => {
 });
 
 describe('an employee\'s own leave pay method as a dated setting', () => {
-  const ZERO = '00000000-0000-0000-0000-000000000000';
   const method = (employeeId, effectiveDate, value) => ({
     key: 'leave_pay_method', employee_id: employeeId, effective_date: effectiveDate, settings_value: { method: value },
   });
@@ -313,7 +314,7 @@ describe('an employee\'s own leave pay method as a dated setting', () => {
     method('dana', '2000-01-01', 'legal'),
     method('dana', '2026-10-15', 'fixed_rate'),
     method('omer', '2000-01-01', 'avg_hourly_x_avg_day_hours'),
-    { key: 'leave_pay_policy', employee_id: ZERO, effective_date: '2000-01-01', settings_value: { default_method: 'legal' } },
+    { key: 'leave_pay_policy', employee_id: null, effective_date: '2000-01-01', settings_value: { default_method: 'legal' } },
   ].map(normalizeSettingVersion);
 
   it('is an employee key, never an organisation key', () => {
@@ -366,6 +367,7 @@ describe('an employee\'s own leave pay method as a dated setting', () => {
         const chain = {
           delete() { return chain; },
           eq(column, value) { filters[column] = value; return chain; },
+          is(column, value) { filters[column] = value; return chain; },
           select() {
             const hit = table.filter((r) => Object.entries(filters).every(([c, v]) => r[c] === v));
             for (const r of hit) table.splice(table.indexOf(r), 1);
@@ -397,5 +399,31 @@ describe('migration 0002 copies the legacy rates before dropping them', () => {
     assert.match(sql, /'source', 'backfill_2026_09'/);
     assert.equal((sql.match(/AND NOT EXISTS/g) || []).length, 4, 'a row is added only where no equivalent one exists');
     assert.doesNotMatch(sql, /No value is moved/);
+  });
+});
+
+describe('SettingsHistory foreign keys (migrations/0007)', () => {
+  const migration = readFileSync(new URL('../database/migrations/0007_settings_history_foreign_keys.sql', import.meta.url), 'utf8');
+  const snapshot = readFileSync(new URL('../database/setup-sql.js', import.meta.url), 'utf8');
+
+  it('turns the all-zero organisation employee into NULL and keeps one version per org, key, employee and date', () => {
+    assert.match(migration, /SET "employee_id" = NULL\s+WHERE "employee_id" = '00000000-0000-0000-0000-000000000000'/);
+    assert.match(migration, /settings_history_version_uidx[\s\S]*NULLS NOT DISTINCT/);
+    assert.match(snapshot, /settings_history_version_uidx[\s\S]{0,140}NULLS NOT DISTINCT/);
+  });
+
+  it('references the employee and the author, in the migration and the snapshot', () => {
+    for (const sql of [migration, snapshot]) {
+      assert.match(sql, /"SettingsHistory_employee_id_fkey"[\s\S]{0,80}REFERENCES public\."Employees"\("id"\)/);
+      assert.match(sql, /"SettingsHistory_created_by_fkey"[\s\S]{0,80}REFERENCES auth\.users\("id"\) ON DELETE SET NULL/);
+    }
+    assert.doesNotMatch(snapshot, /"employee_id" uuid NOT NULL DEFAULT '00000000/);
+  });
+
+  it('restores an old backup\'s organisation version with a NULL employee and leaves the rest alone', () => {
+    const old = { id: 'v1', key: 'leave_pay_policy', employee_id: '00000000-0000-0000-0000-000000000000' };
+    assert.equal(normalizeSettingsHistoryRestoreRow(old).employee_id, null);
+    const own = { id: 'v2', key: 'leave_pay_method', employee_id: 'dana' };
+    assert.equal(normalizeSettingsHistoryRestoreRow(own), own);
   });
 });

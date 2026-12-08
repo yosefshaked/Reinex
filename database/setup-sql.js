@@ -2821,26 +2821,25 @@ ON CONFLICT ("org_id", "key") DO NOTHING;
 -- "Settings". Written only by api/settings; one version per org, key and date.
 -- An employee's own dated setting (the key leave_pay_method: how that employee's leave day is
 -- valued, written by api/employee-leave) is a version with "employee_id" set; a version of the whole
--- organisation has the all-zero employee_id, so one unique index covers both and an upsert can
--- name its conflict columns.
+-- organisation has employee_id NULL. The unique index is NULLS NOT DISTINCT, so one index covers
+-- both and an upsert can name its conflict columns (migrations/0007).
 
 CREATE TABLE IF NOT EXISTS public."SettingsHistory" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "org_id" uuid NOT NULL REFERENCES public.organizations(id),
   "key" text NOT NULL,
   "effective_date" date NOT NULL,
-  "employee_id" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+  "employee_id" uuid NULL,
   "settings_value" jsonb NOT NULL,
   "notes" text,
   "created_by" uuid NULL,
-  "created_at" timestamptz NOT NULL DEFAULT now()
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "SettingsHistory_employee_id_fkey" FOREIGN KEY ("employee_id") REFERENCES public."Employees"("id"),
+  CONSTRAINT "SettingsHistory_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES auth.users("id") ON DELETE SET NULL
 );
 
-ALTER TABLE public."SettingsHistory"
-  ADD COLUMN IF NOT EXISTS "employee_id" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
-
-CREATE UNIQUE INDEX IF NOT EXISTS settings_history_org_key_employee_effective_date_uidx
-  ON public."SettingsHistory" ("org_id", "key", "employee_id", "effective_date");
+CREATE UNIQUE INDEX IF NOT EXISTS settings_history_version_uidx
+  ON public."SettingsHistory" ("org_id", "key", "employee_id", "effective_date") NULLS NOT DISTINCT;
 
 -- A first version "since the beginning" (2000-01-01, as rates carried over from before rate
 -- history) for each organisation that has no version of the key yet.

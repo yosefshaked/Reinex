@@ -1,8 +1,9 @@
 # Student billing: live charges, one wallet, HMO pipeline (stage 7)
 
 ## Resume here
-- **Stage:** S0 is done (2026-12-08): the failing tests are written. The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S1. Foreign keys on `"SettingsHistory"`.
+- **Stage:** S0 and S1 are done (2026-12-08). The plan was written on 2026-12-07 after the owner's decisions below.
+- **Next subtask:** S2. Student status by date and suspension.
+- **S1 needs migration 0007 run by hand on the shared database before `setup-sql.js`,** as every migration.
 - **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `tests/billing-calculation.test.js` (S5 and S6), `tests/client-status.test.js` (S2), and `npm run test:billing-scale` against a local stack (S5 and S6).
 - **Blockers:** none.
 - **Before building S7,** the owner approves a mockup of the HMO pipeline.
@@ -131,9 +132,10 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [ ] Still to write with the stage that builds the code: concurrent submissions on the last slot (S5, against the database), the client-profile wallet across a one-time customer who becomes a student (S6), two partial HMO payments for one month (S7), and the suspension RPC (S2, tester scenario).
 
 ### S1: foreign keys on `"SettingsHistory"` (dedicated commit)
-- [ ] Migration 0007 and the snapshot: `created_by` and `employee_id` get FKs; the all-zero value → `NULL`; the index becomes `NULLS NOT DISTINCT`.
-- [ ] `api/_shared/dated-settings.js` and its callers work with `NULL`; the tests are updated.
-- [ ] The org-purge manifest order is checked.
+- [x] Migration 0007 and the snapshot: `created_by` → `auth.users` (`ON DELETE SET NULL`) and `employee_id` → `"Employees"` (no action on delete, as `RateHistory`; the migration stops if a version names a missing employee); the all-zero value → `NULL`; the index is now `settings_history_version_uidx`, `NULLS NOT DISTINCT`.
+- [x] `api/_shared/dated-settings.js` works with `NULL`; the local export maps the old all-zero value to `NULL`; a backup restore turns it into `NULL` and restores `SettingsHistory` after `Employees`; the tests are updated.
+- [x] The org-purge manifest already deletes `SettingsHistory` (9.4) before `Employees`.
+- [x] Proven on the isolated stack: the migration twice, the snapshot twice, a duplicate organisation version refused, and the real save, replace and cancel through PostgREST with a `NULL` employee.
 
 ### S2: student status by date and suspension
 - [ ] `client_settings_history`, with its FKs, RLS, purge manifest and backup lists.
@@ -199,5 +201,6 @@ Each subtask is one commit, and the tests run before the next one starts.
 
 ## Progress log
 - 2026-12-07: the plan was written. No code has changed yet.
+- 2026-12-08: S1 done: `SettingsHistory` foreign keys, migration 0007.
 - 2026-12-08: S0 written; the new Node tests fail on the missing modules, and `test:billing-scale` fails on the isolated stack with "URI too long" and 200 of 250 students.
 - 2026-12-08: Codex reviewed the plan. Added: the payment-reversal distinction, the wallet keyed by client profile, the authorization on a submission (moved to S5), opening rows for inactive profiles, payment status per provider and month, and suspension that keeps the student in the template.
