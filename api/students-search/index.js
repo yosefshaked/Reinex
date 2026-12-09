@@ -14,6 +14,7 @@ import {
 } from '../_shared/org-bff.js';
 import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
+import { withEmbeddedStatusToday } from '../_shared/client-status.js';
 import {
   buildRosterRpcParams,
   buildStudentSearchResults,
@@ -186,7 +187,6 @@ export default async function (context, req) {
           identity_number,
           phone,
           email,
-          is_active,
           privacy_status
         )
       `),
@@ -205,6 +205,15 @@ export default async function (context, req) {
   // Masked (an anonymized profile's identity number, phone and email are hidden), in the roster's
   // order (by name, Hebrew collation); the first 8, as before. The search terms were already
   // applied in list_students_roster, on the masked text.
-  const results = buildStudentSearchResults(rosterRows, rosterData);
+  let annotatedRows;
+  try {
+    annotatedRows = await withEmbeddedStatusToday(supabase, orgId, rosterData);
+  } catch (statusError) {
+    return respondStudentsSearchError(context, 500, 'failed_to_search_students', statusError, {
+      action: 'load_search_status',
+      matching_student_count: rosterRows.length,
+    });
+  }
+  const results = buildStudentSearchResults(rosterRows, annotatedRows);
   return respond(context, 200, results.slice(0, 8));
 }

@@ -22,6 +22,7 @@ import {
 } from '@/lib/instructor-availability.js';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 import { MissingRateNotice } from '../MissingRateNotice.jsx';
+import { splitTemplateParticipants } from '@/features/students/utils/student-status.js';
 
 function formatTime(timeString) {
   return ceilClockTimeToGrid(timeString);
@@ -67,6 +68,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
   const [isReactivating, setIsReactivating] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isAddingParticipant, setIsAddingParticipant] = useState(false);
+  const [showInactiveParticipants, setShowInactiveParticipants] = useState(false);
   const [addParticipantQuery, setAddParticipantQuery] = useState('');
 
   const [services, setServices] = useState([]);
@@ -162,6 +164,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
   }, [open, activeOrgId, session]);
 
   const participants = template?.participants || [];
+  const { shown: shownParticipants, hidden: hiddenParticipants } = splitTemplateParticipants(participants);
   const studentName = participants.length > 0
     ? participants.map((p) => getPersonName(p?.student)).join(', ')
     : getPersonName(template?.student);
@@ -486,9 +489,19 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               {participants.length === 0 && (
                 <p className="text-sm text-muted-foreground">אין משתתפים מוגדרים לתבנית זו.</p>
               )}
-              {participants.map((p) => (
-                <div key={p.id} className="flex items-center justify-between rounded border border-border bg-background px-2 py-1.5 text-sm">
-                  <span className="font-medium">{getPersonName(p?.student)}</span>
+              {[...shownParticipants, ...(showInactiveParticipants ? hiddenParticipants : [])].map((p) => (
+                <div
+                  key={p.id}
+                  className={`flex items-center justify-between rounded border border-border bg-background px-2 py-1.5 text-sm ${
+                    p.statusView.state === 'active' ? '' : 'text-muted-foreground'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="font-medium">{getPersonName(p?.student)}</span>
+                    {p.statusView.state === 'active' ? null : (
+                      <span className="text-xs">{p.statusView.label}</span>
+                    )}
+                  </span>
                   {template.is_active && (
                     <button
                       type="button"
@@ -502,6 +515,17 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   )}
                 </div>
               ))}
+              {hiddenParticipants.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowInactiveParticipants((value) => !value)}
+                  className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                >
+                  {showInactiveParticipants
+                    ? 'הסתר תלמידים לא פעילים'
+                    : `הצג ${hiddenParticipants.length} תלמידים לא פעילים`}
+                </button>
+              )}
               {template.is_active && (
                 isAddingParticipant ? (
                   <div className="relative">

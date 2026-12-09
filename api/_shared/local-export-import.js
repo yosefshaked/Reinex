@@ -13,7 +13,7 @@ const EXPORTABLE_TABLES = [
   { name: 'Services' },
   { name: 'Settings' },
   // employee_id is the all-zero id for a version of the whole organisation: kept as it is, not remapped.
-  { name: 'SettingsHistory', references: { employee_id: 'Employees' }, keepValues: { employee_id: '00000000-0000-0000-0000-000000000000' } },
+  { name: 'SettingsHistory', references: { employee_id: 'Employees' } },
   { name: 'RateHistory', references: { employee_id: 'Employees', service_id: 'Services' } },
   { name: 'employee_attendance_records', references: { employee_id: 'Employees' } },
   { name: 'employee_leave_entries', references: { employee_id: 'Employees' } },

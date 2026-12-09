@@ -1,0 +1,104 @@
+{
+  "meta": {
+    "id": "student-suspension",
+    "name": "Student Suspension",
+    "description": "The dated client status on the student profile: schedule a suspension from next month with a return date, see it on the status badge, cancel it, then suspend from today with a return date and see the student as suspended until that date. The lessons the suspension removes are proven by tests/integration/client-status.test.js.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-08T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/students/:id/:tab?"
+      ],
+      "api_endpoints": [
+        "POST /api/students-list",
+        "PATCH /api/students-list/{studentId}",
+        "GET /api/students-list/{studentId}"
+      ]
+    }
+  },
+  "config": {
+    "timeout_ms": 20000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": false
+  },
+  "variables": {
+    "STUDENT_FIRST": "השהיה",
+    "STUDENT_LAST": "בדיקה"
+  },
+  "workflows": [
+    {
+      "id": "login-as-admin",
+      "name": "Login as Admin",
+      "steps": [
+        { "id": "do-login", "description": "Sign in with admin credentials", "action": "login", "role": "admin" },
+        { "id": "assert-dashboard", "description": "Verify we are on the dashboard", "action": "assert", "type": "url", "pattern": "#/dashboard" }
+      ]
+    },
+    {
+      "id": "create-student",
+      "name": "Create an Active Student",
+      "steps": [
+        {
+          "id": "create-student-via-api",
+          "description": "Create an active student via POST /api/students-list",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "first_name": "{{STUDENT_FIRST}}",
+            "last_name": "{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}",
+            "identity_number": "996{{RUN_NUMERIC_ID}}",
+            "phone": "0502{{RUN_NUMERIC_ID}}"
+          },
+          "store": "STUDENT_UUID",
+          "storeField": "id"
+        },
+        { "id": "open-profile", "description": "Open the student profile", "action": "navigate", "url": "{{BASE_URL}}/#/students/{{STUDENT_UUID}}" },
+        { "id": "wait-for-name", "description": "Wait for the profile header", "action": "waitForSelector", "selector": "body:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}')" },
+        { "id": "assert-active-badge", "description": "The badge says the student is active", "action": "assert", "type": "visible", "selector": "h1 + div:text-is('פעיל')" }
+      ]
+    },
+    {
+      "id": "schedule-suspension",
+      "name": "Schedule a Suspension Ahead",
+      "steps": [
+        { "id": "open-more-actions", "description": "Open the profile's more-actions menu", "action": "click", "selector": "button:has-text('פעולות נוספות')" },
+        { "id": "click-suspend", "description": "Choose 'השהיה'", "action": "click", "selector": "[role='menuitem']:has-text('השהיה')" },
+        { "id": "wait-for-dialog", "description": "The suspension dialog opens", "action": "waitForSelector", "selector": "[role='alertdialog']", "state": "visible" },
+        { "id": "fill-from-date", "description": "Suspend from the first day of next month", "action": "fill", "selector": "#suspend-from", "value": "{{NEXT_MONTH_FIRST_DAY}}" },
+        { "id": "fill-return-date", "description": "Return on the first day of the month after", "action": "fill", "selector": "#suspend-return", "value": "{{MONTH_AFTER_NEXT_FIRST_DAY}}" },
+        { "id": "screenshot-dialog", "description": "Capture the filled dialog", "action": "screenshot", "name": "01-suspension-dialog" },
+        { "id": "confirm-suspend", "description": "Confirm with 'השהה תלמיד'", "action": "click", "selector": "[role='alertdialog'] button:has-text('השהה תלמיד')" },
+        { "id": "wait-dialog-closed", "description": "The dialog closes", "action": "waitForSelector", "selector": "[role='alertdialog']", "state": "hidden" },
+        { "id": "assert-scheduled-badge", "description": "The badge shows the scheduled suspension date", "action": "assert", "type": "visible", "selector": "h1 + div:has-text('פעיל · השהיה מ-{{NEXT_MONTH_FIRST_DAY_DISPLAY}}')" },
+        { "id": "screenshot-scheduled", "description": "Capture the profile with the scheduled suspension", "action": "screenshot", "name": "02-suspension-scheduled" }
+      ]
+    },
+    {
+      "id": "cancel-scheduled-suspension",
+      "name": "Cancel the Scheduled Suspension",
+      "steps": [
+        { "id": "open-more-actions", "description": "Open the profile's more-actions menu", "action": "click", "selector": "button:has-text('פעולות נוספות')" },
+        { "id": "click-cancel", "description": "Choose 'ביטול השהיה'", "action": "click", "selector": "[role='menuitem']:has-text('ביטול השהיה')" },
+        { "id": "assert-active-again", "description": "The badge is back to active, with no change ahead", "action": "assert", "type": "visible", "selector": "h1 + div:text-is('פעיל')" }
+      ]
+    },
+    {
+      "id": "suspend-from-today",
+      "name": "Suspend From Today With a Return Date",
+      "steps": [
+        { "id": "open-more-actions", "description": "Open the profile's more-actions menu", "action": "click", "selector": "button:has-text('פעולות נוספות')" },
+        { "id": "click-suspend", "description": "Choose 'השהיה'", "action": "click", "selector": "[role='menuitem']:has-text('השהיה')" },
+        { "id": "wait-for-dialog", "description": "The suspension dialog opens", "action": "waitForSelector", "selector": "[role='alertdialog']", "state": "visible" },
+        { "id": "assert-from-today", "description": "The start date defaults to today", "action": "assert", "type": "value", "selector": "#suspend-from", "value": "{{TODAY}}" },
+        { "id": "fill-return-date", "description": "Return on the first day of next month", "action": "fill", "selector": "#suspend-return", "value": "{{NEXT_MONTH_FIRST_DAY}}" },
+        { "id": "confirm-suspend", "description": "Confirm with 'השהה תלמיד'", "action": "click", "selector": "[role='alertdialog'] button:has-text('השהה תלמיד')" },
+        { "id": "wait-dialog-closed", "description": "The dialog closes", "action": "waitForSelector", "selector": "[role='alertdialog']", "state": "hidden" },
+        { "id": "assert-suspended-badge", "description": "The badge says the student is suspended and when they return", "action": "assert", "type": "visible", "selector": "h1 + div:has-text('מושהה, חוזר ב-{{NEXT_MONTH_FIRST_DAY_DISPLAY}}')" },
+        { "id": "screenshot-suspended", "description": "Capture the suspended profile", "action": "screenshot", "name": "03-suspended-until" }
+      ]
+    }
+  ]
+}

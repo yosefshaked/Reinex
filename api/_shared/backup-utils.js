@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { withOrgScope } from './org-bff.js';
+import { normalizeSettingsHistoryRestoreRow } from './dated-settings.js';
 
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
@@ -96,9 +97,10 @@ export async function decryptBackup(encryptedData, env = process.env ?? {}) {
  */
 export const EXPORT_TABLES = [
   'Settings',
-  'SettingsHistory',
   'Services',
   'Employees',
+  // After Employees: an employee's own version references its employee.
+  'SettingsHistory',
   'hmo_providers',
   'guardians',
   'client_profiles',
@@ -144,6 +146,12 @@ export const EXPORT_TABLES = [
   'import_candidates',
   'import_commit_ledger',
 ];
+
+/** A row of a backup, as it can be written into today's schema (older backups predate some changes). */
+export function normalizeRestoreRow(table, row) {
+  if (table === 'SettingsHistory') return normalizeSettingsHistoryRestoreRow(row);
+  return row;
+}
 
 async function assertBackupTableCoverage(tenantClient) {
   const { data: liveTableRows, error: liveTablesError } = await tenantClient
@@ -266,7 +274,7 @@ export async function restoreTenantData(tenantClient, manifest, { clearExisting 
   const tablesToRestore = EXPORT_TABLES;
 
   for (const table of tablesToRestore) {
-    const rows = manifest.tables[table] || [];
+    const rows = (manifest.tables[table] || []).map((row) => normalizeRestoreRow(table, row));
     if (!rows.length) continue;
 
     try {

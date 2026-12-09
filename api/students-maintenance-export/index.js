@@ -13,6 +13,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { withEmbeddedStatusToday } from '../_shared/client-status.js';
 
 const EXPORT_COLUMNS = [
   'extraction_reason',
@@ -112,15 +113,23 @@ export default async function handler(context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const { data: students, error: studentsError } = await withOrgScope(supabase, 'students', orgId)
+  const { data: studentRows, error: studentsError } = await withOrgScope(supabase, 'students', orgId)
     .select(
-      'id, notes_internal, client_profile_id, client_profiles!client_profile_id(first_name, middle_name, last_name, identity_number, phone, is_active, tags)',
+      'id, notes_internal, client_profile_id, client_profiles!client_profile_id(id, first_name, middle_name, last_name, identity_number, phone, tags)',
     )
     .order('first_name', { referencedTable: 'client_profiles', ascending: true });
 
   if (studentsError) {
     context.log?.error?.('students-maintenance-export failed to fetch students', { message: studentsError.message, orgId });
     return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_students', error: studentsError, orgId, userId });
+  }
+
+  // is_active is the status today (client_settings_history), not a column.
+  let students;
+  try {
+    students = await withEmbeddedStatusToday(supabase, orgId, studentRows, { profileKey: 'client_profiles' });
+  } catch (statusError) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_students', error: statusError, orgId, userId });
   }
 
   // Fetch active lesson templates via participants to get instructor/day/time per student

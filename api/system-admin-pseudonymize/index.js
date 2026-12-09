@@ -13,6 +13,7 @@ import {
   normalizeString,
 } from '../_shared/org-bff.js';
 import { fetchBillingSnapshot } from '../_shared/student-billing.js';
+import { withEmbeddedStatusToday } from '../_shared/client-status.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
 
 // The caller must type this phrase exactly to prevent accidental execution.
@@ -161,7 +162,6 @@ export default async function systemAdminPseudonymize(context, req) {
         org_id,
         first_name,
         last_name,
-        is_active,
         privacy_status,
         identity_number,
         phone,
@@ -184,7 +184,15 @@ export default async function systemAdminPseudonymize(context, req) {
     return respond(context, 404, { message: 'student_not_found' });
   }
 
-  const profile = student.client_profile;
+  // The status is dated (client_settings_history): read today's status and any scheduled change.
+  let profile = student.client_profile;
+  if (profile?.id) {
+    try {
+      [profile] = (await withEmbeddedStatusToday(supabase, org_id, [student])).map((row) => row.client_profile);
+    } catch (statusError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'database_error', error: statusError });
+    }
+  }
 
   // ── Eligibility gates (strictly enforced) ─────────────────────────────────
 
@@ -192,11 +200,12 @@ export default async function systemAdminPseudonymize(context, req) {
     return respond(context, 409, { message: 'already_anonymized' });
   }
 
-  // Active student gate — client_profiles.is_active must be false (locked decision)
-  if (profile?.is_active !== false) {
+  // Active student gate (locked decision): inactive today, with no scheduled return. A temporary
+  // suspension is not a reason to erase.
+  if (profile?.is_active !== false || profile?.status_next === 'active') {
     return respond(context, 409, {
       message: 'student_is_active',
-      detail: 'Set client_profiles.is_active = false before requesting erasure.',
+      detail: 'Set the student inactive, with no return date, before requesting erasure.',
     });
   }
 

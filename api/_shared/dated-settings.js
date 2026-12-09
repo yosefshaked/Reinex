@@ -44,8 +44,17 @@ const DATED_KEY_SET = new Set(DATED_SETTING_KEYS);
 export const EMPLOYEE_SETTING_KEYS = Object.freeze(['leave_pay_method']);
 const EMPLOYEE_KEY_SET = new Set(EMPLOYEE_SETTING_KEYS);
 
-/** The `employee_id` of a version of the whole organisation (the column is part of the unique index). */
-export const ORG_LEVEL_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000';
+/**
+ * The `employee_id` a version of the whole organisation had before migrations/0007; it is NULL now.
+ * Backups taken before that still carry it, so a restore turns it into NULL.
+ */
+export const LEGACY_ORG_LEVEL_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000';
+
+/** A SettingsHistory row from a backup, as it can be written today. */
+export function normalizeSettingsHistoryRestoreRow(row) {
+  if (!row || typeof row !== 'object' || row.employee_id !== LEGACY_ORG_LEVEL_EMPLOYEE_ID) return row;
+  return { ...row, employee_id: null };
+}
 
 /**
  * The "since the beginning" date of a first version, the same date rates carried over from before
@@ -72,9 +81,7 @@ export function normalizeSettingVersion(row) {
   return {
     id: row.id || null,
     key,
-    employee_id: normalizeString(row.employee_id) && normalizeString(row.employee_id) !== ORG_LEVEL_EMPLOYEE_ID
-      ? normalizeString(row.employee_id)
-      : null,
+    employee_id: normalizeString(row.employee_id) || null,
     effective_date: effectiveDate,
     settings_value: row.settings_value ?? null,
     notes: row.notes ?? null,
@@ -180,7 +187,7 @@ export async function cancelDatedSettingVersion(client, orgId, { key, effectiveD
   const { data, error } = await withOrgScope(client, 'SettingsHistory', orgId)
     .delete()
     .eq('key', checked.value.key)
-    .eq('employee_id', ORG_LEVEL_EMPLOYEE_ID)
+    .is('employee_id', null)
     .eq('effective_date', checked.value.effectiveDate)
     .select('id');
   if (error) return { error: 'failed_to_cancel_version', status: 500, cause: error };

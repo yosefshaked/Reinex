@@ -1,0 +1,208 @@
+# Student billing: live charges, one wallet, HMO pipeline (stage 7)
+
+## Resume here
+- **Stage:** S0, S1 and S2 are done (2026-12-08). The plan was written on 2026-12-07 after the owner's decisions below.
+- **Next subtask:** S3. Dated policies and prices.
+- **Migrations 0007 (S1) and 0008 (S2) run by hand on the shared database before `setup-sql.js`,** as every migration.
+- **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `tests/billing-calculation.test.js` (S5 and S6), and `npm run test:billing-scale` against a local stack (S5 and S6).
+- **Integration tests on a local stack:** `npm run test:billing-scale` and `npm run test:client-status-integration`.
+- **Blockers:** none.
+- **Before building S7,** the owner approves a mockup of the HMO pipeline.
+- **Branch:** `fix/stage7-student-billing`. It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
+
+## Why
+Finance and students must behave correctly and predictably at every edge before any new feature is added. The stage 7 research found these problems.
+
+**Proven by running them,** on an isolated local Supabase stack with Kong's regular URL limit:
+- **Saving the billing policy in Financials rewrites past months.** Saving runs `resync_billing_policy_participants`, which re-prices every marked participant with today's policy. In the test, no-shows from September to November were charged ₪150 each after a policy change made today.
+- **The resync fails completely at about 250 marked participants in an org.** It sends every participant id in the request URL, and the server answers 400 "URI too long". The cap of 2,000 is never reached.
+- **A student's billing page returns 500 at about 250 lessons.** The student's participant ids are sent in the URL.
+- **A lesson on 1.12 at 00:30 Israel time disappears from both November and December** in the student billing page. The filter cuts the day in UTC.
+
+**Read in the code:**
+- **Suspension marks every future lesson `cancelled_student`.** An org that charges late cancellations charges the suspended student for all of them.
+  - A suspension from a future date makes the student inactive at once, and the date is not stored.
+  - The suspension is made of two separate calls, so it is not atomic.
+  - Week generation brings a suspended student back (#58).
+- **The waiver ("ביטול גבייה") does not stop the student charge** (#57).
+- **A past unmarked lesson does not count against an HMO authorization,** so later lessons can be covered beyond the authorized number.
+- **The service price is not dated.** Re-marking an old lesson charges today's price.
+- **The Financials overview loads only the 200 most recent students** and computes them one by one.
+- **Three places decide whether a participant is charged, by different rules:** the ledger, lesson closure and the lesson dialog. The decision is also copied into `metadata.workflow.student_billing`.
+- **Generating lessons for past dates** gives no warning.
+- **Changing a student's status is not written to any history.**
+
+## Decisions (owner, 2026-12-02 to 2026-12-07)
+The decisions were made with two outside reviews: Codex through the CLI, and Gemini, with the owner relaying. Both reviewed rounds 1 to 3 of a design brief, with their answers kept in the session.
+
+1. **The principle, for billing and payroll alike.** Charges and pay are computed live from facts. Money that moved in the world is never changed. There is no period lock and no month closing.
+2. **The money is the truth.** Each customer has one shekel wallet. There are no punch cards or units.
+   - The balance is payments − refunds ± manual adjustments − live lesson charges.
+   - "≈ X lessons left" is a possible later display, not part of the MVP.
+   - The wallet belongs to the client profile (`org_id`, `client_profile_id`). Every student has one, so a one-time customer who paid in advance and later became a student keeps the same balance, and the student page and the client page show the same number.
+3. **A past unmarked lesson counts as attended,** as in payroll (PD14). It is inside the balance, highlighted as "₪X from lessons not marked", with the list of those lessons and a jump to each date.
+4. **The price of a lesson** is the customer's own price on the lesson date when there is one; otherwise it is the service price on that date. Both are dated.
+   - A lesson covered by an HMO authorization charges the copay. The personal price applies only to a private lesson: no authorization, or after the quota is used up (decided 2026-12-08). Personal prices stay, because pay rates, authorizations and reports are keyed by service.
+   - The lesson line shows where its amount came from with a small tag (fund, personal or price list); hovering explains it, for example that the personal price ₪100 applies to private lessons.
+   - The field keeps the short label "מחיר אישי". When the student has an HMO authorization, one line under the field says what it means for them, for example: "בשיעורים בכיסוי כללית התלמיד משלם ₪30 השתתפות עצמית. המחיר האישי חל כשאין כיסוי." Without an authorization, nothing extra is shown.
+5. **The billing policies are dated.** A change applies from its effective date. Nothing re-prices the past, and nothing runs a resync. The two settings screens save through one path.
+6. **A correction changes the live charge.** The money returns to the wallet or leaves it, and is shown as an explained line built from the change history.
+   - A lesson line has "לא לחייב על השיעור" in the wallet, which asks one question, "השיעור התקיים?" (decided 2026-12-08). No: the user picks the status and the participant is corrected, so pay and HMO follow. Yes: a waiver with a reason, which leaves pay and HMO unchanged. No reversal row is written.
+   - A payment line keeps "cancel payment": a linked reversal row, protected against a second cancellation.
+7. **A charge that is not a lesson** stays a manual adjustment.
+8. **Lesson closure is removed** (`is_closed` and its reasons). The only lock that remains is a submitted HMO claim, and even that does not block editing (see 10).
+9. **Generating lessons for past dates is allowed,** with a clear warning that the range includes past dates.
+10. **HMO submission is a pipeline,** per student and per date. It is computed live, and nothing is locked.
+    - Marking a line "submitted" stores that fact, its date and the authorization it was submitted against, linked to the lesson participant. The authorization is stored because it is a fact of the submission and cannot be derived later; everything else is read from the lesson, not copied.
+    - A participant changed after its submission shows as an anomaly.
+    - The amount received is entered per provider and month, not per line, in the MVP. A broad mismatch between received and expected is visible, and you can drill into it.
+    - Only lessons marked attended are included. Unmarked ones are listed prominently with a way to mark them (owner chose option 1).
+    - A no-show or a cancellation is never submitted to the fund and never takes a slot (decided 2026-12-08). The option `hmo_non_attendance_billing_policy = hmo_coverage` ("לפי פיצול גורם מממן") is replaced by `copay_only`: the student pays only the copay and nothing is claimed. `student_private_rate` stays the default. Every reader of the setting (Settings, Financials, the lesson dialog, coverage) moves together.
+    - Coverage order: lessons marked attended take the authorization's slots before unmarked ones, and a submitted line keeps its slot.
+    - The treatment code is not stored. The office finds it in the fund's form. Clalit needs the service provider, which is the instructor, so the screen shows the instructor's name.
+    - Funds in the MVP: Clalit and Meuhedet. Maccabi is not included, but adding it must need no schema change.
+    - Views: a month view, grouped by student, by date or by weekday.
+    - Stages of a line: waiting for marking → exception → ready → submitted and waiting (with a reminder after 60 days).
+    - Payment status is shown per provider and service month: paid in full, partly paid or not paid. A monthly amount cannot say which line it paid.
+    - **Exception reasons, computed live:**
+      - the authorization is not valid on the date, for example the fund's waiting period;
+      - the quota is used up;
+      - the authorization has expired;
+      - the authorization number is missing (Meuhedet requires it);
+      - the identity number is missing.
+11. **Suspension removes the student from lessons from its date** (decided 2026-11-17; the template part changed on 2026-12-08). It does not mark them `cancelled_student`.
+    - The student stays in the recurring templates, so the group they return to is kept. Lesson generation skips every student who is not active on the lesson date, including through the old `lesson_templates.student_id` fallback.
+    - Lessons already generated after the date lose the student.
+    - The template shows a temporarily suspended student in a muted style with the return date when one is set, so the office does not give the slot away by mistake. A student who is inactive with no return date is hidden, with an option to show them.
+    - A lesson left with no participants is deleted.
+    - It never touches a marked lesson, a documented lesson, or any lesson before the date.
+    - Reactivation returns the student to the recurring lessons only from its date. Nothing in the templates has to change.
+    - The tests cover the whole flow and fail on any deviation.
+12. **A student's status is dated.** It lives in a new table, `client_settings_history`, which is meant to grow to other per-client dated settings, such as a customer price.
+    - `client_profiles.is_active` is removed. "Active today" comes from a database view over the history, so nothing needs to run on the suspension date.
+    - A profile that is inactive today gets an opening "inactive" row, noted as carried over from the old column, with no invented suspension date.
+    - Every reader and writer of `is_active` moves to the view or the history before the column is removed.
+13. **Change history for the money sources of truth.** A database trigger writes it in the same transaction as the change: participant status, the waiver, HMO authorizations and the student's status. `audit_log` is a user-action log, written best-effort and with retention categories, so it is not used for this.
+    - Each history row has a foreign key to its source row.
+14. **Unbounded id lists move to RPC** (a POST body) instead of URL filters or chunking. This replaces the planned `selectInChunks` sweep for the paths touched here.
+15. **`"SettingsHistory"` gets real foreign keys,** as a dedicated commit in this PR.
+    - `created_by` → `auth.users` with `ON DELETE SET NULL`.
+    - `employee_id` → `"Employees"`, after the all-zero "whole org" value becomes `NULL` and the unique index becomes `NULLS NOT DISTINCT`. Prod runs Postgres 17.6.
+16. **There is no production billing data,** so nothing old has to be migrated or kept.
+
+## Database changes
+This is the starting list. Each item is checked against every reader before it is removed, as in the payroll plan.
+
+**Added:**
+- `client_settings_history`: client profile (FK), key, effective date, value, notes, `created_by` (FK `auth.users`). It holds the student status and the customer price.
+- A view of each client's status today, which replaces `client_profiles.is_active`.
+- A dated service price, following the `RateHistory` pattern or `"SettingsHistory"`; S3 decides which.
+- The billing policies become dated keys in `"SettingsHistory"`: `billing_consumption_policy` and `hmo_non_attendance_billing_policy`.
+- One waiver fact on the participant, read by pay, billing and HMO.
+- A change-history table written by triggers (decision 13).
+- `insurance_submissions`: the participant (FK), the HMO authorization (FK), the submission date and `created_by`. A resubmission is a new row. It is added in S5, because the charge engine needs it.
+- A `service_month` column on `ledger_transactions`: the month of lessons a payment from an HMO pays for. It is required for an HMO payment and empty otherwise. It stores the first day of the month, enforced by a check constraint; the user picks only a month and a year and never sees the day. `effective_at` keeps the date the money arrived. Money received from an HMO already lands in this table today, as a credit on the provider's `hmo_provider` ledger account (the `record_hmo_claim_payment` action), so no new table is added.
+- RPC functions for the student billing page, the Financials overview and the HMO pipeline, each added to the function privilege matrix.
+
+**Removed, once the switch is verified:**
+- the `lesson_charge` rows in `ledger_transactions` and the `reversal` rows whose original row is a lesson charge (a reversal of a payment stays), including the claim charges on `hmo_provider` accounts (payments received from an HMO stay);
+- the legacy ledger columns `commitment_id`, `transaction_type`, `usage_type`, `source_ref`, `posted_at` (always a copy of `effective_at`; sorting moves to `effective_at` and `created_at`) and `posted_at_migrated`, together with the code that writes them;
+- the `commitments` table;
+- `lesson_participants.price_charged`, `pricing_breakdown` and `commitment_id`;
+- `lesson_instances.is_closed`, `closed_reason`, `closed_by` and `closed_at`, the lesson-closure maintenance and the closure reasons in the UI;
+- `metadata.workflow.student_billing`, `hmo_claim` and `instructor_compensation` (S6 first confirms that pay does not read the last one);
+- `grace_cancellation_requests`, replaced by the waiver fact;
+- `hmo_invoice_batches` and `hmo_invoice_batch_items`;
+- `claim_batches` (see #43 and #44);
+- `dashboard_tasks` of type `hmo_claim_submission`;
+- `resyncBillingPolicyParticipants` and its endpoint action;
+- `client_profiles.is_active`.
+
+**Kept:**
+- `ledger_transactions`, for money events only: payments, refunds, voids and manual adjustments, plus payments received from an HMO on the provider's `hmo_provider` ledger account.
+- `participant_locks` and `instance_locks`, only if S7 still needs them; otherwise they are removed too.
+
+## Stages
+Each subtask is one commit, and the tests run before the next one starts.
+
+### S0: tests that fail on today's code
+- [x] S0.1 Node tests that state the rules, each failing today because the module does not exist yet. The engine follows the payroll shape: pure functions in `api/_shared/billing-calculation.js`, fed by loaders that read through RPC or paged queries, never URL id lists.
+  - `tests/billing-calculation.test.js`: the price and policy on the lesson date, a policy change that does not re-price the past, the waiver, unmarked as attended and its flag, the personal price against the copay, a no-show under `student_private_rate` and `copay_only`, what is claimable, the slot order (an unmarked lesson takes a slot, marked lessons first, no slot for a no-show, a submitted line keeps its slot), the local month of a lesson at 00:30 on the 1st, the wallet sum, and a cancelled payment cancelled twice.
+  - `tests/client-status.test.js` (`api/_shared/client-status.js`): the status on a date, the owner's Monday example, a future suspension, the template display (suspended with a return date, inactive), generation skipping, and the opening row for a profile inactive today.
+- [x] S0.2 `tests/integration/billing-scale.test.js` (`npm run test:billing-scale`), on a local stack at the regular URL limit. Today it fails both ways: the billing page of a student with 300 lessons returns 500 "URI too long", and the overview lists 200 of 250 students. The policy-save case is not kept as a regression test, because S3 removes the resync that failed.
+- [ ] Still to write with the stage that builds the code: concurrent submissions on the last slot (S5, against the database), the client-profile wallet across a one-time customer who becomes a student (S6), two partial HMO payments for one month (S7), and the suspension RPC (S2: done, `tests/integration/client-status.test.js` and the tester scenario `student-suspension`).
+
+### S1: foreign keys on `"SettingsHistory"` (dedicated commit)
+- [x] Migration 0007 and the snapshot: `created_by` → `auth.users` (`ON DELETE SET NULL`) and `employee_id` → `"Employees"` (no action on delete, as `RateHistory`; the migration stops if a version names a missing employee); the all-zero value → `NULL`; the index is now `settings_history_version_uidx`, `NULLS NOT DISTINCT`.
+- [x] `api/_shared/dated-settings.js` works with `NULL`; the local export maps the old all-zero value to `NULL`; a backup restore turns it into `NULL` and restores `SettingsHistory` after `Employees`; the tests are updated.
+- [x] The org-purge manifest already deletes `SettingsHistory` (9.4) before `Employees`.
+- [x] Proven on the isolated stack: the migration twice, the snapshot twice, a duplicate organisation version refused, and the real save, replace and cancel through PostgREST with a `NULL` employee.
+
+### S2: student status by date and suspension
+- [x] `client_settings_history`, with its FKs, RLS and the purge manifest (v1.3, step 12.4). Backups list every table with `org_id`, so no backup list changes.
+- [x] The `client_status_today` view and the opening rows for profiles inactive in the old column (migration 0008, which then drops `client_profiles.is_active`). The roster RPC, search, check-id, link search, maintenance export and import, bulk create, imports, waiting-list matches and erasure read and write through it. The roster list is compared for an active client, a client suspended today and a suspension ahead in the integration test.
+- [x] One atomic RPC, `set_client_profile_status`: the dated status (with an optional return date); removes the student from scheduled, undocumented lessons in the range and deletes a lesson left empty; the templates are not changed. A return is "active from the date onward": it removes a suspension scheduled ahead and adds the student back to the scheduled lessons of their templates.
+- [x] `calendar-generate` skips a client who is not active on the lesson date, also through the `lesson_templates.student_id` fallback, and reports `skipped_inactive_students`.
+- [x] Templates: a temporarily suspended student is shown muted with the return date; an inactive student is hidden, with "הצג N תלמידים לא פעילים".
+- [x] A warning in the generate dialog when the range starts in the past, and the skipped count in its result.
+- [x] Tests: `tests/client-status.test.js` and `tests/student-status.test.js` (in `test:finance-calendar`); `tests/integration/client-status.test.js` with the owner's example moved into 2027 (suspended Sunday 31.1, back Tuesday 2.3, Mondays: last lesson 25.1, first back 8.3), a group template, a legacy template, a documented lesson, regeneration and the roster; the tester scenario `student-suspension` (schedule, cancel, suspend with a return date).
+
+### S3: dated policies and prices
+- [ ] Billing policies as dated keys; one save path for Settings and Financials, with an effective date; the resync is removed.
+- [ ] A dated service price, and a dated customer price in `client_settings_history`, with an effective-date prompt and a warning when the date is in the past.
+
+### S4: change history
+- [ ] The history table and its triggers on the participant status, the waiver, HMO authorizations and client status, with FKs to the source rows.
+- [ ] A test fails if a write path bypasses the history.
+
+### S5: one live charge engine, run beside the ledger
+- [ ] A single function decides a participant's charge from the facts: the policy and price on the lesson date, the waiver, unmarked-as-attended, and HMO coverage in a fixed order (marked attended first, a submitted line keeps its slot).
+- [ ] It runs as an RPC per student, per org overview and per period, with no URL id lists.
+- [ ] `insurance_submissions` is added here, with the authorization it was submitted against, so a submitted line keeps its slot. Concurrent submissions on the last slot are serialised in the RPC.
+- [ ] A comparison against today's ledger on the QA data; every difference is explained before S6.
+
+### S6: switch billing to the wallet
+- [ ] Student and client billing pages: the live wallet balance, the "₪X from lessons not marked" highlight with its drill-down, and an explained line per correction.
+- [ ] Payments, refunds, voids and manual adjustments stay in `ledger_transactions`, protected against duplicates. The wallet is keyed by the client profile.
+- [ ] A lesson line's "לא לחייב על השיעור" asks whether the lesson took place: a status correction or a waiver with a reason. A payment line's "cancel payment" writes a linked reversal.
+- [ ] Lesson closure is removed; the lesson dialog gets its decisions from the server.
+- [ ] Writing `lesson_charge` rows and `metadata.workflow` billing decisions stops.
+
+### S7: the HMO pipeline (after the mockup is approved)
+- [ ] A mockup of the month view: grouped by student, date or weekday; the stages; exceptions with their reasons; the unmarked list; the instructor's name for Clalit.
+- [ ] `service_month` on HMO payments in `ledger_transactions` (a month-and-year picker); mark as submitted per line or in bulk; the received amount per provider and month, with paid in full, partly paid or not paid, the expected-vs-received gap and a drill-down; a reminder after 60 days.
+- [ ] An anomaly appears when a participant changes after its submission (read from the change history).
+- [ ] The old claim batch tables, the claim batches and the claim dashboard tasks are removed.
+
+### S8: cleanup and documents
+- [ ] A migration that removes everything in "Removed", after every reader is gone.
+- [ ] Docs:
+  - [`docs/product/finance-workflow-contract.md`](../../product/finance-workflow-contract.md) and [`docs/project-rules/80-finance-billing-payroll.md`](../../project-rules/80-finance-billing-payroll.md), with the rules above;
+  - [`docs/project-rules/40-students-and-clients.md`](../../project-rules/40-students-and-clients.md), for the status and suspension;
+  - the app workflow tree.
+- [ ] Tester scenarios, from start to end: unmarked lessons in the balance, a waiver, suspension and reactivation, a policy change from a date, the HMO pipeline, and generating lessons for past dates.
+
+## Not in the MVP
+- the "≈ X lessons" display;
+- snapshots of a sent payment demand or of an accountant export;
+- an invoice linked to an obligation rather than to a payment;
+- debt aging and due dates;
+- credit split by kind (refundable, goodwill, opening balance);
+- an accountant sign-off on corrections;
+- the received amount per HMO line;
+- Maccabi.
+
+## Open questions
+- **Dated service price: a table like `RateHistory`, or `"SettingsHistory"` keyed by service?** It is decided in S3 and recorded here.
+
+## Verification
+- **After each subtask,** run the checks in the AGENTS.md table: `lint:sql`, `lint:upsert-conflicts`, `lint:api`, `lint:error-tracking:strict`, `lint`, `test:finance-calendar` and `build`.
+- **The migrations** run on the local QA database, followed by the snapshot twice. On an empty database the snapshot runs twice. Both end with the same schema.
+- **The isolated stack** runs the regression scripts at the regular URL limit.
+
+## Progress log
+- 2026-12-07: the plan was written. No code has changed yet.
+- 2026-12-08: S1 done: `SettingsHistory` foreign keys, migration 0007.
+- 2026-12-08: S0 written; the new Node tests fail on the missing modules, and `test:billing-scale` fails on the isolated stack with "URI too long" and 200 of 250 students.
+- 2026-12-08: S2 done: the dated client status, migration 0008. The tester scenario passed against a Functions host of this checkout; the shared tester database got 0007, 0008 and the snapshot, and `client_profiles.is_active` was added back there only, so other local checkouts that still write it keep working.
+- 2026-12-08: Codex reviewed the plan. Added: the payment-reversal distinction, the wallet keyed by client profile, the authorization on a submission (moved to S5), opening rows for inactive profiles, payment status per provider and month, and suspension that keeps the student in the template.

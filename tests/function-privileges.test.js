@@ -40,11 +40,15 @@ test('every SECURITY DEFINER signature in the snapshot has exactly one entry', (
   assert.equal(byKey.size, FUNCTION_EXECUTE_GRANTS.length);
 });
 
-test('the only managed SECURITY INVOKER function is the students roster, server only', () => {
+test('the managed SECURITY INVOKER functions are the students roster and the client status change, server only', () => {
   const definers = findSecurityDefinerFunctions(SETUP_SQL_SCRIPT);
-  const invokers = [...byKey.keys()].filter((key) => !definers.has(key));
-  assert.deepEqual(invokers, ['list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer)']);
+  const invokers = [...byKey.keys()].filter((key) => !definers.has(key)).sort();
+  assert.deepEqual(invokers, [
+    'list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer)',
+    'set_client_profile_status(uuid,uuid,text,date,date,text,uuid)',
+  ]);
   assert.deepEqual(grantsOf('list_students_roster'), ['service_role']);
+  assert.deepEqual(grantsOf('set_client_profile_status'), ['service_role']);
 });
 
 test('the removed functions are not in the snapshot and not in the matrix', () => {

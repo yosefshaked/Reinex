@@ -9,6 +9,8 @@ import {
   coerceTags,
   validateIsraeliPhone,
 } from './student-validation.js';
+import { setClientProfileStatus, takeStatusFromPayload } from './client-status.js';
+import { todayKey } from './local-time.js';
 
 function nowIso() {
   return new Date().toISOString();
@@ -165,10 +167,13 @@ export async function createOrReuseClientProfile(tenantClient, payload = {}) {
     }
   }
 
+  // The status is dated (client_settings_history), not a column: a profile created inactive gets
+  // an "inactive" version from today.
+  const { columns, isActive } = takeStatusFromPayload(normalized.payload);
   const { data, error } = await tenantClient
     .from('client_profiles')
     .insert({
-      ...normalized.payload,
+      ...columns,
       org_id: orgId || undefined,
       created_at: nowIso(),
       updated_at: nowIso(),
@@ -178,6 +183,16 @@ export async function createOrReuseClientProfile(tenantClient, payload = {}) {
 
   if (error || !data?.id) {
     throw new Error(`failed_to_create_client_profile:${error?.message || 'unknown_error'}`);
+  }
+
+  if (isActive === false) {
+    await setClientProfileStatus(tenantClient, {
+      orgId: data.org_id,
+      clientProfileId: data.id,
+      status: 'inactive',
+      effectiveDate: todayKey(),
+      actorUserId: payload.actor_user_id || payload.actorUserId || null,
+    });
   }
 
   return {

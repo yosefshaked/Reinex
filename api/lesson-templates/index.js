@@ -23,6 +23,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { ensureStudentForClientProfile } from '../_shared/client-profiles.js';
+import { applyStatusToday, loadStatusTodayByProfile, withStatusToday } from '../_shared/client-status.js';
 import { ceilClockTimeToGrid } from '../_shared/time-grid.js';
 import { respondTrackedError } from '../_shared/error-events.js';
 
@@ -233,6 +234,48 @@ function normalizeTemplateRecord(template) {
     // Keep legacy student_id field for backward compat with generator fallback.
     participants,
   };
+}
+
+/**
+ * Each participant's student gets the client status today and the next scheduled change, so the
+ * template screens can mute a suspended student (with the return date) and hide an inactive one.
+ * Display only: when the status cannot be read, the participants are returned as they are.
+ */
+async function attachParticipantStatusToTemplateRecords(client, orgId, records, context) {
+  const rows = Array.isArray(records) ? records : [];
+  const clientProfileIds = rows.flatMap((template) => (
+    Array.isArray(template?.participants)
+      ? template.participants.map((participant) => participant?.student?.client_profile_id).filter(Boolean)
+      : []
+  ));
+  if (!clientProfileIds.length) return rows;
+
+  let statusByProfile;
+  try {
+    statusByProfile = await loadStatusTodayByProfile(client, orgId, clientProfileIds);
+  } catch (error) {
+    context?.log?.warn?.('lesson-templates failed to load participant client status', { message: error?.message });
+    return rows;
+  }
+
+  return rows.map((template) => ({
+    ...template,
+    participants: Array.isArray(template?.participants)
+      ? template.participants.map((participant) => {
+          const status = statusByProfile.get(participant?.student?.client_profile_id);
+          if (!status || !participant?.student) return participant;
+          return {
+            ...participant,
+            student: {
+              ...participant.student,
+              is_active: status.is_active,
+              status_next: status.next_status,
+              status_next_on: status.next_status_on,
+            },
+          };
+        })
+      : [],
+  }));
 }
 
 async function attachPrimaryGuardiansToTemplateRecords(client, orgId, records, context) {
@@ -609,12 +652,12 @@ export default async function lessonTemplates(context, req) {
         return tracked500('failed_to_load_lesson_templates', error);
       }
 
-      const rows = await attachPrimaryGuardiansToTemplateRecords(
+      const rows = await attachParticipantStatusToTemplateRecords(supabase, orgId, await attachPrimaryGuardiansToTemplateRecords(
         supabase,
         orgId,
         (Array.isArray(data) ? [...data] : []).map(normalizeTemplateRecord),
         context,
-      );
+      ), context);
       rows.sort(compareTemplatesByDayAndTime);
 
       return respond(context, 200, rows);
@@ -689,12 +732,12 @@ export default async function lessonTemplates(context, req) {
       return tracked500('failed_to_load_lesson_templates', error);
     }
 
-    const rows = await attachPrimaryGuardiansToTemplateRecords(
+    const rows = await attachParticipantStatusToTemplateRecords(supabase, orgId, await attachPrimaryGuardiansToTemplateRecords(
       supabase,
       orgId,
       (Array.isArray(data) ? data : []).map(normalizeTemplateRecord),
       context,
-    );
+    ), context);
     return respond(context, 200, rows);
   }
 
@@ -838,10 +881,21 @@ export default async function lessonTemplates(context, req) {
       resolvedClientProfileId = waitingListData.client_profile_id || resolvedClientProfileId;
 
       if (resolvedClientProfileId) {
-        const { data: clientProfileData, error: clientProfileError } = await withOrgScope(supabase, 'client_profiles', orgId)
-          .select('id, first_name, middle_name, last_name, is_active, onboarding_status, metadata')
-          .eq('id', resolvedClientProfileId)
-          .maybeSingle();
+        let clientProfileData = null;
+        let clientProfileError = null;
+        try {
+          const loaded = await withOrgScope(supabase, 'client_profiles', orgId)
+            .select('id, first_name, middle_name, last_name, onboarding_status, metadata')
+            .eq('id', resolvedClientProfileId)
+            .maybeSingle();
+          clientProfileError = loaded.error;
+          if (!loaded.error && loaded.data) {
+            // is_active is the status today (client_settings_history), not a column.
+            [clientProfileData] = await withStatusToday(supabase, orgId, [loaded.data]);
+          }
+        } catch (statusError) {
+          clientProfileError = statusError;
+        }
         if (clientProfileError) {
           context.log?.error?.('lesson-templates failed to load client profile for waiting-list match', {
             message: clientProfileError.message,
@@ -1081,7 +1135,6 @@ export default async function lessonTemplates(context, req) {
         ? clientProfileBeforeMatch.metadata
         : {};
       const activationPayload = {
-        is_active: true,
         metadata: {
           ...activationMetadata,
           reactivated_from_waiting_list_entry_id: waitingListEntry.id,
@@ -1095,11 +1148,30 @@ export default async function lessonTemplates(context, req) {
         activationPayload.onboarding_status = 'approved';
       }
 
-      const { data: activatedStudent, error: activationError } = await withOrgScope(supabase, 'client_profiles', orgId)
-        .update(activationPayload)
-        .eq('id', resolvedClientProfileId)
-        .select('id, first_name, middle_name, last_name, is_active, onboarding_status, metadata')
-        .single();
+      let activatedStudent = null;
+      let activationError = null;
+      try {
+        const activated = await withOrgScope(supabase, 'client_profiles', orgId)
+          .update(activationPayload)
+          .eq('id', resolvedClientProfileId)
+          .select('id, first_name, middle_name, last_name, onboarding_status, metadata')
+          .single();
+        activationError = activated.error;
+        if (!activated.error) {
+          // Active from today, through the status RPC (it also adds the student back to the
+          // scheduled lessons of their templates).
+          await applyStatusToday(supabase, {
+            orgId,
+            clientProfileId: resolvedClientProfileId,
+            isActive: true,
+            actorUserId: userId,
+            notes: 'הופעל משיבוץ מרשימת ההמתנה',
+          });
+          activatedStudent = { ...activated.data, is_active: true };
+        }
+      } catch (statusError) {
+        activationError = statusError;
+      }
 
       if (activationError) {
         context.log?.error?.('lesson-templates failed to activate student during waiting-list match', {
@@ -1161,13 +1233,27 @@ export default async function lessonTemplates(context, req) {
         let rollbackStudentOk = true;
 
         if (studentReactivated && clientProfileBeforeMatch) {
-          const { error: rollbackStudentError } = await withOrgScope(supabase, 'client_profiles', orgId)
-            .update({
-              is_active: clientProfileBeforeMatch?.is_active,
-              onboarding_status: clientProfileBeforeMatch?.onboarding_status,
-              metadata: clientProfileBeforeMatch?.metadata || null,
-            })
-            .eq('id', resolvedClientProfileId);
+          let rollbackStudentError = null;
+          try {
+            const rolledBack = await withOrgScope(supabase, 'client_profiles', orgId)
+              .update({
+                onboarding_status: clientProfileBeforeMatch?.onboarding_status,
+                metadata: clientProfileBeforeMatch?.metadata || null,
+              })
+              .eq('id', resolvedClientProfileId);
+            rollbackStudentError = rolledBack.error;
+            if (!rolledBack.error) {
+              await applyStatusToday(supabase, {
+                orgId,
+                clientProfileId: resolvedClientProfileId,
+                isActive: clientProfileBeforeMatch?.is_active !== false,
+                actorUserId: userId,
+                notes: 'ביטול הפעלה משיבוץ שנכשל',
+              });
+            }
+          } catch (statusError) {
+            rollbackStudentError = statusError;
+          }
 
           if (rollbackStudentError) {
             rollbackStudentOk = false;
@@ -1421,10 +1507,16 @@ export default async function lessonTemplates(context, req) {
         let clientProfileSnapshot = null;
         if (clientProfileId) {
           const { data: cpData } = await withOrgScope(supabase, 'client_profiles', orgId)
-            .select('id, is_active, onboarding_status, metadata')
+            .select('id, onboarding_status, metadata')
             .eq('id', clientProfileId)
             .maybeSingle();
-          clientProfileSnapshot = cpData;
+          if (cpData) {
+            try {
+              [clientProfileSnapshot] = await withStatusToday(supabase, orgId, [cpData]);
+            } catch (statusError) {
+              return tracked500('failed_to_activate_student_from_waiting_list', statusError);
+            }
+          }
         }
 
         if (waitingEntry.student_id) {
@@ -1458,13 +1550,28 @@ export default async function lessonTemplates(context, req) {
             reactivated_at: new Date().toISOString(),
             reactivated_by_user_id: userId,
           };
-          const activationPayload = { is_active: true, metadata: activationMeta };
+          const activationPayload = { metadata: activationMeta };
           if (normalizeString(clientProfileSnapshot.onboarding_status) === 'pending_forms') {
             activationPayload.onboarding_status = 'approved';
           }
-          const { error: activationError } = await withOrgScope(supabase, 'client_profiles', orgId)
-            .update(activationPayload)
-            .eq('id', clientProfileId);
+          let activationError = null;
+          try {
+            const activated = await withOrgScope(supabase, 'client_profiles', orgId)
+              .update(activationPayload)
+              .eq('id', clientProfileId);
+            activationError = activated.error;
+            if (!activated.error) {
+              await applyStatusToday(supabase, {
+                orgId,
+                clientProfileId,
+                isActive: true,
+                actorUserId: userId,
+                notes: 'הופעל משיבוץ מרשימת ההמתנה',
+              });
+            }
+          } catch (statusError) {
+            activationError = statusError;
+          }
           if (activationError) {
             context.log?.error?.('lesson-templates failed to activate client profile during capacity assign', {
               message: activationError.message,

@@ -23,6 +23,7 @@ import {
 } from '../_shared/student-search.js';
 import { coerceIdentityNumber } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { withStatusToday } from '../_shared/client-status.js';
 
 const MAX_RESULTS = 10;
 const SCAN_LIMIT = 250;
@@ -31,7 +32,7 @@ function respondLinkSearchError(context, status, message, error, metadata = {}) 
   return respondTracked(context, status, { message }, undefined, { error, metadata });
 }
 
-const PROFILE_COLUMNS = 'id, first_name, middle_name, last_name, identity_number, phone, email, is_active';
+const PROFILE_COLUMNS = 'id, first_name, middle_name, last_name, identity_number, phone, email';
 
 function guardianSearchText(guardian) {
   return [guardian.first_name, guardian.middle_name, guardian.last_name, guardian.phone, guardian.email]
@@ -203,7 +204,13 @@ export default async function importLinkSearch(context, req) {
       context.log?.error?.('import-link-search: identity lookup failed', { message: error.message });
       return respondLinkSearchError(context, 500, 'failed_to_search_profiles', error, { action: 'identity_lookup' });
     }
-    const profiles = Array.isArray(data) ? data : [];
+    let profiles;
+    try {
+      // is_active is the status today (client_settings_history), not a column.
+      profiles = await withStatusToday(supabase, orgId, Array.isArray(data) ? data : []);
+    } catch (statusError) {
+      return respondLinkSearchError(context, 500, 'failed_to_search_profiles', statusError, { action: 'identity_lookup_status' });
+    }
     const guardians = await loadGuardiansFor(supabase, orgId, profiles.map((p) => p.id), context);
     return respond(context, 200, {
       results: profiles.map((p) => shapeProfile(p, guardians)),
@@ -268,7 +275,12 @@ export default async function importLinkSearch(context, req) {
     }
   }
 
-  const combined = [...profileById.values()].slice(0, MAX_RESULTS);
+  let combined;
+  try {
+    combined = await withStatusToday(supabase, orgId, [...profileById.values()].slice(0, MAX_RESULTS));
+  } catch (statusError) {
+    return respondLinkSearchError(context, 500, 'failed_to_search_profiles', statusError, { action: 'profile_search_status' });
+  }
   const guardians = await loadGuardiansFor(supabase, orgId, combined.map((p) => p.id), context);
   const results = combined
     .map((p) => shapeProfile(p, guardians))

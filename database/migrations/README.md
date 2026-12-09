@@ -45,3 +45,13 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   `app_user` and grants only the roles listed in [`database/function-privileges.js`](../function-privileges.js)
   (the snapshot ends with the same statements); then checks the effective privileges of each role
   and raises, rolling back, if anything differs from the list.
+- `0007_settings_history_foreign_keys.sql` - a `SettingsHistory` version of the whole organisation
+  gets `employee_id` NULL instead of the all-zero id, the unique index becomes `NULLS NOT DISTINCT`,
+  and `employee_id` references `Employees` and `created_by` references `auth.users` (`ON DELETE SET
+  NULL`). Stops, rolling back, if a version names an employee that does not exist; an author that
+  no longer exists becomes NULL.
+- `0008_client_status_dated.sql` - the client status becomes dated: a new `client_settings_history`
+  table (key `status`, value "active" or "inactive" from an effective date; no row means active).
+  Every profile that is inactive in `client_profiles.is_active` gets an opening "inactive" row from
+  2000-01-01, and then the column and its index are dropped. Run it before `setup-sql.js`, which
+  adds the `client_status_today` view and the `set_client_profile_status` function.

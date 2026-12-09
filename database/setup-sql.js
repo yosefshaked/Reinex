@@ -974,7 +974,6 @@ CREATE TABLE IF NOT EXISTS public.client_profiles (
   default_notification_method text NOT NULL DEFAULT 'whatsapp',
   tags uuid[] NULL,
   onboarding_status text NOT NULL DEFAULT 'not_started',
-  is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   metadata jsonb NULL,
@@ -984,8 +983,35 @@ CREATE TABLE IF NOT EXISTS public.client_profiles (
 
 
 
-CREATE INDEX IF NOT EXISTS client_profiles_is_active_idx ON public.client_profiles (org_id, is_active);
 CREATE INDEX IF NOT EXISTS client_profiles_name_idx ON public.client_profiles (org_id, first_name, last_name);
+
+-- -----------------------------------------------------------------
+-- public.client_settings_history (a client's dated settings)
+-- -----------------------------------------------------------------
+-- A setting of one client in force from an effective date, as "SettingsHistory" is for the
+-- organisation. The key 'status' holds "active" or "inactive"; with no version the client is
+-- active, and a temporary suspension is an "inactive" version followed by an "active" one
+-- (api/_shared/client-status.js). "Active today" is the view client_status_today. The status is
+-- written only by set_client_profile_status, which also updates the lessons in the same
+-- transaction (migrations/0008 replaced client_profiles.is_active with this table).
+CREATE TABLE IF NOT EXISTS public.client_settings_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  client_profile_id uuid NOT NULL REFERENCES public.client_profiles(id) ON DELETE CASCADE,
+  setting_key text NOT NULL,
+  effective_date date NOT NULL,
+  settings_value jsonb NOT NULL,
+  notes text NULL,
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT client_settings_history_key_check CHECK (setting_key IN ('status')),
+  CONSTRAINT client_settings_history_status_check CHECK (
+    setting_key <> 'status' OR settings_value IN ('"active"'::jsonb, '"inactive"'::jsonb)
+  )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS client_settings_history_version_uidx
+  ON public.client_settings_history (org_id, client_profile_id, setting_key, effective_date);
 
 DO $$
 BEGIN
@@ -2821,26 +2847,25 @@ ON CONFLICT ("org_id", "key") DO NOTHING;
 -- "Settings". Written only by api/settings; one version per org, key and date.
 -- An employee's own dated setting (the key leave_pay_method: how that employee's leave day is
 -- valued, written by api/employee-leave) is a version with "employee_id" set; a version of the whole
--- organisation has the all-zero employee_id, so one unique index covers both and an upsert can
--- name its conflict columns.
+-- organisation has employee_id NULL. The unique index is NULLS NOT DISTINCT, so one index covers
+-- both and an upsert can name its conflict columns (migrations/0007).
 
 CREATE TABLE IF NOT EXISTS public."SettingsHistory" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "org_id" uuid NOT NULL REFERENCES public.organizations(id),
   "key" text NOT NULL,
   "effective_date" date NOT NULL,
-  "employee_id" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+  "employee_id" uuid NULL,
   "settings_value" jsonb NOT NULL,
   "notes" text,
   "created_by" uuid NULL,
-  "created_at" timestamptz NOT NULL DEFAULT now()
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "SettingsHistory_employee_id_fkey" FOREIGN KEY ("employee_id") REFERENCES public."Employees"("id"),
+  CONSTRAINT "SettingsHistory_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES auth.users("id") ON DELETE SET NULL
 );
 
-ALTER TABLE public."SettingsHistory"
-  ADD COLUMN IF NOT EXISTS "employee_id" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
-
-CREATE UNIQUE INDEX IF NOT EXISTS settings_history_org_key_employee_effective_date_uidx
-  ON public."SettingsHistory" ("org_id", "key", "employee_id", "effective_date");
+CREATE UNIQUE INDEX IF NOT EXISTS settings_history_version_uidx
+  ON public."SettingsHistory" ("org_id", "key", "employee_id", "effective_date") NULLS NOT DISTINCT;
 
 -- A first version "since the beginning" (2000-01-01, as rates carried over from before rate
 -- history) for each organisation that has no version of the key yet.
@@ -4441,6 +4466,7 @@ ALTER TABLE public.otp_challenges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.waiting_list_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Settings" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."SettingsHistory" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.client_settings_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
 
 DO $$
@@ -4491,6 +4517,7 @@ BEGIN
     'waiting_list_entries',
     'Settings',
     'SettingsHistory',
+    'client_settings_history',
     'Documents'
   ]
   LOOP
@@ -4586,6 +4613,7 @@ GRANT ALL ON TABLE public.otp_challenges TO app_user;
 GRANT ALL ON TABLE public.waiting_list_entries TO app_user;
 GRANT ALL ON TABLE public."Settings" TO app_user;
 GRANT ALL ON TABLE public."SettingsHistory" TO app_user;
+GRANT ALL ON TABLE public.client_settings_history TO app_user;
 GRANT ALL ON TABLE public."Documents" TO app_user;
 
 GRANT app_user TO postgres, authenticated, anon;
@@ -4859,6 +4887,7 @@ DECLARE
     'waiting_list_entries',
     'Settings',
     'SettingsHistory',
+    'client_settings_history',
     'Documents'
   ];
   table_name text;
@@ -6725,6 +6754,242 @@ CREATE INDEX IF NOT EXISTS "RateHistory_employee_basis_effective_date_idx"
   ON public."RateHistory" ("org_id", "employee_id", "pay_basis", "effective_date");
 
 -- =================================================================
+-- A client's status today, and changing it (stage 7, S2)
+-- =================================================================
+-- "Active today" for SQL readers such as list_students_roster: the latest 'status' version in
+-- client_settings_history on or before today's date in Israel ('Asia/Jerusalem', the zone of
+-- every organisation today; api/_shared/local-time.js), active when there is none. It also shows
+-- the next version after today, so a screen can say when a suspended client returns.
+-- security_invoker: the caller's RLS applies to the tables it reads.
+CREATE OR REPLACE VIEW public.client_status_today
+WITH (security_invoker = true)
+AS
+SELECT
+  cp.org_id,
+  cp.id AS client_profile_id,
+  COALESCE(current_version.settings_value #>> '{}', 'active') = 'active' AS is_active,
+  current_version.effective_date AS status_since,
+  next_version.settings_value #>> '{}' AS next_status,
+  next_version.effective_date AS next_status_on
+FROM public.client_profiles AS cp
+LEFT JOIN LATERAL (
+  SELECT h.settings_value, h.effective_date
+  FROM public.client_settings_history AS h
+  WHERE h.org_id = cp.org_id
+    AND h.client_profile_id = cp.id
+    AND h.setting_key = 'status'
+    AND h.effective_date <= (now() AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY h.effective_date DESC
+  LIMIT 1
+) AS current_version ON true
+LEFT JOIN LATERAL (
+  SELECT h.settings_value, h.effective_date
+  FROM public.client_settings_history AS h
+  WHERE h.org_id = cp.org_id
+    AND h.client_profile_id = cp.id
+    AND h.setting_key = 'status'
+    AND h.effective_date > (now() AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY h.effective_date ASC
+  LIMIT 1
+) AS next_version ON true;
+
+GRANT SELECT ON public.client_status_today TO app_user, service_role;
+
+-- Changes a client's status from a date, in one transaction (api/_shared/client-status.js,
+-- setClientProfileStatus; decision 11 of docs/plans/finance/student-billing-live.md).
+--   'inactive' from p_effective_date, until p_return_date when given (an "active" version is
+--     written on it): versions inside the range are replaced; the client's participants in lessons
+--     whose local date is in the range are removed when they are unmarked ('scheduled'), have no
+--     form submission and no grace request; a lesson left with no participants is deleted. A marked
+--     or documented participant stays and is returned in kept_documented_participant_ids. The
+--     templates are not changed: generation skips a client who is not active on the date.
+--   'active' from p_effective_date: the client returns to the already generated scheduled lessons
+--     of their templates from that date until their next suspension, if any.
+-- SECURITY INVOKER: called by the API's service_role after ensureMembership and the role check; it
+-- takes p_org_id. Execute privileges: the "Function execute privileges" section at the end.
+CREATE OR REPLACE FUNCTION public.set_client_profile_status(
+  p_org_id uuid,
+  p_client_profile_id uuid,
+  p_status text,
+  p_effective_date date,
+  p_return_date date DEFAULT NULL,
+  p_notes text DEFAULT NULL,
+  p_actor_user_id uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_until date := COALESCE(p_return_date, DATE '9999-12-31');
+  v_removed uuid[] := ARRAY[]::uuid[];
+  v_kept uuid[] := ARRAY[]::uuid[];
+  v_instances uuid[] := ARRAY[]::uuid[];
+  v_deleted_lessons integer := 0;
+  v_added integer := 0;
+BEGIN
+  IF p_status IS NULL OR p_status NOT IN ('active', 'inactive') THEN
+    RAISE EXCEPTION 'invalid_status' USING ERRCODE = '22023';
+  END IF;
+  IF p_effective_date IS NULL THEN
+    RAISE EXCEPTION 'invalid_effective_date' USING ERRCODE = '22023';
+  END IF;
+  IF p_return_date IS NOT NULL AND (p_status <> 'inactive' OR p_return_date <= p_effective_date) THEN
+    RAISE EXCEPTION 'invalid_return_date' USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1 FROM public.client_profiles
+  WHERE id = p_client_profile_id AND org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'client_profile_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  -- The versions ----------------------------------------------------------------------------
+  -- A suspension replaces the versions inside it. A return ("active from a date") is from that
+  -- date onward: later versions, such as a suspension scheduled ahead, are removed.
+  IF p_status = 'inactive' THEN
+    DELETE FROM public.client_settings_history
+    WHERE org_id = p_org_id
+      AND client_profile_id = p_client_profile_id
+      AND setting_key = 'status'
+      AND effective_date > p_effective_date
+      AND effective_date < v_until;
+  ELSE
+    DELETE FROM public.client_settings_history
+    WHERE org_id = p_org_id
+      AND client_profile_id = p_client_profile_id
+      AND setting_key = 'status'
+      AND effective_date > p_effective_date;
+  END IF;
+
+  INSERT INTO public.client_settings_history
+    (org_id, client_profile_id, setting_key, effective_date, settings_value, notes, created_by)
+  VALUES
+    (p_org_id, p_client_profile_id, 'status', p_effective_date, to_jsonb(p_status), p_notes, p_actor_user_id)
+  ON CONFLICT (org_id, client_profile_id, setting_key, effective_date) DO UPDATE
+    SET settings_value = EXCLUDED.settings_value,
+        notes = EXCLUDED.notes,
+        created_by = EXCLUDED.created_by,
+        created_at = now();
+
+  IF p_return_date IS NOT NULL THEN
+    INSERT INTO public.client_settings_history
+      (org_id, client_profile_id, setting_key, effective_date, settings_value, notes, created_by)
+    VALUES
+      (p_org_id, p_client_profile_id, 'status', p_return_date, to_jsonb('active'::text), p_notes, p_actor_user_id)
+    ON CONFLICT (org_id, client_profile_id, setting_key, effective_date) DO UPDATE
+      SET settings_value = EXCLUDED.settings_value,
+          notes = EXCLUDED.notes,
+          created_by = EXCLUDED.created_by,
+          created_at = now();
+  END IF;
+
+  -- A suspension: leave the unmarked, undocumented lessons in the range ---------------------
+  IF p_status = 'inactive' THEN
+    WITH in_range AS (
+      SELECT lp.id, lp.lesson_instance_id, lp.participant_status,
+        EXISTS (SELECT 1 FROM public.form_submissions fs WHERE fs.lesson_participant_id = lp.id)
+          OR EXISTS (SELECT 1 FROM public.grace_cancellation_requests g WHERE g.lesson_participant_id = lp.id)
+          OR EXISTS (SELECT 1 FROM public.participant_locks pl WHERE pl.lesson_participant_id = lp.id)
+          AS documented
+      FROM public.lesson_participants AS lp
+      JOIN public.lesson_instances AS li
+        ON li.id = lp.lesson_instance_id
+       AND li.org_id = p_org_id
+      WHERE lp.org_id = p_org_id
+        AND (
+          lp.client_profile_id = p_client_profile_id
+          OR lp.student_id IN (
+            SELECT s.id FROM public.students AS s
+            WHERE s.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
+          )
+        )
+        AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date >= p_effective_date
+        AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date < v_until
+    )
+    SELECT
+      COALESCE(array_agg(id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented), ARRAY[]::uuid[]),
+      COALESCE(array_agg(id) FILTER (WHERE participant_status = 'scheduled' AND documented), ARRAY[]::uuid[]),
+      COALESCE(array_agg(DISTINCT lesson_instance_id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented), ARRAY[]::uuid[])
+    INTO v_removed, v_kept, v_instances
+    FROM in_range;
+
+    DELETE FROM public.lesson_participants
+    WHERE org_id = p_org_id AND id = ANY(v_removed);
+
+    WITH emptied AS (
+      DELETE FROM public.lesson_instances AS li
+      WHERE li.org_id = p_org_id
+        AND li.id = ANY(v_instances)
+        AND NOT EXISTS (
+          SELECT 1 FROM public.lesson_participants AS lp WHERE lp.lesson_instance_id = li.id
+        )
+      RETURNING li.id
+    )
+    SELECT count(*) INTO v_deleted_lessons FROM emptied;
+  END IF;
+
+  -- A return: back into the generated lessons of the client's templates ---------------------
+  IF p_status = 'active' THEN
+    WITH next_suspension AS (
+      SELECT COALESCE(min(h.effective_date), DATE '9999-12-31') AS until_date
+      FROM public.client_settings_history AS h
+      WHERE h.org_id = p_org_id
+        AND h.client_profile_id = p_client_profile_id
+        AND h.setting_key = 'status'
+        AND h.effective_date > p_effective_date
+        AND h.settings_value = '"inactive"'::jsonb
+    ),
+    template_students AS (
+      SELECT ltp.template_id, ltp.student_id
+      FROM public.lesson_template_participants AS ltp
+      JOIN public.students AS s ON s.id = ltp.student_id AND s.org_id = p_org_id
+      WHERE ltp.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
+      UNION
+      SELECT lt.id, lt.student_id
+      FROM public.lesson_templates AS lt
+      JOIN public.students AS s ON s.id = lt.student_id AND s.org_id = p_org_id
+      WHERE lt.org_id = p_org_id
+        AND s.client_profile_id = p_client_profile_id
+        AND NOT EXISTS (SELECT 1 FROM public.lesson_template_participants AS x WHERE x.template_id = lt.id)
+    ),
+    added AS (
+      INSERT INTO public.lesson_participants
+        (org_id, lesson_instance_id, client_profile_id, student_id, participant_status, metadata)
+      SELECT p_org_id, li.id, p_client_profile_id, ts.student_id, 'scheduled',
+        jsonb_build_object('added_by', 'client_status_return')
+      FROM template_students AS ts
+      JOIN public.lesson_instances AS li
+        ON li.template_id = ts.template_id
+       AND li.org_id = p_org_id
+       AND li.status = 'scheduled'
+      CROSS JOIN next_suspension AS ns
+      WHERE (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date >= p_effective_date
+        AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date < ns.until_date
+        AND NOT EXISTS (
+          SELECT 1 FROM public.lesson_participants AS lp
+          WHERE lp.lesson_instance_id = li.id AND lp.student_id = ts.student_id
+        )
+      RETURNING 1
+    )
+    SELECT count(*) INTO v_added FROM added;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'status', p_status,
+    'effective_date', p_effective_date,
+    'return_date', p_return_date,
+    'removed_participant_count', COALESCE(cardinality(v_removed), 0),
+    'deleted_lesson_count', v_deleted_lessons,
+    'kept_documented_participant_ids', to_jsonb(v_kept),
+    'added_participant_count', v_added
+  );
+END;
+$function$;
+
+-- =================================================================
 -- Students roster (api/students-list, the list GET)
 -- =================================================================
 -- Filters, sorts and pages the students of one organisation in a single query, so the API never
@@ -6732,8 +6997,8 @@ CREATE INDEX IF NOT EXISTS "RateHistory_employee_basis_effective_date_idx"
 -- ordered page and the total; the API loads the full rows of that page.
 --
 -- Same rules as the JavaScript implementation it replaces:
---   - only students with a client profile; status filters client_profiles.is_active
---     ('active' default, 'inactive', 'all');
+--   - only students with a client profile; status filters the client's status today
+--     (client_status_today: 'active' default, 'inactive', 'all');
 --   - tag: the profile's tags contain p_tag_id;
 --   - search: p_search_primary (the first term, lower case) in any of first, middle and last name,
 --     identity number, phone or email; with several terms, every term in the joined text. An
@@ -6857,13 +7122,14 @@ AS $function$
     JOIN public.client_profiles AS cp
       ON cp.id = s.client_profile_id
      AND cp.org_id = p_org_id
+    JOIN public.client_status_today AS cst ON cst.client_profile_id = cp.id
     LEFT JOIN primary_schedule AS ps ON ps.student_id = s.id
     LEFT JOIN schedule_summary AS ss ON ss.student_id = s.id
     WHERE s.org_id = p_org_id
       AND CASE COALESCE(p_status, 'active')
         WHEN 'all' THEN true
-        WHEN 'inactive' THEN cp.is_active = false
-        ELSE cp.is_active = true
+        WHEN 'inactive' THEN cst.is_active = false
+        ELSE cst.is_active = true
       END
       AND (p_tag_id IS NULL OR cp.tags @> ARRAY[p_tag_id])
       AND (
@@ -6970,6 +7236,8 @@ REVOKE ALL ON FUNCTION public.schema_introspection_v1() FROM PUBLIC, anon, authe
 GRANT EXECUTE ON FUNCTION public.schema_introspection_v1() TO service_role;
 REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) TO service_role;
+REVOKE ALL ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
