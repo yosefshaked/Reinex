@@ -64,9 +64,9 @@ async function seedOrg() {
   const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data: session, error: signInError } = await anon.auth.signInWithPassword({ email, password });
   if (signInError) throw new Error(`sign in failed: ${signInError.message}`);
-  const [service] = await insertRows('Services', [{
-    org_id: org.id, name: `רכיבה ${RUN_ID}`, duration_minutes: 45, default_customer_charge_amount: 15000,
-  }]);
+  const [service] = await insertRows('Services', [{ org_id: org.id, name: `רכיבה ${RUN_ID}`, duration_minutes: 45 }]);
+  // A price is a version from a date (service_price_history, migrations/0010).
+  await insertRows('service_price_history', [{ org_id: org.id, service_id: service.id, effective_date: '2000-01-01', amount: 15000 }]);
   const [employee] = await insertRows('Employees', [{
     org_id: org.id, first_name: 'מדריך', last_name: 'בדיקה', employee_id: `status-${RUN_ID}`,
   }]);

@@ -2,7 +2,8 @@
 /* eslint-env node */
 import BillingLedgerService, { buildDesiredChargeDescriptors, resolveHmoSplitAmounts } from './BillingLedgerService.js';
 import { loadFinancePolicies } from './employee-finance.js';
-import { todayKey } from './local-time.js';
+import { localDateKey, todayKey } from './local-time.js';
+import { loadServicePriceRows, servicePriceOnDate } from './service-prices.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { loadHmoAuthorizations, resolveLessonCoverageDecision } from './hmo.js';
 
@@ -136,20 +137,24 @@ async function loadServiceForInstance(tenantClient, orgId, instance) {
   }
 
   const { data, error } = await withOrgScope(tenantClient, 'Services', orgId)
-    .select('id, name, default_customer_charge_amount')
+    .select('id, name')
     .eq('id', instance.service_id)
     .maybeSingle();
 
   if (error) {
     throw error;
   }
+  if (!data) {
+    return null;
+  }
 
-  return data
-    ? {
-      ...data,
-      service_name: data.name || 'שירות',
-    }
-    : null;
+  // The price of the lesson is the service price on the lesson's date (service-prices.js).
+  const priceRows = await loadServicePriceRows(tenantClient, orgId);
+  return {
+    ...data,
+    service_name: data.name || 'שירות',
+    default_customer_charge_amount: servicePriceOnDate(priceRows, data.id, localDateKey(instance.datetime_start) || todayKey()),
+  };
 }
 
 export async function loadCommitmentsMap() {

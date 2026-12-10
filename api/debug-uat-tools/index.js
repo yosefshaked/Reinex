@@ -18,6 +18,7 @@ import {
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { loadFinancePolicies } from '../_shared/employee-finance.js';
+import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
 import { buildDesiredChargeDescriptors, resolveHmoSplitAmounts } from '../_shared/BillingLedgerService.js';
 import { loadHmoAuthorizations, resolveLessonCoverageDecision } from '../_shared/hmo.js';
 
@@ -136,14 +137,25 @@ async function inspectHmoChargeContext({
     };
   }
 
-  const { data: service, error: serviceError } = await withOrgScope(client, 'Services', orgId)
-    .select('id, name, default_customer_charge_amount, is_active')
+  const { data: serviceRow, error: serviceError } = await withOrgScope(client, 'Services', orgId)
+    .select('id, name, is_active')
     .eq('id', instance.service_id)
     .maybeSingle();
 
   if (serviceError) {
     throw serviceError;
   }
+  // The service with its price on the lesson's date (service-prices.js).
+  const service = serviceRow
+    ? {
+      ...serviceRow,
+      default_customer_charge_amount: servicePriceOnDate(
+        await loadServicePriceRows(client, orgId),
+        serviceRow.id,
+        localDateKey(instance.datetime_start) || todayKey(),
+      ),
+    }
+    : null;
 
   const studentId = normalizeString(selectedParticipant.student_id);
   const coverageDecision = studentId

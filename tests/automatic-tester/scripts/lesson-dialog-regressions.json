@@ -68,17 +68,15 @@
           "storeField": "0.id"
         },
         {
-          "id": "ensure-service-price-direct",
+          "id": "ensure-service-price",
           "action": "apiCall",
-          "description": "Direct Supabase PATCH to ensure the selected service has a default customer charge (billing blocks ledger creation without it).",
-          "method": "PATCH",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/Services?id=eq.{{SERVICE_ID}}&org_id=eq.{{TEST_ORG_ID}}",
-          "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=minimal"
-          },
+          "description": "Give the selected service a price in force since the beginning through PUT /api/services (a price is a version from a date). Billing blocks lesson ledger creation when the service has no price on the lesson date, even for fully HMO-covered lessons.",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
           "body": {
+            "org_id": "{{TEST_ORG_ID}}",
             "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
             "payment_model": "fixed_rate"
           }
         }

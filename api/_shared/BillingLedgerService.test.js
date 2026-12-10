@@ -2,6 +2,7 @@
 /* eslint-env node */
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach } from 'node:test';
+import { addDays, localDateKey } from './local-time.js';
 
 import BillingLedgerService, {
   buildDesiredChargeDescriptors,
@@ -54,6 +55,7 @@ class MockTable {
   not(col, op, val) { this._notFilters.push({ col, op, val }); return this; }
   order() { return this; }
   limit(n) { this._limitN = n; return this; }
+  range(from, to) { this._rangeBounds = [from, to]; return this; }
   filter(col, op, val) { this._filters.push({ col, val, op }); return this; }
 
   then(resolve) { return Promise.resolve(this._execute()).then(resolve); }
@@ -113,6 +115,9 @@ class MockTable {
     }
 
     let result = this._applyFilters(rows);
+    if (this._rangeBounds) {
+      result = result.slice(this._rangeBounds[0], this._rangeBounds[1] + 1);
+    }
     if (this._limitN !== null) {
       result = result.slice(0, this._limitN);
     }
@@ -166,6 +171,7 @@ function createMockClient(initialStore = {}) {
     lesson_participants: [],
     lesson_instances: [],
     Services: [],
+    service_price_history: [],
     hmo_authorizations: [],
     hmo_providers: [],
     client_profiles: [{ id: 'client-1', first_name: 'Avi', middle_name: null, last_name: 'Cohen' }],
@@ -202,6 +208,11 @@ function createMockClient(initialStore = {}) {
 
 const FIXED_CLOCK = () => '2025-06-01T10:00:00.000Z';
 const FIXED_DATE = '2025-06-01T09:00:00.000Z';
+
+/** The service's price version since the beginning (service_price_history). */
+function makeServicePrice(overrides = {}) {
+  return { id: 'price-1', org_id: 'org-1', service_id: 'svc-1', effective_date: '2000-01-01', amount: 5000, ...overrides };
+}
 
 function makeService(overrides = {}) {
   return {
@@ -1043,6 +1054,7 @@ describe('BillingLedgerService.syncLessonParticipantCharge', () => {
         { id: 'client-2', first_name: 'Dana', middle_name: null, last_name: 'Levi' },
       ],
       Services: [makeService()],
+      service_price_history: [makeServicePrice()],
       lesson_instances: [makeInstance()],
       lesson_participants: [makeParticipant()],
       finance_policies: makeFinancePolicies(),
@@ -1312,8 +1324,8 @@ describe('BillingLedgerService.syncLessonParticipantCharge', () => {
       reasonCode: 'lesson_updated',
     });
 
-    // Change service rate
-    client._store.Services = [makeService({ default_customer_charge_amount: 6000 })];
+    // Change service rate (a new price version in force on the lesson's date)
+    client._store.service_price_history = [makeServicePrice({ amount: 6000 })];
 
     const result = await service.syncLessonParticipantCharge({
       lessonParticipantId: 'part-1',
@@ -1328,6 +1340,19 @@ describe('BillingLedgerService.syncLessonParticipantCharge', () => {
     assert.ok(reversal, 'reversal must exist');
     assert.ok(newDebit, 'new debit at updated rate must exist');
     assert.equal(txs.length, 3); // original + reversal + new debit
+  });
+
+  it('charges the service price in force on the lesson date, not a later version', async () => {
+    const lessonDate = localDateKey(FIXED_DATE);
+    client._store.service_price_history = [
+      makeServicePrice({ id: 'price-old', amount: 5000 }),
+      makeServicePrice({ id: 'price-new', effective_date: addDays(lessonDate, 1), amount: 9000 }),
+    ];
+
+    await service.syncLessonParticipantCharge({ lessonParticipantId: 'part-1', actorUserId: 'u1', reasonCode: 'lesson_updated' });
+
+    const debits = client._store.ledger_transactions.filter((t) => t.source_type === 'lesson_charge');
+    assert.deepEqual(debits.map((t) => t.amount), [5000]);
   });
 });
 
@@ -1347,6 +1372,7 @@ describe('BillingLedgerService.syncLessonInstanceCharges', () => {
         { id: 'client-2', org_id: 'org-1', first_name: 'Dana', middle_name: null, last_name: 'Levi' },
       ],
       Services: [makeService()],
+      service_price_history: [makeServicePrice()],
       lesson_instances: [makeInstance()],
       lesson_participants: [
         makeParticipant({ id: 'part-1' }),
@@ -1679,6 +1705,7 @@ describe('BillingLedgerService.inspectHmoClaimReadiness', () => {
   it('reports missing HMO ledger account and missing linkage for a participant', async () => {
     const client = createMockClient({
       Services: [makeService()],
+      service_price_history: [makeServicePrice()],
       lesson_instances: [makeInstance()],
       lesson_participants: [makeParticipant()],
       finance_policies: makeFinancePolicies(),

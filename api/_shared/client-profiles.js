@@ -412,7 +412,6 @@ export async function resolveClientProfileDestination(tenantClient, orgId, clien
 export async function ensureStudentForClientProfile(tenantClient, orgId, clientProfileId, {
   medicalProvider = null,
   notesInternal = null,
-  specialRate = null,
   medicalFlags = null,
   metadata = null,
 } = {}) {
@@ -458,7 +457,6 @@ export async function ensureStudentForClientProfile(tenantClient, orgId, clientP
       client_profile_id: clientProfileId,
       medical_provider: medicalProvider,
       notes_internal: notesInternal,
-      special_rate: specialRate,
       medical_flags: medicalFlags,
       metadata: metadata,
       created_at: createdAt,

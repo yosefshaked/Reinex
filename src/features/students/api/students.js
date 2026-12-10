@@ -25,6 +25,7 @@ export function buildStudentUpdateBody(payload, orgId, overrides = {}) {
     medicalProvider: payload.medicalProvider,
     notificationMethod: payload.notificationMethod,
     specialRate: normalizeSpecialRate(payload.specialRate),
+    specialRateEffectiveDate: payload.specialRateEffectiveDate || undefined,
     notesInternal: payload.notesInternal,
     tags: normalizeTagIdsForWrite(payload.tags),
     isActive: payload.isActive,

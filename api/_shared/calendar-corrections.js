@@ -8,6 +8,8 @@ import { normalizeLessonInstanceStatus } from './lesson-instance-status.js';
 import { coerceAgorot } from './currency.js';
 import { LESSON_PAY_BASES, loadRateHistoryRows } from './rate-history.js';
 import { localDateKey, todayKey } from './local-time.js';
+import { selectInChunks } from './query-chunks.js';
+import { loadServicePriceRows, servicePriceOnDate } from './service-prices.js';
 
 const LESSON_BILLING_USAGE_TYPES = ['lesson_charge', 'reversal', 'manual_adjustment', 'manual_payment'];
 
@@ -101,21 +103,27 @@ function applyParticipantPatches(participants, participantPatches) {
   });
 }
 
-async function loadServicesMap(tenantClient, orgId, serviceIds = []) {
+/** The services by id, each with its price on `onDate` (the corrected lesson's date). */
+async function loadServicesMap(tenantClient, orgId, serviceIds = [], { onDate } = {}) {
   const ids = Array.from(new Set(asArray(serviceIds).map((value) => normalizeString(value)).filter(Boolean)));
   if (ids.length === 0) {
     return new Map();
   }
 
-  const { data, error } = await withOrgScope(tenantClient, 'Services', orgId)
-    .select('id, payment_model, default_customer_charge_amount')
-    .in('id', ids);
+  const [{ data, error }, priceRows] = await Promise.all([
+    selectInChunks(() => withOrgScope(tenantClient, 'Services', orgId).select('id, payment_model'), 'id', ids),
+    loadServicePriceRows(tenantClient, orgId),
+  ]);
 
   if (error) {
     throw error;
   }
 
-  return new Map(asArray(data).map((service) => [service.id, service]));
+  const priceDate = localDateKey(onDate) || todayKey();
+  return new Map(asArray(data).map((service) => [service.id, {
+    ...service,
+    default_customer_charge_amount: servicePriceOnDate(priceRows, service.id, priceDate),
+  }]));
 }
 
 async function computeParticipantChargeDecision(tenantClient, instance, participant, serviceMap, policies) {
@@ -321,7 +329,7 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
     context.instance.service_id,
     currentInstance.service_id,
     effectiveInstance.service_id,
-  ]);
+  ], { onDate: effectiveInstance.datetime_start });
   const graceParticipantIds = await loadGraceCancellationParticipantIds(
     tenantClient,
     orgId,

@@ -7,6 +7,8 @@ import { loadHmoAuthorizations, resolveLessonCoverageDecision } from './hmo.js';
 import { createDashboardTask, resolveDashboardTask } from './dashboard-tasks.js';
 import { buildLessonCountBuckets, resolveEntitlementUsageDelta } from './commitment-behavior.js';
 import { endOfLocalDayUtc, localDateKey, startOfLocalDayUtc, todayKey } from './local-time.js';
+import { selectInChunks } from './query-chunks.js';
+import { loadServicePriceRows, servicePriceOnDate } from './service-prices.js';
 
 const RESOLVED_PARTICIPANT_STATUSES = new Set(['attended', 'no_show', 'cancelled_student', 'cancelled_clinic']);
 const HMO_NON_ATTENDANCE_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
@@ -319,29 +321,36 @@ async function loadClientProfileMap(tenantClient, orgId, clientProfileIds = []) 
   return new Map((data || []).map((row) => [row.id, row]));
 }
 
-async function loadServiceMap(tenantClient, orgId, serviceIds = []) {
+/**
+ * The services by id, each with `default_customer_charge_amount` = its price on `onDate` (the
+ * lesson's local date; service_price_history, service-prices.js). Without `onDate` the price is
+ * today's, which is only for display.
+ */
+async function loadServiceMap(tenantClient, orgId, serviceIds = [], { onDate = null } = {}) {
   const ids = Array.from(new Set((serviceIds || []).map((value) => normalizeString(value)).filter(Boolean)));
   const normalizedOrgId = normalizeString(orgId);
   if (ids.length === 0 || !normalizedOrgId) {
     return new Map();
   }
 
-  const { data, error } = await tenantClient
-    .from('Services')
-    .select('id, name, color, default_customer_charge_amount, is_active')
-    .eq('org_id', normalizedOrgId)
-    .in('id', ids);
+  const [{ data, error }, priceRows] = await Promise.all([
+    selectInChunks(
+      () => withOrgScope(tenantClient, 'Services', normalizedOrgId).select('id, name, color, is_active'),
+      'id',
+      ids,
+    ),
+    loadServicePriceRows(tenantClient, normalizedOrgId),
+  ]);
 
   if (error) {
     throw error;
   }
 
+  const priceDate = localDateKey(onDate) || todayKey();
   return new Map((data || []).map((row) => [row.id, {
     ...row,
     service_name: normalizeString(row?.name) || 'שירות',
-    default_customer_charge_amount: row?.default_customer_charge_amount == null
-      ? null
-      : coerceAgorot(row.default_customer_charge_amount),
+    default_customer_charge_amount: servicePriceOnDate(priceRows, row.id, priceDate),
   }]));
 }
 
@@ -937,7 +946,9 @@ export default class BillingLedgerService {
     if (!effectiveOrgId) {
       throw new Error('missing_org_id');
     }
-    const serviceMap = await loadServiceMap(this.tenantClient, effectiveOrgId, [instance.service_id]);
+    const serviceMap = await loadServiceMap(this.tenantClient, effectiveOrgId, [instance.service_id], {
+      onDate: instance?.datetime_start,
+    });
     const service = serviceMap.get(instance.service_id) || null;
     const policies = await loadFinancePolicies(this.tenantClient, effectiveOrgId, {
       asOf: localDateKey(instance?.datetime_start) || todayKey(),
@@ -1581,7 +1592,7 @@ export default class BillingLedgerService {
     }
 
     const serviceMap = instance?.service_id
-      ? await loadServiceMap(this.tenantClient, this.orgId, [instance.service_id])
+      ? await loadServiceMap(this.tenantClient, this.orgId, [instance.service_id], { onDate: instance?.datetime_start })
       : new Map();
     const service = serviceMap.get(instance?.service_id) || null;
     const policies = participant?.id

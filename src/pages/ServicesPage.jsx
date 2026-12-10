@@ -14,7 +14,9 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
-import { toShekel, toAgorot } from '@/lib/currency.js';
+import { formatCurrency, toShekel, toAgorot } from '@/lib/currency.js';
+import { todayKey } from '@/lib/local-time.js';
+import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
 import { toast } from '@/lib/toast.jsx';
 import {
   buildSharedBlockMap,
@@ -69,6 +71,10 @@ function buildInitialForm(service) {
     durationMinutes: service?.duration_minutes ?? '',
     paymentModel: normalizePaymentModel(service?.payment_model || ''),
     defaultCustomerChargeAmount: service?.default_customer_charge_amount != null ? toShekel(service.default_customer_charge_amount) : '',
+    // The price is dated (service_price_history): a change applies from priceEffectiveDate.
+    currentPrice: service?.default_customer_charge_amount ?? null,
+    priceVersions: Array.isArray(service?.price_versions) ? service.price_versions : [],
+    priceEffectiveDate: todayKey(),
     color: service?.color || '#3b82f6',
     isActive: service?.is_active ?? true,
     requiredForms: Array.isArray(service?.required_forms) ? service.required_forms : [],
@@ -296,6 +302,7 @@ export default function ServicesPage() {
       duration_minutes: durationNumber,
       payment_model: formValues.paymentModel || null,
       default_customer_charge_amount: defaultCustomerChargeAmount,
+      ...(formValues.id ? { price_effective_date: formValues.priceEffectiveDate || todayKey() } : {}),
       color: formValues.color || null,
       is_active: formValues.isActive,
       required_forms: formValues.requiredForms,
@@ -399,6 +406,17 @@ export default function ServicesPage() {
   const durationError = touched.durationMinutes && formValues.durationMinutes !== '' && (!Number.isFinite(Number(formValues.durationMinutes)) || Number(formValues.durationMinutes) <= 0)
     ? 'יש להזין משך תקין.'
     : '';
+  const editedPrice = formValues.defaultCustomerChargeAmount === '' ? null : toAgorot(formValues.defaultCustomerChargeAmount);
+  const priceChanged = Boolean(formValues.id) && editedPrice !== formValues.currentPrice;
+  const servicePriceVersions = useMemo(
+    () => formValues.priceVersions.map((version) => ({
+      effective_date: version.effective_date,
+      settings_value: version.amount,
+      notes: version.notes,
+      created_at: version.created_at,
+    })),
+    [formValues.priceVersions],
+  );
   const defaultCustomerChargeAmountError = touched.defaultCustomerChargeAmount
     && formValues.defaultCustomerChargeAmount !== ''
     && (!Number.isFinite(Number(formValues.defaultCustomerChargeAmount)) || Number(formValues.defaultCustomerChargeAmount) < 0)
@@ -600,7 +618,7 @@ export default function ServicesPage() {
             <TextField
               id="service-default-customer-charge"
               name="defaultCustomerChargeAmount"
-              label="מחיר לקוח חד-פעמי"
+              label="מחיר לשיעור"
               type="number"
               min="0"
               step="0.01"
@@ -609,8 +627,21 @@ export default function ServicesPage() {
               onBlur={handleBlur}
               disabled={isSubmitting}
               error={defaultCustomerChargeAmountError}
-              description="משמש לחיוב אוטומטי של לקוח חד-פעמי אחרי הגעה."
+              description="המחיר של שיעור פרטי, כשללקוח אין מחיר אישי."
             />
+            {formValues.id && (priceChanged || formValues.priceVersions.length > 1) ? (
+              <DatedSettingFields
+                idPrefix="service-price"
+                effectiveDate={formValues.priceEffectiveDate}
+                onEffectiveDateChange={(value) => setFormValues((prev) => ({ ...prev, priceEffectiveDate: value }))}
+                versions={servicePriceVersions}
+                describeVersion={(version) => formatCurrency(version.settings_value)}
+                changed={priceChanged}
+                pastDateWarning="המחיר יחול על שיעורים שכבר היו מהתאריך הזה, והחיוב שלהם יחושב לפיו."
+                historyLabel="היסטוריית מחירים"
+                disabled={isSubmitting}
+              />
+            ) : null}
 
             <TextField
               id="service-color"

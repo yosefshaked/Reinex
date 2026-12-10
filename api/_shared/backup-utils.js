@@ -1,5 +1,5 @@
 /* eslint-env node */
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
@@ -98,12 +98,16 @@ export async function decryptBackup(encryptedData, env = process.env ?? {}) {
 export const EXPORT_TABLES = [
   'Settings',
   'Services',
+  // After Services: a version references its service.
+  'service_price_history',
   'Employees',
   // After Employees: an employee's own version references its employee.
   'SettingsHistory',
   'hmo_providers',
   'guardians',
   'client_profiles',
+  // After client_profiles: the dated status and personal price of a client.
+  'client_settings_history',
   'claim_batches',
   'dashboard_tasks',
   'forms',
@@ -146,6 +150,71 @@ export const EXPORT_TABLES = [
   'import_candidates',
   'import_commit_ledger',
 ];
+
+const SINCE_THE_BEGINNING = '2000-01-01';
+
+/**
+ * The tables of a backup taken before the status and the prices were dated (migrations 0008 and
+ * 0010), in today's shape: client_profiles.is_active, "Services".default_customer_charge_amount and
+ * students.special_rate become versions from 2000-01-01, as the migrations did, and the columns are
+ * dropped. A backup that already has the history tables is returned as it is.
+ */
+export function upgradeLegacyBackupTables(tables = {}) {
+  const upgraded = { ...tables };
+  const strip = (rows, column) => rows.map((row) => {
+    if (!row || !Object.hasOwn(row, column)) return row;
+    const { [column]: _dropped, ...rest } = row;
+    return rest;
+  });
+
+  const services = Array.isArray(tables.Services) ? tables.Services : [];
+  if (services.some((row) => row && Object.hasOwn(row, 'default_customer_charge_amount'))) {
+    if (!Array.isArray(tables.service_price_history)) {
+      upgraded.service_price_history = services
+        .filter((row) => Number.isInteger(row?.default_customer_charge_amount) && row.default_customer_charge_amount >= 0)
+        .map((row) => ({
+          id: randomUUID(),
+          org_id: row.org_id,
+          service_id: row.id,
+          effective_date: SINCE_THE_BEGINNING,
+          amount: row.default_customer_charge_amount,
+        }));
+    }
+    upgraded.Services = strip(services, 'default_customer_charge_amount');
+  }
+
+  const legacyClientRows = [];
+  const profiles = Array.isArray(tables.client_profiles) ? tables.client_profiles : [];
+  if (profiles.some((row) => row && Object.hasOwn(row, 'is_active'))) {
+    profiles.filter((row) => row?.is_active === false).forEach((row) => legacyClientRows.push({
+      id: randomUUID(),
+      org_id: row.org_id,
+      client_profile_id: row.id,
+      setting_key: 'status',
+      effective_date: SINCE_THE_BEGINNING,
+      settings_value: 'inactive',
+    }));
+    upgraded.client_profiles = strip(profiles, 'is_active');
+  }
+  const students = Array.isArray(tables.students) ? tables.students : [];
+  if (students.some((row) => row && Object.hasOwn(row, 'special_rate'))) {
+    students
+      .filter((row) => row?.client_profile_id && row.special_rate !== null && row.special_rate !== undefined)
+      .forEach((row) => legacyClientRows.push({
+        id: randomUUID(),
+        org_id: row.org_id,
+        client_profile_id: row.client_profile_id,
+        setting_key: 'price',
+        effective_date: SINCE_THE_BEGINNING,
+        settings_value: { amount: row.special_rate },
+      }));
+    upgraded.students = strip(students, 'special_rate');
+  }
+  if (legacyClientRows.length && !Array.isArray(tables.client_settings_history)) {
+    upgraded.client_settings_history = legacyClientRows;
+  }
+  return upgraded;
+}
 
 /** A row of a backup, as it can be written into today's schema (older backups predate some changes). */
 export function normalizeRestoreRow(table, row) {
@@ -272,9 +341,10 @@ export async function restoreTenantData(tenantClient, manifest, { clearExisting 
   };
 
   const tablesToRestore = EXPORT_TABLES;
+  const backupTables = upgradeLegacyBackupTables(manifest.tables || {});
 
   for (const table of tablesToRestore) {
-    const rows = (manifest.tables[table] || []).map((row) => normalizeRestoreRow(table, row));
+    const rows = (backupTables[table] || []).map((row) => normalizeRestoreRow(table, row));
     if (!rows.length) continue;
 
     try {

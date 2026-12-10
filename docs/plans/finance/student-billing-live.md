@@ -1,14 +1,14 @@
 # Student billing: live charges, one wallet, HMO pipeline (stage 7)
 
 ## Resume here
-- **Stage:** S0, S1 and S2 are done (2026-12-08). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S3. Dated policies and prices.
-- **Migrations 0007 (S1) and 0008 (S2) run by hand on the shared database before `setup-sql.js`,** as every migration.
+- **Stage:** S0 to S3 are done (S3 on 2026-12-10). The plan was written on 2026-12-07 after the owner's decisions below.
+- **Next subtask:** S4. Change history.
+- **Migrations 0007 (S1), 0008 (S2), 0009 and 0010 (S3) run by hand on the shared database before `setup-sql.js`,** as every migration. 0009 and 0010 have not been run on the shared tester database yet: 0010 drops `"Services".default_customer_charge_amount` and `students.special_rate`, which other local checkouts still write.
 - **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `tests/billing-calculation.test.js` (S5 and S6), and `npm run test:billing-scale` against a local stack (S5 and S6).
-- **Integration tests on a local stack:** `npm run test:billing-scale` and `npm run test:client-status-integration`.
+- **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration` and `npm run test:dated-billing-integration`.
 - **Blockers:** none.
 - **Before building S7,** the owner approves a mockup of the HMO pipeline.
-- **Branch:** `fix/stage7-student-billing`. It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
+- **Branch:** `feat/stage7-student-billing` (PR #85 to `staging`). It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
 
 ## Why
 Finance and students must behave correctly and predictably at every edge before any new feature is added. The stage 7 research found these problems.
@@ -96,7 +96,7 @@ This is the starting list. Each item is checked against every reader before it i
 **Added:**
 - `client_settings_history`: client profile (FK), key, effective date, value, notes, `created_by` (FK `auth.users`). It holds the student status and the customer price.
 - A view of each client's status today, which replaces `client_profiles.is_active`.
-- A dated service price, following the `RateHistory` pattern or `"SettingsHistory"`; S3 decides which.
+- A dated service price: the table `service_price_history` (decided in S3).
 - The billing policies become dated keys in `"SettingsHistory"`: `billing_consumption_policy` and `hmo_non_attendance_billing_policy`.
 - One waiver fact on the participant, read by pay, billing and HMO.
 - A change-history table written by triggers (decision 13).
@@ -148,8 +148,9 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [x] Tests: `tests/client-status.test.js` and `tests/student-status.test.js` (in `test:finance-calendar`); `tests/integration/client-status.test.js` with the owner's example moved into 2027 (suspended Sunday 31.1, back Tuesday 2.3, Mondays: last lesson 25.1, first back 8.3), a group template, a legacy template, a documented lesson, regeneration and the roster; the tester scenario `student-suspension` (schedule, cancel, suspend with a return date).
 
 ### S3: dated policies and prices
-- [ ] Billing policies as dated keys; one save path for Settings and Financials, with an effective date; the resync is removed.
-- [ ] A dated service price, and a dated customer price in `client_settings_history`, with an effective-date prompt and a warning when the date is in the past.
+- [x] Billing policies as dated keys; one save path for Settings and Financials, with an effective date; the resync is removed. Migration 0009.
+- [x] A dated service price, and a dated customer price in `client_settings_history`, with an effective-date prompt and a warning when the date is in the past. Migration 0010; the backup and the local export include both history tables, and a restore turns an older backup's columns into versions.
+- [x] Tests: `tests/billing-policies.test.js`, `tests/dated-prices.test.js` and the lesson-date price case in `BillingLedgerService.test.js` (in `test:finance-calendar`); `tests/integration/dated-billing.test.js` (`npm run test:dated-billing-integration`). The tester scenarios that set a service price use `PUT /api/services`; a scenario for a policy and price change from a date is in S8.
 
 ### S4: change history
 - [ ] The history table and its triggers on the participant status, the waiver, HMO authorizations and client status, with FKs to the source rows.
@@ -193,7 +194,8 @@ Each subtask is one commit, and the tests run before the next one starts.
 - Maccabi.
 
 ## Open questions
-- **Dated service price: a table like `RateHistory`, or `"SettingsHistory"` keyed by service?** It is decided in S3 and recorded here.
+- **Decided in S3 (owner, 2026-12-09):** the dated service price is a dedicated table, `service_price_history`; the customer price is the key `price` in `client_settings_history`.
+- **The HMO track copay and claim amount (`hmo_provider_tracks`) are not dated.** Open: should they be?
 
 ## Verification
 - **After each subtask,** run the checks in the AGENTS.md table: `lint:sql`, `lint:upsert-conflicts`, `lint:api`, `lint:error-tracking:strict`, `lint`, `test:finance-calendar` and `build`.
@@ -206,3 +208,4 @@ Each subtask is one commit, and the tests run before the next one starts.
 - 2026-12-08: S0 written; the new Node tests fail on the missing modules, and `test:billing-scale` fails on the isolated stack with "URI too long" and 200 of 250 students.
 - 2026-12-08: S2 done: the dated client status, migration 0008. The tester scenario passed against a Functions host of this checkout; the shared tester database got 0007, 0008 and the snapshot, and `client_profiles.is_active` was added back there only, so other local checkouts that still write it keep working.
 - 2026-12-08: Codex reviewed the plan. Added: the payment-reversal distinction, the wallet keyed by client profile, the authorization on a submission (moved to S5), opening rows for inactive profiles, payment status per provider and month, and suspension that keeps the student in the template.
+- 2026-12-10: S3 done: dated billing policies (migration 0009; the resync removed; a saved `hmo_coverage` policy was ignored before and is now read) and dated prices (migration 0010). Both migrations and the snapshot ran twice on the isolated stack; `test:dated-billing-integration` 5/5. The backup had failed for every org since S2, because `client_settings_history` was missing from its table list; fixed.

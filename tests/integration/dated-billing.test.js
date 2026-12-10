@@ -18,6 +18,9 @@ import { before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import settingsHandler from '../../api/settings/index.js';
+import servicesHandler from '../../api/services/index.js';
+import studentsHandler from '../../api/students-list/index.js';
+import { todayKey } from '../../api/_shared/local-time.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -44,13 +47,16 @@ async function insertRows(table, rows) {
   return data;
 }
 
+let seededOrgs = 0;
+
 async function seedOrg() {
-  const email = `dated-billing-${RUN_ID}@test.local`;
+  seededOrgs += 1;
+  const email = `dated-billing-${RUN_ID}-${seededOrgs}@test.local`;
   const password = crypto.randomBytes(12).toString('hex');
   const { data: created, error: userError } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (userError) throw new Error(`create user failed: ${userError.message}`);
   const [org] = await insertRows('organizations', [{
-    name: `dated-billing ${RUN_ID}`, slug: `dated-billing-${RUN_ID}`, created_by: created.user.id,
+    name: `dated-billing ${RUN_ID}-${seededOrgs}`, slug: `dated-billing-${RUN_ID}-${seededOrgs}`, created_by: created.user.id,
   }]);
   await insertRows('org_memberships', [{ org_id: org.id, user_id: created.user.id, role: 'admin' }]);
   const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
@@ -88,6 +94,18 @@ async function callSettings(org, method, { body, query } = {}) {
     headers: { authorization: `Bearer ${org.token}`, 'x-org-id': org.orgId },
     query: { org_id: org.orgId, ...(query || {}) },
     params: {},
+    body: body ? { org_id: org.orgId, ...body } : undefined,
+  });
+  return readBody(context);
+}
+
+async function callHandler(handler, org, method, { body, query, bindingData } = {}) {
+  const context = contextFor(bindingData);
+  await handler(context, {
+    method,
+    headers: { authorization: `Bearer ${org.token}`, 'x-org-id': org.orgId },
+    query: { org_id: org.orgId, ...(query || {}) },
+    params: bindingData || {},
     body: body ? { org_id: org.orgId, ...body } : undefined,
   });
   return readBody(context);
@@ -186,5 +204,84 @@ describe('dated billing policies (local stack)', () => {
     const firstOfFebruary = await seedScheduledLesson(org, '2027-01-31T22:30:00Z');
     assert.deepEqual(await completeAndReadPolicy(org, january), ATTENDED_ONLY);
     assert.deepEqual(await completeAndReadPolicy(org, firstOfFebruary), CHARGE_NO_SHOW);
+  });
+});
+
+describe('dated prices (local stack)', () => {
+  let org;
+
+  before(async () => {
+    org = await seedOrg();
+  });
+
+  it('a service price change is a new version from its date; the same price is no change; removal is refused', async () => {
+    const service = { serviceId: org.serviceId };
+    const first = await callHandler(servicesHandler, org, 'PUT', {
+      bindingData: service,
+      body: { name: `רכיבה ${RUN_ID}`, default_customer_charge_amount: 12000, price_effective_date: '2000-01-01' },
+    });
+    assert.ok(first.status < 300, `${first.status} ${JSON.stringify(first.body)} ${first.errors.join(' | ')}`);
+    const later = await callHandler(servicesHandler, org, 'PUT', {
+      bindingData: service,
+      body: { default_customer_charge_amount: 15000, price_effective_date: '2099-01-01' },
+    });
+    assert.ok(later.status < 300, `${later.status} ${JSON.stringify(later.body)} ${later.errors.join(' | ')}`);
+    const same = await callHandler(servicesHandler, org, 'PUT', {
+      bindingData: service,
+      body: { default_customer_charge_amount: 12000, price_effective_date: '2050-01-01' },
+    });
+    assert.ok(same.status < 300, 'the same price on a date is no change');
+
+    const { data: versions } = await admin.from('service_price_history').select('effective_date, amount')
+      .eq('org_id', org.orgId).eq('service_id', org.serviceId).order('effective_date');
+    assert.deepEqual(versions, [{ effective_date: '2000-01-01', amount: 12000 }, { effective_date: '2099-01-01', amount: 15000 }]);
+
+    const listed = await callHandler(servicesHandler, org, 'GET', {});
+    const row = (Array.isArray(listed.body) ? listed.body : listed.body?.services || []).find((item) => item.id === org.serviceId);
+    assert.equal(row?.default_customer_charge_amount, 12000, JSON.stringify(listed.body));
+    assert.equal(row?.price_next, 15000);
+    assert.equal(row?.price_next_on, '2099-01-01');
+
+    const removed = await callHandler(servicesHandler, org, 'PUT', {
+      bindingData: service,
+      body: { default_customer_charge_amount: null },
+    });
+    assert.equal(removed.status, 400);
+    assert.equal(removed.body?.message, 'service_price_cannot_be_removed');
+  });
+
+  it('a personal price is saved as a version and returned on the student', async () => {
+    const created = await callHandler(studentsHandler, org, 'POST', {
+      body: {
+        first_name: 'מחיר', last_name: RUN_ID, identity_number: `9${String(Date.now()).slice(-8)}`,
+        phone: '0501234567', special_rate: 9000,
+      },
+    });
+    assert.equal(created.status, 201, `${JSON.stringify(created.body)} ${created.errors.join(' | ')}`);
+    assert.equal(created.body.special_rate, 9000);
+
+    const changed = await callHandler(studentsHandler, org, 'PUT', {
+      bindingData: { studentId: created.body.id },
+      body: { special_rate: 9500, special_rate_effective_date: '2099-01-01' },
+    });
+    assert.ok(changed.status < 300, `${changed.status} ${JSON.stringify(changed.body)} ${changed.errors.join(' | ')}`);
+    assert.equal(changed.body.special_rate, 9000, 'today the first price is still in force');
+    assert.equal(changed.body.special_rate_next, 9500);
+    assert.equal(changed.body.special_rate_next_on, '2099-01-01');
+
+    const { data: rows } = await admin.from('client_settings_history').select('effective_date, settings_value')
+      .eq('org_id', org.orgId).eq('client_profile_id', created.body.client_profile_id).eq('setting_key', 'price')
+      .order('effective_date');
+    assert.deepEqual(rows, [
+      { effective_date: '2000-01-01', settings_value: { amount: 9000 } },
+      { effective_date: '2099-01-01', settings_value: { amount: 9500 } },
+    ]);
+
+    const cleared = await callHandler(studentsHandler, org, 'PUT', {
+      bindingData: { studentId: created.body.id },
+      body: { special_rate: null },
+    });
+    assert.ok(cleared.status < 300, JSON.stringify(cleared.body));
+    assert.equal(cleared.body.special_rate, null, `cleared from ${todayKey()}`);
   });
 });

@@ -27,6 +27,7 @@ import {
   hasLessonPayDateChanged,
 } from '../_shared/employee-finance.js';
 import { localDateKey, localDateRangeUtc, todayKey } from '../_shared/local-time.js';
+import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
@@ -296,9 +297,10 @@ function normalizePositiveDurationMinutes(value) {
   return Math.round(durationMinutes);
 }
 
-async function loadActiveServiceForCalendar(client, orgId, serviceId) {
+/** The active service, with its price on `onDate` (the lesson's start; service-prices.js). */
+async function loadActiveServiceForCalendar(client, orgId, serviceId, { onDate = null } = {}) {
   const { data, error } = await withOrgScope(client, 'Services', orgId)
-    .select('id, default_customer_charge_amount, duration_minutes, is_active')
+    .select('id, duration_minutes, is_active')
     .eq('id', serviceId)
     .eq('is_active', true)
     .maybeSingle();
@@ -306,8 +308,15 @@ async function loadActiveServiceForCalendar(client, orgId, serviceId) {
   if (error) {
     throw error;
   }
+  if (!data) {
+    return null;
+  }
 
-  return data || null;
+  const priceRows = await loadServicePriceRows(client, orgId);
+  return {
+    ...data,
+    default_customer_charge_amount: servicePriceOnDate(priceRows, data.id, localDateKey(onDate) || todayKey()),
+  };
 }
 
 async function validateLessonInstanceAvailability(client, orgId, {
@@ -841,7 +850,7 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
   // Verify service exists
   let service;
   try {
-    service = await loadActiveServiceForCalendar(client, orgId, body.service_id);
+    service = await loadActiveServiceForCalendar(client, orgId, body.service_id, { onDate: body.datetime_start });
   } catch (serviceError) {
     context.log?.error?.('calendar/instances failed to load service on create', {
       message: serviceError.message,

@@ -69,7 +69,7 @@ type FinanceWorkflowContractV1 = {
 Source: `api/_shared/BillingLedgerService.js`
 
 - Billable participant statuses are resolved from finance policy and resolved statuses; non-billable statuses return `not_chargeable` with no entries.
-- If service default charge is missing, the result is blocked: `missing_service_default_customer_charge_amount`.
+- The service price is the version in force on the lesson's date (`service_price_history`); if there is none, the result is blocked: `missing_service_default_customer_charge_amount`.
 - If participant has no `client_profile_id`, the result is blocked: `missing_client_profile_id`.
 - One-time customer path (`!student_id`) creates one DEBIT entry on `client_profile` with `rateSource: service_rate` and reason `direct_client_charge`.
 - Student without matching active coverage creates one DEBIT entry on `student` with `rateSource: service_rate` and reason `service_rate_charge`.

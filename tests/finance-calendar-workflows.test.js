@@ -73,9 +73,10 @@ function makeWorkflowClient({ settings = [], participantStatus = 'scheduled', se
       name: 'בדיקה טיפולית',
       color: '#16a34a',
       duration_minutes: 30,
-      default_customer_charge_amount: serviceAmount,
       is_active: true,
     }],
+    // The service price is a version from a date (service_price_history).
+    service_price_history: [{ id: 'price-1', org_id: ORG_ID, service_id: SERVICE_ID, effective_date: '2000-01-01', amount: serviceAmount }],
     Employees: [{
       id: 'employee-1',
       org_id: ORG_ID,

@@ -54,6 +54,14 @@ import {
   takeStatusFromPayload,
   withStatusToday,
 } from '../_shared/client-status.js';
+import {
+  SINCE_THE_BEGINNING as CLIENT_PRICE_SINCE_THE_BEGINNING,
+  clientPriceChanges,
+  loadClientPriceRows,
+  saveClientPriceVersion,
+  validateClientPriceVersion,
+  withClientPriceToday,
+} from '../_shared/client-price.js';
 
 const CLIENT_PROFILE_FIELD_NAMES = new Set([
   'first_name',
@@ -97,6 +105,9 @@ function mergeStudentWithClientProfile(studentRow, clientProfileRow, guardian = 
     is_active: profile.is_active !== false,
     status_next: profile.status_next || null,
     status_next_on: profile.status_next_on || null,
+    special_rate: profile.special_rate ?? null,
+    special_rate_next: profile.special_rate_next ?? null,
+    special_rate_next_on: profile.special_rate_next_on || null,
     client_profile: profile.id
       ? {
           id: profile.id,
@@ -246,10 +257,12 @@ async function fetchClientProfilesByIds(client, orgId, clientProfileIds) {
     return { data: new Map(), error };
   }
 
-  // is_active is the status today (client_settings_history), not a column.
+  // is_active and special_rate are the status and the personal price today
+  // (client_settings_history), not columns.
   let rows;
   try {
     rows = await withStatusToday(client, orgId, data || []);
+    rows = await withClientPriceToday(client, orgId, rows, { profileKey: 'id' });
   } catch (statusError) {
     return { data: new Map(), error: statusError };
   }
@@ -1381,7 +1394,6 @@ export default async function handler(context, req) {
     const recordToInsert = {
       client_profile_id: clientProfileResult.clientProfileId,
       medical_provider: normalized.payload.medical_provider,
-      special_rate: normalized.payload.special_rate,
       medical_flags: normalized.payload.medical_flags,
       notes_internal: normalized.payload.notes_internal,
       metadata: studentMetadata,
@@ -1398,6 +1410,24 @@ export default async function handler(context, req) {
         action: 'create_student',
         client_profile_id: clientProfileResult.clientProfileId,
       });
+    }
+
+    // A personal price given at creation is in force since the beginning: the student has had no
+    // lessons yet (client-price.js).
+    if (normalized.payload.special_rate !== null && normalized.payload.special_rate !== undefined) {
+      const { error: priceError } = await saveClientPriceVersion(supabase, orgId, {
+        clientProfileId: clientProfileResult.clientProfileId,
+        amount: normalized.payload.special_rate,
+        effectiveDate: CLIENT_PRICE_SINCE_THE_BEGINNING,
+        actorUserId: userId,
+      });
+      if (priceError) {
+        context.log?.error?.('students-list failed to save the personal price', { message: priceError.message, studentId: data.id });
+        return respondStudentsListError(context, 500, 'failed_to_create_student', priceError, {
+          action: 'save_special_rate',
+          student_id: data.id,
+        });
+      }
     }
 
     // If guardian provided, create the relationship in client_guardians table
@@ -1582,6 +1612,31 @@ export default async function handler(context, req) {
     }
   }
 
+  // The personal price is dated (client-price.js): a change applies from special_rate_effective_date
+  // (today when the form sends none), and only when it differs from the price in force on that date.
+  let priceVersion = null;
+  if (Object.prototype.hasOwnProperty.call(normalizedUpdates.updates, 'special_rate')) {
+    const { special_rate: requestedSpecialRate, ...updatesWithoutPrice } = normalizedUpdates.updates;
+    normalizedUpdates.updates = updatesWithoutPrice;
+    const effectiveDate = normalizeString(body?.special_rate_effective_date ?? body?.specialRateEffectiveDate) || todayKey();
+    const checked = validateClientPriceVersion({ amount: requestedSpecialRate, effectiveDate });
+    if (checked.error) {
+      return respond(context, 400, { message: checked.error });
+    }
+    let priceRows;
+    try {
+      priceRows = await loadClientPriceRows(supabase, orgId, [existingStudent.client_profile_id]);
+    } catch (priceError) {
+      return respondStudentsListError(context, 500, 'failed_to_update_student', priceError, {
+        action: 'load_special_rate',
+        student_id: studentId,
+      });
+    }
+    if (clientPriceChanges(priceRows, existingStudent.client_profile_id, checked.value)) {
+      priceVersion = checked.value;
+    }
+  }
+
   const { studentUpdates, clientProfileUpdates: profileUpdatesWithStatus } = partitionStudentAndProfileUpdates(normalizedUpdates.updates);
   // The status is dated: a change from the edit form applies from today, through the atomic RPC.
   const { columns: clientProfileUpdates, isActive: requestedIsActive } = takeStatusFromPayload(profileUpdatesWithStatus);
@@ -1682,6 +1737,24 @@ export default async function handler(context, req) {
         client_profile_id: existingStudent.client_profile_id,
       });
     }
+    clientProfileAfterUpdate = null;
+  }
+
+  if (priceVersion) {
+    const { error: priceError } = await saveClientPriceVersion(supabase, orgId, {
+      clientProfileId: existingStudent.client_profile_id,
+      amount: priceVersion.amount,
+      effectiveDate: priceVersion.effectiveDate,
+      actorUserId: userId,
+    });
+    if (priceError) {
+      return respondStudentsListError(context, 500, 'failed_to_update_student', priceError, {
+        action: 'save_special_rate',
+        student_id: studentId,
+        client_profile_id: existingStudent.client_profile_id,
+      });
+    }
+    changedFields.push('special_rate');
     clientProfileAfterUpdate = null;
   }
 

@@ -36,6 +36,7 @@ class MockTable {
   not(col, op, val) { this._notFilters.push({ col, op, val }); return this; }
   order() { return this; }
   limit(n) { this._limitN = n; return this; }
+  range(from, to) { this._rangeBounds = [from, to]; return this; }
   filter(col, op, val) { this._filters.push({ col, val, op }); return this; }
 
   then(resolve, reject) {
@@ -110,6 +111,9 @@ class MockTable {
     }
 
     let result = this._applyFilters(rows);
+    if (this._rangeBounds) {
+      result = result.slice(this._rangeBounds[0], this._rangeBounds[1] + 1);
+    }
     if (this._limitN !== null) {
       result = result.slice(0, this._limitN);
     }

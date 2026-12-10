@@ -35,7 +35,7 @@ export const SETUP_SQL_SCRIPT = String.raw`-- ==================================
 -- Patch Notes (2026-04-09):
 -- - [AGOROT MIGRATION] Converted ALL currency/money columns from numeric to integer (agorot).
 --   1 shekel = 100 agorot. Financial values stored as integers (e.g. ₪10.50 = 1050 agorot).
---   Affected: Services (default_customer_charge_amount), RateHistory (rate),
+--   Affected: Services (default_customer_charge_amount; now service_price_history), RateHistory (rate),
 --   finance_corrections (amount),
 --   lesson_templates (price_override), lesson_participants (price_charged),
 --   hmo_provider_tracks (default_customer_charge_amount, default_insurer_claim_amount, default_post_coverage_policy),
@@ -898,7 +898,6 @@ CREATE TABLE IF NOT EXISTS public.students (
   client_profile_id uuid,
   notes_internal text NULL,
   medical_provider text NULL,
-  special_rate integer NULL,
   medical_flags jsonb NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -991,7 +990,9 @@ CREATE INDEX IF NOT EXISTS client_profiles_name_idx ON public.client_profiles (o
 -- A setting of one client in force from an effective date, as "SettingsHistory" is for the
 -- organisation. The key 'status' holds "active" or "inactive"; with no version the client is
 -- active, and a temporary suspension is an "inactive" version followed by an "active" one
--- (api/_shared/client-status.js). "Active today" is the view client_status_today. The status is
+-- (api/_shared/client-status.js). The key 'price' holds {"amount": <agorot>} the customer's own
+-- lesson price, or {"amount": null} for "no personal price from this date" (api/_shared/client-price.js; migrations/0010
+-- replaced students.special_rate with it). "Active today" is the view client_status_today. The status is
 -- written only by set_client_profile_status, which also updates the lessons in the same
 -- transaction (migrations/0008 replaced client_profiles.is_active with this table).
 CREATE TABLE IF NOT EXISTS public.client_settings_history (
@@ -1004,9 +1005,24 @@ CREATE TABLE IF NOT EXISTS public.client_settings_history (
   notes text NULL,
   created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT client_settings_history_key_check CHECK (setting_key IN ('status')),
+  CONSTRAINT client_settings_history_key_check CHECK (setting_key IN ('status', 'price')),
   CONSTRAINT client_settings_history_status_check CHECK (
     setting_key <> 'status' OR settings_value IN ('"active"'::jsonb, '"inactive"'::jsonb)
+  ),
+  CONSTRAINT client_settings_history_price_check CHECK (
+    setting_key <> 'price'
+    OR (
+      jsonb_typeof(settings_value) = 'object'
+      AND settings_value ? 'amount'
+      AND (
+        settings_value->'amount' = 'null'::jsonb
+        OR (
+          jsonb_typeof(settings_value->'amount') = 'number'
+          AND (settings_value->>'amount')::numeric >= 0
+          AND (settings_value->>'amount')::numeric = trunc((settings_value->>'amount')::numeric)
+        )
+      )
+    )
   )
 );
 
@@ -1120,15 +1136,35 @@ CREATE TABLE IF NOT EXISTS public."Services" (
   "name" text NOT NULL,
   "duration_minutes" bigint,
   "payment_model" text,
-  "default_customer_charge_amount" integer,
   "color" text,
   "is_active" boolean NOT NULL DEFAULT true,
   "metadata" jsonb,
   "required_forms" jsonb NOT NULL DEFAULT '[]'::jsonb,
   CONSTRAINT "Services_pkey" PRIMARY KEY ("id"),
-  CONSTRAINT Services_payment_model_check CHECK ("payment_model" IS NULL OR "payment_model" IN ('fixed_rate', 'per_student')),
-  CONSTRAINT Services_default_customer_charge_amount_non_negative_check CHECK ("default_customer_charge_amount" IS NULL OR "default_customer_charge_amount" >= 0)
+  CONSTRAINT Services_payment_model_check CHECK ("payment_model" IS NULL OR "payment_model" IN ('fixed_rate', 'per_student'))
 );
+
+-- -----------------------------------------------------------------
+-- public.service_price_history (a service's price from an effective date)
+-- -----------------------------------------------------------------
+-- The price of a lesson is read as of the lesson's date: the customer's own price on that date
+-- (client_settings_history, key 'price') when there is one, otherwise this one
+-- (api/_shared/service-prices.js). Amounts are agorot. A service with no version has no price.
+-- migrations/0010 replaced "Services".default_customer_charge_amount with this table.
+CREATE TABLE IF NOT EXISTS public.service_price_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  service_id uuid NOT NULL REFERENCES public."Services"(id) ON DELETE CASCADE,
+  effective_date date NOT NULL,
+  amount integer NOT NULL,
+  notes text NULL,
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT service_price_history_amount_check CHECK (amount >= 0)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS service_price_history_version_uidx
+  ON public.service_price_history (org_id, service_id, effective_date);
 
 -- Migration: add required_forms config column to Services
 ALTER TABLE public."Services"
@@ -4482,6 +4518,7 @@ ALTER TABLE public.waiting_list_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Settings" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."SettingsHistory" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.client_settings_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.service_price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
 
 DO $$
@@ -4533,6 +4570,7 @@ BEGIN
     'Settings',
     'SettingsHistory',
     'client_settings_history',
+    'service_price_history',
     'Documents'
   ]
   LOOP
@@ -4629,6 +4667,7 @@ GRANT ALL ON TABLE public.waiting_list_entries TO app_user;
 GRANT ALL ON TABLE public."Settings" TO app_user;
 GRANT ALL ON TABLE public."SettingsHistory" TO app_user;
 GRANT ALL ON TABLE public.client_settings_history TO app_user;
+GRANT ALL ON TABLE public.service_price_history TO app_user;
 GRANT ALL ON TABLE public."Documents" TO app_user;
 
 GRANT app_user TO postgres, authenticated, anon;
@@ -4903,6 +4942,7 @@ DECLARE
     'Settings',
     'SettingsHistory',
     'client_settings_history',
+    'service_price_history',
     'Documents'
   ];
   table_name text;

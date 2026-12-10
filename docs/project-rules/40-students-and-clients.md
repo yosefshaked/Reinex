@@ -57,6 +57,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
   - **Why:** a suspension needs a return date, and a past or future change must not rewrite lessons outside its range.
   - Suspending from the header or by saving the edit form as inactive goes through `SuspendStudentDialog`, one PATCH with the dates. Do not add an "inactive only" path that skips the lesson changes.
   - **Erasure** (`system-admin-pseudonymize`) needs a student inactive today with no scheduled return.
+- **The personal price is dated** as well: `client_settings_history` key `price` (rule and helpers in [`80-finance-billing-payroll.md`](80-finance-billing-payroll.md) "Prices are dated too"); `students.special_rate` no longer exists. Write it only through `saveClientPriceVersion`.
 - One-time customers stay in `client_profiles` and may remain non-students.
 - Instructors are scoped to their own students via lesson-template-derived IDs in [`../../api/_shared/instructor-student-scope.js`](../../api/_shared/instructor-student-scope.js).
   - **For the signed-in user, use `fetchStudentIdsForSignedInInstructor`** (or, when only the employee id is needed, `resolveActorInstructorId` in `api/_shared/calendar-editing.js`). The templates name the employee (`"Employees".id`), which is not the auth user id. `fetchStudentIdsByInstructor` takes an employee id.

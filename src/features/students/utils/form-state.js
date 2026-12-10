@@ -7,6 +7,7 @@
  * @returns {Object} Complete form state with all required fields
  */
 import { toShekel } from '@/lib/currency.js';
+import { todayKey } from '@/lib/local-time.js';
 
 export function createStudentFormState(student) {
   return {
@@ -32,6 +33,8 @@ export function createStudentFormState(student) {
     // Reinex-specific fields
     notificationMethod: student?.default_notification_method || 'whatsapp',
     specialRate: student?.special_rate != null ? toShekel(student.special_rate) : '',
+    // The personal price is dated (client_settings_history): a change applies from this date.
+    specialRateEffectiveDate: todayKey(),
     medicalFlags: student?.medical_flags || null,
     onboardingStatus: student?.onboarding_status || 'not_started',
     notesInternal: student?.notes_internal || '',

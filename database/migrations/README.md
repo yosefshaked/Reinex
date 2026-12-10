@@ -59,3 +59,8 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   `hmo_non_attendance_billing_policy`) move from `Settings` to `SettingsHistory` as a first version
   from 2000-01-01, as `0003` did for the pay settings. Run it before `setup-sql.js`, whose lesson
   functions then read the version in force on the lesson's date.
+- `0010_dated_prices.sql` - the lesson prices become dated. Creates `service_price_history` (a
+  version per service and effective date, in agorot) from `"Services".default_customer_charge_amount`,
+  and moves `students.special_rate` into `client_settings_history` under the key `price`
+  (`{"amount": <agorot>}`); both as a first version from 2000-01-01, then drops the two columns. It
+  stops if a student with a special rate has no client profile. Run it before `setup-sql.js`.

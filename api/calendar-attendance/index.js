@@ -41,6 +41,7 @@ import {
 } from '../_shared/calendar-workflow-decisions.js';
 import { normalizeLessonInstanceStatus } from '../_shared/lesson-instance-status.js';
 import { localDateKey, todayKey } from '../_shared/local-time.js';
+import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
 import { buildAttendanceTransitionAuditChanges } from '../_shared/attendance-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
@@ -615,10 +616,20 @@ async function buildParticipantStatusPreview(client, orgId, body, {
         .eq('id', normalizedParticipantClientProfileId)
         .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
+    // The service with its price on the lesson's date (service-prices.js).
     withOrgScope(client, 'Services', orgId)
-      .select('id, name, payment_model, default_customer_charge_amount')
+      .select('id, name, payment_model')
       .eq('id', instanceDetail.service_id)
-      .maybeSingle(),
+      .maybeSingle()
+      .then(async (result) => (result.error || !result.data
+        ? result
+        : {
+          ...result,
+          data: {
+            ...result.data,
+            default_customer_charge_amount: servicePriceOnDate(await loadServicePriceRows(client, orgId), result.data.id, lessonDateKey),
+          },
+        })),
     loadRateHistoryRows(client, orgId, {
       employeeIds: [instanceDetail.instructor_employee_id],
       payBases: [...LESSON_PAY_BASES],

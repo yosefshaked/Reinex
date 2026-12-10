@@ -9,8 +9,11 @@ const EXPORTABLE_TABLES = [
   { name: 'guardians' },
   { name: 'client_guardians', references: { client_profile_id: 'client_profiles', guardian_id: 'guardians' } },
   { name: 'students', references: { client_profile_id: 'client_profiles' } },
+  // The dated status and personal price of a client (client_settings_history) and the dated service price.
+  { name: 'client_settings_history', references: { client_profile_id: 'client_profiles' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'Employees', clearColumns: ['user_id'] },
   { name: 'Services' },
+  { name: 'service_price_history', references: { service_id: 'Services' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'Settings' },
   // employee_id is the all-zero id for a version of the whole organisation: kept as it is, not remapped.
   { name: 'SettingsHistory', references: { employee_id: 'Employees' } },
