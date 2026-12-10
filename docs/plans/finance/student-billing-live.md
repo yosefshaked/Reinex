@@ -160,7 +160,10 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [ ] The waiver fact on the participant, tracked by the money change history trigger (add its column to `trg_lesson_participants_money_change`).
 - [ ] A single function decides a participant's charge from the facts: the policy and price on the lesson date, the waiver, unmarked-as-attended, and HMO coverage in a fixed order (marked attended first, a submitted line keeps its slot).
 - [ ] It runs as an RPC per student, per org overview and per period, with no URL id lists.
-- [ ] The HMO track copay, claim and post-coverage amounts are dated (owner decision 2026-12-10, "Open questions"): the track price on the lesson date unless the authorization has its own amount; existing authorizations keep theirs.
+- [ ] The HMO track copay, claim and post-coverage amounts are dated (owner decision 2026-12-10, "Open questions"): the track price on the lesson date unless the authorization has its own amount.
+  - An authorization amount equal to its track's amount when the change ships becomes "follows the track"; one that differs stays its own. **Why:** the owner's case (2026-12-10): from 1.1.2027 every lesson costs ₪35 copay and ₪155 from the HMO, with 40 lessons already in the calendar; open authorizations must follow, and an amount set on purpose must not.
+  - Saving a track price from a date lists the open authorizations with their own amount, which the new price does not reach.
+  - A lesson already submitted to the HMO keeps its submitted amount; the difference shows as an anomaly (S7).
 - [ ] `insurance_submissions` is added here, with the authorization it was submitted against, so a submitted line keeps its slot. Concurrent submissions on the last slot are serialised in the RPC.
 - [ ] A comparison against today's ledger on the QA data; every difference is explained before S6.
 
