@@ -13,6 +13,7 @@ function createFakeClient(rowsByTable = {}) {
         order: () => builder,
         eq: () => builder,
         in: () => builder,
+        range: () => builder,
         then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),
       };
       return builder;

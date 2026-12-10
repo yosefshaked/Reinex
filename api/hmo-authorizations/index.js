@@ -154,29 +154,28 @@ export default async function (context, req) {
         return respond(context, 409, { message: 'provider_track_missing_service' });
       }
 
-      const coveredCustomerChargeAmount = body?.covered_customer_charge_amount == null || body?.covered_customer_charge_amount === ''
-        ? coerceAgorot(providerTrack.default_customer_charge_amount)
-        : coerceAgorot(body.covered_customer_charge_amount);
-      const coveredInsurerClaimAmount = body?.covered_insurer_claim_amount == null || body?.covered_insurer_claim_amount === ''
-        ? coerceAgorot(providerTrack.default_insurer_claim_amount)
-        : coerceAgorot(body.covered_insurer_claim_amount);
+      // An amount left empty follows the track: its amount on each lesson's date
+      // (hmo_track_price_history). An amount given is the authorization's own (migrations/0013).
+      const ownAmount = (value) => (value == null || value === '' ? null : coerceAgorot(value));
+      const coveredCustomerChargeAmount = ownAmount(body?.covered_customer_charge_amount);
+      const coveredInsurerClaimAmount = ownAmount(body?.covered_insurer_claim_amount);
       const postCoveragePolicy = normalizePostCoveragePolicy(body?.post_coverage_policy)
         || normalizePostCoveragePolicy(providerTrack.default_post_coverage_policy)
         || 'service_default';
-      const postCoverageCustomerChargeAmount = body?.post_coverage_customer_charge_amount == null || body?.post_coverage_customer_charge_amount === ''
-        ? (providerTrack.default_post_coverage_customer_charge_amount == null
-          ? null
-          : coerceAgorot(providerTrack.default_post_coverage_customer_charge_amount))
-        : coerceAgorot(body.post_coverage_customer_charge_amount);
+      const postCoverageCustomerChargeAmount = ownAmount(body?.post_coverage_customer_charge_amount);
 
-      if (!Number.isFinite(coveredCustomerChargeAmount) || coveredCustomerChargeAmount < 0) {
+      // An amount is needed from one of the two: the authorization or the track today.
+      if ((coveredCustomerChargeAmount ?? providerTrack.default_customer_charge_amount) == null
+        || (coveredCustomerChargeAmount != null && coveredCustomerChargeAmount < 0)) {
         return respond(context, 400, { message: 'missing_covered_customer_charge_amount' });
       }
-      if (!Number.isFinite(coveredInsurerClaimAmount) || coveredInsurerClaimAmount < 0) {
+      if ((coveredInsurerClaimAmount ?? providerTrack.default_insurer_claim_amount) == null
+        || (coveredInsurerClaimAmount != null && coveredInsurerClaimAmount < 0)) {
         return respond(context, 400, { message: 'missing_covered_insurer_claim_amount' });
       }
       if (postCoveragePolicy === 'explicit_customer_charge'
-        && (!Number.isFinite(postCoverageCustomerChargeAmount) || postCoverageCustomerChargeAmount < 0)) {
+        && ((postCoverageCustomerChargeAmount ?? providerTrack.default_post_coverage_customer_charge_amount) == null
+          || (postCoverageCustomerChargeAmount != null && postCoverageCustomerChargeAmount < 0))) {
         return respond(context, 400, { message: 'missing_post_coverage_customer_charge_amount' });
       }
 

@@ -13,7 +13,7 @@
  * See README Section 3.1 for field definitions.
  */
 
-export const MANIFEST_VERSION = 'v1.5';
+export const MANIFEST_VERSION = 'v1.6';
 
 /**
  * Tables that are never touched by the purge tool.
@@ -299,6 +299,12 @@ export const PURGE_MANIFEST = [
     phase: 10, step: '10.4',
     table: 'service_price_history',  pgName: 'service_price_history',
     schemaQuoted: 'public.service_price_history',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
+    phase: 10, step: '10.5',
+    table: 'hmo_track_price_history', pgName: 'hmo_track_price_history',
+    schemaQuoted: 'public.hmo_track_price_history',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
 

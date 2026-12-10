@@ -71,3 +71,7 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   `charge_waived_at`, `charge_waiver_reason` and `charge_waived_by` on `lesson_participants`; each
   participant's row in `grace_cancellation_requests` is copied into them. Nothing writes
   `grace_cancellation_requests` any more; stage 7 S8 removes it.
+- `0013_hmo_track_price_history.sql` - the HMO track amounts move into `hmo_track_price_history`
+  (a version from 2000-01-01 with today's amounts) and the track columns are dropped. An
+  authorization amount equal to its track's becomes empty, so it follows the track from now on; one
+  that differs stays its own.

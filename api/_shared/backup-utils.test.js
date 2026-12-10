@@ -65,3 +65,22 @@ test('a current backup is restored as it is', () => {
   const tables = { Services: [{ id: 'svc-1' }], service_price_history: [{ id: 'p1' }] };
   assert.deepEqual(upgradeLegacyBackupTables(tables), tables);
 });
+
+test('an old backup gets the track amounts as a first version, and an authorization equal to its track follows it', () => {
+  const upgraded = upgradeLegacyBackupTables({
+    hmo_provider_tracks: [{ id: 'tr-1', org_id: 'org-1', name: 'מסלול', default_customer_charge_amount: 4500, default_insurer_claim_amount: 5000, default_post_coverage_customer_charge_amount: null }],
+    hmo_authorizations: [
+      { id: 'a-follows', provider_track_id: 'tr-1', covered_customer_charge_amount: 4500, covered_insurer_claim_amount: 5000, post_coverage_customer_charge_amount: null },
+      { id: 'a-own', provider_track_id: 'tr-1', covered_customer_charge_amount: 2000, covered_insurer_claim_amount: 5000, post_coverage_customer_charge_amount: 7000 },
+    ],
+  });
+  assert.deepEqual(upgraded.hmo_track_price_history.map(({ track_id, effective_date, customer_charge_amount, insurer_claim_amount, post_coverage_customer_charge_amount }) => (
+    { track_id, effective_date, customer_charge_amount, insurer_claim_amount, post_coverage_customer_charge_amount })),
+  [{ track_id: 'tr-1', effective_date: '2000-01-01', customer_charge_amount: 4500, insurer_claim_amount: 5000, post_coverage_customer_charge_amount: null }]);
+  assert.deepEqual(upgraded.hmo_authorizations.map((row) => [row.id, row.covered_customer_charge_amount, row.covered_insurer_claim_amount, row.post_coverage_customer_charge_amount]), [
+    ['a-follows', null, null, null],
+    ['a-own', 2000, null, 7000],
+  ]);
+  assert.equal(Object.hasOwn(upgraded.hmo_provider_tracks[0], 'default_customer_charge_amount'), false);
+  assert.ok(EXPORT_TABLES.indexOf('hmo_track_price_history') > EXPORT_TABLES.indexOf('hmo_provider_tracks'));
+});

@@ -38,7 +38,7 @@ export const SETUP_SQL_SCRIPT = String.raw`-- ==================================
 --   Affected: Services (default_customer_charge_amount; now service_price_history), RateHistory (rate),
 --   finance_corrections (amount),
 --   lesson_templates (price_override), lesson_participants (price_charged),
---   hmo_provider_tracks (default_customer_charge_amount, default_insurer_claim_amount, default_post_coverage_policy),
+--   hmo_provider_tracks (the amounts; now hmo_track_price_history),
 --   hmo_authorizations (covered_customer_charge_amount, covered_insurer_claim_amount, post_coverage_policy),
 --   commitments (total_amount, default_charge_amount),
 --   ledger_transactions (amount).
@@ -2094,10 +2094,8 @@ CREATE TABLE IF NOT EXISTS public.hmo_provider_tracks (
   service_id uuid NULL,
   name text NOT NULL,
   payment_mode text NOT NULL DEFAULT 'partially_paid_by_hmo',
-  default_customer_charge_amount integer NOT NULL DEFAULT 0,
-  default_insurer_claim_amount integer NOT NULL DEFAULT 0,
+  -- The amounts are dated: hmo_track_price_history (migrations/0013 moved them there).
   default_post_coverage_policy text NOT NULL DEFAULT 'service_default',
-  default_post_coverage_customer_charge_amount integer NULL,
   default_workflow_notes text NULL,
   is_active boolean NOT NULL DEFAULT true,
   metadata jsonb NULL,
@@ -2106,15 +2104,11 @@ CREATE TABLE IF NOT EXISTS public.hmo_provider_tracks (
   CONSTRAINT hmo_provider_tracks_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES public.hmo_providers(id) ON DELETE RESTRICT,
   CONSTRAINT hmo_provider_tracks_service_id_fkey FOREIGN KEY (service_id) REFERENCES public."Services"(id),
   CONSTRAINT hmo_provider_tracks_payment_mode_check CHECK (payment_mode IN ('fully_paid_by_hmo', 'partially_paid_by_hmo', 'fully_paid_by_customer')),
-  CONSTRAINT hmo_provider_tracks_customer_charge_non_negative_check CHECK (default_customer_charge_amount >= 0),
-  CONSTRAINT hmo_provider_tracks_insurer_claim_non_negative_check CHECK (default_insurer_claim_amount >= 0),
-  CONSTRAINT hmo_provider_tracks_post_coverage_policy_check CHECK (default_post_coverage_policy IN ('service_default', 'explicit_customer_charge', 'manual_block')),
-  CONSTRAINT hmo_provider_tracks_post_coverage_customer_charge_non_negative_check CHECK (default_post_coverage_customer_charge_amount IS NULL OR default_post_coverage_customer_charge_amount >= 0)
+  CONSTRAINT hmo_provider_tracks_post_coverage_policy_check CHECK (default_post_coverage_policy IN ('service_default', 'explicit_customer_charge', 'manual_block'))
 );
 
 ALTER TABLE public.hmo_provider_tracks
-  ADD COLUMN IF NOT EXISTS default_post_coverage_policy text NOT NULL DEFAULT 'service_default',
-  ADD COLUMN IF NOT EXISTS default_post_coverage_customer_charge_amount integer NULL;
+  ADD COLUMN IF NOT EXISTS default_post_coverage_policy text NOT NULL DEFAULT 'service_default';
 
 DO $$
 BEGIN
@@ -2124,13 +2118,6 @@ BEGIN
     ALTER TABLE public.hmo_provider_tracks
       ADD CONSTRAINT hmo_provider_tracks_post_coverage_policy_check
       CHECK (default_post_coverage_policy IN ('service_default', 'explicit_customer_charge', 'manual_block'));
-  END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'hmo_provider_tracks_post_coverage_customer_charge_non_negative_check'
-  ) THEN
-    ALTER TABLE public.hmo_provider_tracks
-      ADD CONSTRAINT hmo_provider_tracks_post_coverage_customer_charge_non_negative_check
-      CHECK (default_post_coverage_customer_charge_amount IS NULL OR default_post_coverage_customer_charge_amount >= 0);
   END IF;
 END $$;
 
@@ -2148,6 +2135,35 @@ CREATE INDEX IF NOT EXISTS hmo_provider_tracks_service_id_idx
   ON public.hmo_provider_tracks (org_id, service_id);
 
 -- -----------------------------------------------------------------
+-- public.hmo_track_price_history (a track's amounts from an effective date)
+-- -----------------------------------------------------------------
+-- The copay, the claim from the fund and the student's amount after the quota, in agorot, each
+-- version in force from its date until the next (api/_shared/hmo-track-prices.js). An authorization
+-- amount left empty is its track's amount on the lesson date. migrations/0013 replaced the track's
+-- default_customer_charge_amount, default_insurer_claim_amount and
+-- default_post_coverage_customer_charge_amount with this table.
+CREATE TABLE IF NOT EXISTS public.hmo_track_price_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  track_id uuid NOT NULL REFERENCES public.hmo_provider_tracks(id) ON DELETE CASCADE,
+  effective_date date NOT NULL,
+  customer_charge_amount integer NOT NULL,
+  insurer_claim_amount integer NOT NULL,
+  post_coverage_customer_charge_amount integer NULL,
+  notes text NULL,
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT hmo_track_price_history_amounts_check CHECK (
+    customer_charge_amount >= 0
+    AND insurer_claim_amount >= 0
+    AND (post_coverage_customer_charge_amount IS NULL OR post_coverage_customer_charge_amount >= 0)
+  )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS hmo_track_price_history_version_uidx
+  ON public.hmo_track_price_history (org_id, track_id, effective_date);
+
+-- -----------------------------------------------------------------
 -- public.hmo_authorizations
 -- -----------------------------------------------------------------
 
@@ -2163,8 +2179,10 @@ CREATE TABLE IF NOT EXISTS public.hmo_authorizations (
   valid_from date NULL,
   expires_at date NULL,
   reminder_date date NULL,
-  covered_customer_charge_amount integer NOT NULL DEFAULT 0,
-  covered_insurer_claim_amount integer NOT NULL DEFAULT 0,
+  -- An empty amount follows the track's amount on the lesson date (hmo_track_price_history); a set
+  -- amount is the authorization's own (migrations/0013).
+  covered_customer_charge_amount integer NULL,
+  covered_insurer_claim_amount integer NULL,
   post_coverage_policy text NOT NULL DEFAULT 'manual_block',
   post_coverage_customer_charge_amount integer NULL,
   customer_charge_amount_override integer NULL,
@@ -2191,10 +2209,15 @@ CREATE TABLE IF NOT EXISTS public.hmo_authorizations (
 );
 
 ALTER TABLE public.hmo_authorizations
-  ADD COLUMN IF NOT EXISTS covered_customer_charge_amount integer NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS covered_insurer_claim_amount integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS covered_customer_charge_amount integer NULL,
+  ADD COLUMN IF NOT EXISTS covered_insurer_claim_amount integer NULL,
   ADD COLUMN IF NOT EXISTS post_coverage_policy text NOT NULL DEFAULT 'manual_block',
   ADD COLUMN IF NOT EXISTS post_coverage_customer_charge_amount integer NULL;
+ALTER TABLE public.hmo_authorizations
+  ALTER COLUMN covered_customer_charge_amount DROP NOT NULL,
+  ALTER COLUMN covered_customer_charge_amount DROP DEFAULT,
+  ALTER COLUMN covered_insurer_claim_amount DROP NOT NULL,
+  ALTER COLUMN covered_insurer_claim_amount DROP DEFAULT;
 
 DO $$
 BEGIN
@@ -4666,6 +4689,7 @@ ALTER TABLE public."Settings" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."SettingsHistory" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.client_settings_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.service_price_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hmo_track_price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.money_change_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
 
@@ -4719,6 +4743,7 @@ BEGIN
     'SettingsHistory',
     'client_settings_history',
     'service_price_history',
+    'hmo_track_price_history',
     'money_change_history',
     'Documents'
   ]
@@ -4817,6 +4842,7 @@ GRANT ALL ON TABLE public."Settings" TO app_user;
 GRANT ALL ON TABLE public."SettingsHistory" TO app_user;
 GRANT ALL ON TABLE public.client_settings_history TO app_user;
 GRANT ALL ON TABLE public.service_price_history TO app_user;
+GRANT ALL ON TABLE public.hmo_track_price_history TO app_user;
 GRANT ALL ON TABLE public.money_change_history TO app_user;
 GRANT ALL ON TABLE public."Documents" TO app_user;
 
@@ -5093,6 +5119,7 @@ DECLARE
     'SettingsHistory',
     'client_settings_history',
     'service_price_history',
+    'hmo_track_price_history',
     'money_change_history',
     'Documents'
   ];

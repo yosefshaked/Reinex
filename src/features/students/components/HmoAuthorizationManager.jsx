@@ -16,11 +16,12 @@ import { Badge } from '@/components/ui/badge';
 import CurrencyInput from '@/components/ui/CurrencyInput.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveApiErrorMessage } from '@/lib/error-support.js';
-import { formatCurrency, isValidCurrencyInput, toAgorot, toShekel } from '@/lib/currency.js';
+import { formatCurrency, toShekel } from '@/lib/currency.js';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useMedicalProviders } from '@/features/students/hooks/useMedicalProviders.js';
 import { clearSheetDraft, readSheetDraft, writeSheetDraft } from '@/features/finance/utils/sheetDraftStorage.js';
+import { authorizationAmountForSave, effectiveAuthorizationAmount } from '@/features/finance/lib/hmo-authorization-amounts.js';
 
 function buildEmptyAuthorizationForm() {
   return {
@@ -60,6 +61,17 @@ function getStatusLabel(status) {
   }
 }
 
+// An authorization amount in the list: its own, or the track's today marked "לפי המסלול".
+function AuthorizationAmount({ own, track }) {
+  const { amount, followsTrack } = effectiveAuthorizationAmount(own, track);
+  return (
+    <div className="mt-1 font-semibold text-slate-900">
+      {formatCurrency(amount)}
+      {followsTrack ? <span className="ms-1 text-[11px] font-normal text-slate-500">לפי המסלול</span> : null}
+    </div>
+  );
+}
+
 function describePostCoverage(policy, amount) {
   if (policy === 'explicit_customer_charge') {
     return amount == null ? 'מחיר המשך חסר' : formatCurrency(amount);
@@ -96,16 +108,21 @@ function mapAuthorizationErrorMessage(code) {
   }
 }
 
-function buildPreview(form) {
-  const coveredCustomerAmount = isValidCurrencyInput(form.coveredCustomerChargeAmount)
-    ? toAgorot(form.coveredCustomerChargeAmount)
-    : null;
-  const coveredInsurerAmount = isValidCurrencyInput(form.coveredInsurerClaimAmount)
-    ? toAgorot(form.coveredInsurerClaimAmount)
-    : null;
-  const postCoverageCustomerAmount = isValidCurrencyInput(form.postCoverageCustomerChargeAmount)
-    ? toAgorot(form.postCoverageCustomerChargeAmount)
-    : null;
+// An empty amount follows the track (its amount on each lesson's date); the preview shows the
+// track's amount today for it.
+function buildPreview(form, track) {
+  const coveredCustomerAmount = effectiveAuthorizationAmount(
+    authorizationAmountForSave(form.coveredCustomerChargeAmount),
+    track?.default_customer_charge_amount,
+  ).amount;
+  const coveredInsurerAmount = effectiveAuthorizationAmount(
+    authorizationAmountForSave(form.coveredInsurerClaimAmount),
+    track?.default_insurer_claim_amount,
+  ).amount;
+  const postCoverageCustomerAmount = effectiveAuthorizationAmount(
+    authorizationAmountForSave(form.postCoverageCustomerChargeAmount),
+    track?.default_post_coverage_customer_charge_amount,
+  ).amount;
 
   let blockingReason = '';
   if (coveredCustomerAmount == null) {
@@ -212,7 +229,7 @@ export default function HmoAuthorizationManager({
     [availableTracks, form.providerTrackId],
   );
 
-  const preview = useMemo(() => buildPreview(form), [form]);
+  const preview = useMemo(() => buildPreview(form, selectedTrack), [form, selectedTrack]);
 
   const loadAuthorizations = useCallback(async () => {
     if (!studentId || !activeOrgId) {
@@ -313,11 +330,11 @@ export default function HmoAuthorizationManager({
           provider_track_id: form.providerTrackId,
           authorization_reference: form.authorizationReference || null,
           authorized_lessons: Number(form.authorizedLessons),
-          covered_customer_charge_amount: toAgorot(form.coveredCustomerChargeAmount),
-          covered_insurer_claim_amount: toAgorot(form.coveredInsurerClaimAmount),
+          covered_customer_charge_amount: authorizationAmountForSave(form.coveredCustomerChargeAmount),
+          covered_insurer_claim_amount: authorizationAmountForSave(form.coveredInsurerClaimAmount),
           post_coverage_policy: form.postCoveragePolicy,
           post_coverage_customer_charge_amount: form.postCoveragePolicy === 'explicit_customer_charge'
-            ? toAgorot(form.postCoverageCustomerChargeAmount)
+            ? authorizationAmountForSave(form.postCoverageCustomerChargeAmount)
             : null,
           valid_from: form.validFrom || null,
           expires_at: form.expiresAt || null,
@@ -376,20 +393,10 @@ export default function HmoAuthorizationManager({
     setForm((current) => ({
       ...current,
       providerTrackId: nextTrackId,
-      coveredCustomerChargeAmount: current.id
-        ? current.coveredCustomerChargeAmount
-        : (nextTrack ? toShekel(nextTrack.default_customer_charge_amount) : ''),
-      coveredInsurerClaimAmount: current.id
-        ? current.coveredInsurerClaimAmount
-        : (nextTrack ? toShekel(nextTrack.default_insurer_claim_amount) : ''),
+      // The amounts stay empty: the authorization follows the track unless an amount is typed.
       postCoveragePolicy: current.id
         ? current.postCoveragePolicy
         : (nextTrack?.default_post_coverage_policy || 'service_default'),
-      postCoverageCustomerChargeAmount: current.id
-        ? current.postCoverageCustomerChargeAmount
-        : (nextTrack?.default_post_coverage_customer_charge_amount != null
-          ? toShekel(nextTrack.default_post_coverage_customer_charge_amount)
-          : ''),
     }));
   }
 
@@ -494,15 +501,18 @@ export default function HmoAuthorizationManager({
                   <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-4 text-sm">
                     <div className="rounded-lg bg-white p-3">
                       <div className="text-[11px] text-slate-500">לקוח בזמן כיסוי</div>
-                      <div className="mt-1 font-semibold text-slate-900">{formatCurrency(row.covered_customer_charge_amount)}</div>
+                      <AuthorizationAmount own={row.covered_customer_charge_amount} track={row.provider_track?.default_customer_charge_amount} />
                     </div>
                     <div className="rounded-lg bg-white p-3">
                       <div className="text-[11px] text-slate-500">חיוב מול גורם מממן</div>
-                      <div className="mt-1 font-semibold text-slate-900">{formatCurrency(row.covered_insurer_claim_amount)}</div>
+                      <AuthorizationAmount own={row.covered_insurer_claim_amount} track={row.provider_track?.default_insurer_claim_amount} />
                     </div>
                     <div className="rounded-lg bg-white p-3">
                       <div className="text-[11px] text-slate-500">אחרי מיצוי זכאות</div>
-                      <div className="mt-1 font-semibold text-slate-900">{describePostCoverage(row.post_coverage_policy, row.post_coverage_customer_charge_amount)}</div>
+                      <div className="mt-1 font-semibold text-slate-900">{describePostCoverage(
+                        row.post_coverage_policy,
+                        effectiveAuthorizationAmount(row.post_coverage_customer_charge_amount, row.provider_track?.default_post_coverage_customer_charge_amount).amount,
+                      )}</div>
                     </div>
                     <div className="rounded-lg bg-white p-3">
                       <div className="text-[11px] text-slate-500">תוקף</div>
@@ -596,20 +606,27 @@ export default function HmoAuthorizationManager({
                   </div>
                 </div>
 
+                <p className="text-xs text-muted-foreground">
+                  שדה ריק עוקב אחרי מחיר המסלול בתאריך כל שיעור, כך ששינוי מחיר במסלול חל גם על אישור זה. סכום שמוזן כאן הוא של האישור בלבד.
+                </p>
                 <div className="grid gap-3 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="covered-customer-charge-amount">חיוב לקוח בזמן כיסוי<span className="ms-1 text-destructive">*</span></Label>
+                    <Label htmlFor="covered-customer-charge-amount">חיוב לקוח בזמן כיסוי</Label>
                     <CurrencyInput
                       id="covered-customer-charge-amount"
+                      allowZero
+                      placeholder={selectedTrack?.default_customer_charge_amount != null ? `לפי המסלול (${formatCurrency(selectedTrack.default_customer_charge_amount)})` : 'לפי המסלול'}
                       value={form.coveredCustomerChargeAmount}
                       onChange={(value) => setForm((current) => ({ ...current, coveredCustomerChargeAmount: value }))}
                       disabled={saving}
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="covered-insurer-claim-amount">חיוב מול גורם מממן בזמן כיסוי<span className="ms-1 text-destructive">*</span></Label>
+                    <Label htmlFor="covered-insurer-claim-amount">חיוב מול גורם מממן בזמן כיסוי</Label>
                     <CurrencyInput
                       id="covered-insurer-claim-amount"
+                      allowZero
+                      placeholder={selectedTrack?.default_insurer_claim_amount != null ? `לפי המסלול (${formatCurrency(selectedTrack.default_insurer_claim_amount)})` : 'לפי המסלול'}
                       value={form.coveredInsurerClaimAmount}
                       onChange={(value) => setForm((current) => ({ ...current, coveredInsurerClaimAmount: value }))}
                       disabled={saving}
@@ -635,6 +652,8 @@ export default function HmoAuthorizationManager({
                     <Label htmlFor="post-coverage-customer-charge">מחיר המשך ללקוח</Label>
                     <CurrencyInput
                       id="post-coverage-customer-charge"
+                      allowZero
+                      placeholder={selectedTrack?.default_post_coverage_customer_charge_amount != null ? `לפי המסלול (${formatCurrency(selectedTrack.default_post_coverage_customer_charge_amount)})` : 'לפי המסלול'}
                       value={form.postCoverageCustomerChargeAmount}
                       onChange={(value) => setForm((current) => ({ ...current, postCoverageCustomerChargeAmount: value }))}
                       disabled={saving || form.postCoveragePolicy !== 'explicit_customer_charge'}

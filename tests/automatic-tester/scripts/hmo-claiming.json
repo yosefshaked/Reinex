@@ -250,6 +250,40 @@
           "endpoint": "/api/hmo-authorizations?org_id={{TEST_ORG_ID}}&student_id={{HMO_STUDENT_UUID}}",
           "store": "AUTHORIZATION_ID",
           "storeField": "authorizations.0.id"
+        },
+        {
+          "id": "assert-authorization-follows-track",
+          "action": "apiCall",
+          "description": "An authorization saved without amounts stores none: it follows the track's amounts on each lesson date (stage 7 S5, migration 0013)",
+          "method": "GET",
+          "endpoint": "/api/hmo-authorizations?org_id={{TEST_ORG_ID}}&student_id={{HMO_STUDENT_UUID}}",
+          "expectedFields": {
+            "authorizations.0.covered_customer_charge_amount": null,
+            "authorizations.0.covered_insurer_claim_amount": null
+          }
+        },
+        {
+          "id": "track-price-from-2099",
+          "action": "apiCall",
+          "description": "A track price from 2099-01-01 is saved as a dated version (this run's track only); the authorization follows the track, so the save lists none it does not reach",
+          "method": "PUT",
+          "endpoint": "/api/settings/medical-providers",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "entity": "track",
+            "id": "{{HMO_TRACK_ID}}",
+            "provider_id": "{{HMO_PROVIDER_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "name": "{{HMO_TRACK_NAME}} {{RUN_ID}}",
+            "payment_mode": "fully_paid_by_hmo",
+            "default_post_coverage_policy": "service_default",
+            "default_customer_charge_amount": 0,
+            "default_insurer_claim_amount": 12000,
+            "price_effective_date": "2099-01-01"
+          },
+          "expectedFields": {
+            "authorizations_not_following.length": 0
+          }
         }
       ]
     },

@@ -2,7 +2,8 @@
 /* eslint-env node */
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { coerceAgorot } from './currency.js';
-import { localDateKey } from './local-time.js';
+import { localDateKey, todayKey } from './local-time.js';
+import { authorizationOnDate, loadTrackPriceRows, trackPriceFields } from './hmo-track-prices.js';
 
 // HMO providers, tracks and authorizations belong to one organisation; a read without one is a bug.
 function requireHmoOrgId(orgId) {
@@ -51,12 +52,7 @@ function normalizeTrackRow(row) {
     ...row,
     service_id: normalizeString(row?.service_id) || '',
     payment_mode: normalizeString(row?.payment_mode) || 'partially_paid_by_hmo',
-    default_customer_charge_amount: coerceAgorot(row?.default_customer_charge_amount),
-    default_insurer_claim_amount: coerceAgorot(row?.default_insurer_claim_amount),
     default_post_coverage_policy: normalizePostCoveragePolicy(row?.default_post_coverage_policy, 'service_default'),
-    default_post_coverage_customer_charge_amount: row?.default_post_coverage_customer_charge_amount == null
-      ? null
-      : coerceAgorot(row.default_post_coverage_customer_charge_amount),
     default_workflow_notes: normalizeString(row?.default_workflow_notes) || '',
     is_active: row?.is_active !== false,
     metadata: isPlainObject(row?.metadata) ? row.metadata : {},
@@ -93,7 +89,7 @@ async function selectHmoProviders(tenantClient, { orgId = '', ids = [], activeOn
 
 async function selectHmoTracks(tenantClient, { orgId = '', providerIds = [], trackIds = [], activeOnly = false } = {}) {
   let query = withOrgScope(tenantClient, 'hmo_provider_tracks', requireHmoOrgId(orgId))
-    .select('id, provider_id, service_id, name, payment_mode, default_customer_charge_amount, default_insurer_claim_amount, default_post_coverage_policy, default_post_coverage_customer_charge_amount, default_workflow_notes, is_active, metadata, created_at, updated_at')
+    .select('id, provider_id, service_id, name, payment_mode, default_post_coverage_policy, default_workflow_notes, is_active, metadata, created_at, updated_at')
     .order('name', { ascending: true });
 
   const normalizedProviderIds = Array.from(new Set((providerIds || []).map((value) => normalizeString(value)).filter(Boolean)));
@@ -116,7 +112,12 @@ async function selectHmoTracks(tenantClient, { orgId = '', providerIds = [], tra
     throw error;
   }
 
-  return (data || []).map(normalizeTrackRow);
+  const rows = (data || []).map(normalizeTrackRow);
+  if (rows.length === 0) return rows;
+  // The amounts are dated (hmo_track_price_history): the row carries today's amounts, the next
+  // change and every version, so an authorization can be priced on any lesson date.
+  const priceRows = await loadTrackPriceRows(tenantClient, requireHmoOrgId(orgId));
+  return rows.map((row) => ({ ...row, ...trackPriceFields(priceRows, row.id) }));
 }
 
 export async function loadHmoProviderMap(tenantClient, providerIds = [], orgId = '') {
@@ -236,6 +237,8 @@ export async function loadHmoAuthorizations(tenantClient, {
       status: normalizeAuthorizationStatus(row.status),
       provider,
       provider_track: providerTrack,
+      // An empty amount follows the track: authorizationOnDate reads these versions for a lesson date.
+      track_price_versions: providerTrack?.price_versions || [],
       metadata: isPlainObject(row?.metadata) ? row.metadata : {},
     };
   });
@@ -372,7 +375,8 @@ export async function resolveLessonCoverageDecision(tenantClient, {
     };
   }
 
-  const authorization = activeInRangeRows[0];
+  // The amounts in force on the lesson's date: the authorization's own, otherwise its track's.
+  const authorization = authorizationOnDate(activeInRangeRows[0], localDateKey(lessonDate) || todayKey());
   const hasCoveredPricing = authorization?.covered_customer_charge_amount != null
     && authorization?.covered_insurer_claim_amount != null;
   if (!hasCoveredPricing) {
@@ -407,8 +411,8 @@ export async function resolveLessonCoverageDecision(tenantClient, {
   if (remainingAuthorizedLessons <= 0) {
     const postCoveragePolicy = normalizePostCoveragePolicy(authorization?.post_coverage_policy, '');
     const requiresExplicitPostCoverageAmount = postCoveragePolicy === 'explicit_customer_charge';
-    // Only the authorization's own amount: the track holds defaults for a new authorization, and its
-    // value today must not price a past lesson.
+    // The authorization's own amount, otherwise the track's amount on the lesson date (never the
+    // track's amount today: a past lesson keeps the amount of its own date).
     const explicitPostCoverageAmount = authorization?.post_coverage_customer_charge_amount ?? null;
     if (!postCoveragePolicy || (requiresExplicitPostCoverageAmount && explicitPostCoverageAmount == null)) {
       return {

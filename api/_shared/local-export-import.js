@@ -26,6 +26,7 @@ const EXPORTABLE_TABLES = [
   { name: 'instructor_service_capabilities', references: { employee_id: 'Employees', service_id: 'Services' } },
   { name: 'hmo_providers' },
   { name: 'hmo_provider_tracks', references: { provider_id: 'hmo_providers', service_id: 'Services' } },
+  { name: 'hmo_track_price_history', references: { track_id: 'hmo_provider_tracks' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'hmo_authorizations', references: { student_id: 'students', service_id: 'Services', provider_id: 'hmo_providers', provider_track_id: 'hmo_provider_tracks' } },
   { name: 'commitments', references: { student_id: 'students', service_id: 'Services', hmo_authorization_id: 'hmo_authorizations', transfer_ref: 'commitments' } },
   { name: 'ledger_accounts', references: { client_profile_id: 'client_profiles', student_id: 'students', hmo_provider_id: 'hmo_providers', service_id: 'Services' } },

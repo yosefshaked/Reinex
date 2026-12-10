@@ -26,6 +26,7 @@ import { localDateKey } from './local-time.js';
 import { hasLessonEnded } from './pay-calculation.js';
 import { clientPriceOnDate } from './client-price.js';
 import { servicePriceOnDate } from './service-prices.js';
+import { authorizationOnDate } from './hmo-track-prices.js';
 
 const ATTENDED = 'attended';
 const NON_ATTENDANCE_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
@@ -173,7 +174,8 @@ export function resolveParticipantCharge({
   const { status, unmarked, ended } = resolveBillingStatus(instance, participant, now);
   const waived = waivedParticipantIds instanceof Set && waivedParticipantIds.has(participantId);
   const coverageStatus = coverage?.status || null;
-  const authorization = coverage?.authorization || null;
+  // The amounts in force on the lesson's date: the authorization's own, otherwise its track's.
+  const authorization = coverage?.authorization ? authorizationOnDate(coverage.authorization, lessonDate) : null;
 
   const base = {
     lesson_participant_id: participantId || null,

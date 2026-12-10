@@ -119,6 +119,7 @@ export const EXPORT_TABLES = [
   'instructor_breaks',
   'RateHistory',
   'hmo_provider_tracks',
+  'hmo_track_price_history',
   'client_guardians',
   'students',
   'form_shared_block_links',
@@ -215,6 +216,40 @@ export function upgradeLegacyBackupTables(tables = {}) {
   }
   if (legacyClientRows.length && !Array.isArray(tables.client_settings_history)) {
     upgraded.client_settings_history = legacyClientRows;
+  }
+
+  // migrations/0013: the track amounts become a version from 2000-01-01, and an authorization amount
+  // equal to its track's becomes empty (it follows the track).
+  const TRACK_AMOUNT_COLUMNS = ['default_customer_charge_amount', 'default_insurer_claim_amount', 'default_post_coverage_customer_charge_amount'];
+  const tracks = Array.isArray(tables.hmo_provider_tracks) ? tables.hmo_provider_tracks : [];
+  if (tracks.some((row) => row && TRACK_AMOUNT_COLUMNS.some((column) => Object.hasOwn(row, column)))) {
+    const trackById = new Map(tracks.map((row) => [row?.id, row]));
+    if (!Array.isArray(tables.hmo_track_price_history)) {
+      upgraded.hmo_track_price_history = tracks.filter(Boolean).map((row) => ({
+        id: randomUUID(),
+        org_id: row.org_id,
+        track_id: row.id,
+        effective_date: SINCE_THE_BEGINNING,
+        customer_charge_amount: Number.isInteger(row.default_customer_charge_amount) ? row.default_customer_charge_amount : 0,
+        insurer_claim_amount: Number.isInteger(row.default_insurer_claim_amount) ? row.default_insurer_claim_amount : 0,
+        post_coverage_customer_charge_amount: Number.isInteger(row.default_post_coverage_customer_charge_amount)
+          ? row.default_post_coverage_customer_charge_amount
+          : null,
+      }));
+      const authorizations = Array.isArray(tables.hmo_authorizations) ? tables.hmo_authorizations : [];
+      upgraded.hmo_authorizations = authorizations.map((row) => {
+        const track = trackById.get(row?.provider_track_id);
+        if (!row || !track) return row;
+        const follow = (own, fromTrack) => (own !== null && own !== undefined && own === fromTrack ? null : own);
+        return {
+          ...row,
+          covered_customer_charge_amount: follow(row.covered_customer_charge_amount, track.default_customer_charge_amount),
+          covered_insurer_claim_amount: follow(row.covered_insurer_claim_amount, track.default_insurer_claim_amount),
+          post_coverage_customer_charge_amount: follow(row.post_coverage_customer_charge_amount, track.default_post_coverage_customer_charge_amount),
+        };
+      });
+    }
+    upgraded.hmo_provider_tracks = TRACK_AMOUNT_COLUMNS.reduce((rows, column) => strip(rows, column), tracks);
   }
   return upgraded;
 }
