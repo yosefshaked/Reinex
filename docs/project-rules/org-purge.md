@@ -1,6 +1,6 @@
 # Smart Nuke — Complete Org Purge Tool
 
-**Version:** manifest-v1.4  
+**Version:** manifest-v1.5  
 **Scope:** System-admin console (`/system-admin/*`)  
 **Access gate:** AAL2 + `profiles.is_system_admin = true` + service-role key  
 **SSOT for schema:** `database/setup-sql.js`
@@ -19,7 +19,7 @@ The Smart Nuke tool permanently and completely removes a single `organization_id
 
 ### What it does NOT do
 
-- It does **not** rely on `ON DELETE CASCADE` from the `organizations` row as its primary deletion mechanism. That approach is unreliable due to mixed cascade behaviour across 56 tables.
+- It does **not** rely on `ON DELETE CASCADE` from the `organizations` row as its primary deletion mechanism. That approach is unreliable due to mixed cascade behaviour across 57 tables.
 - It does **not** delete platform-control records (`profiles`, `permission_registry`, `admin_data`, `email_log`, `error_events`) that are not owned by the org.
 - It does **not** hard-delete the `organizations` row. The root record is **tombstoned** — all sensitive columns are wiped to NULL/empty defaults and the name is rewritten to `'PURGED: <original name>'`. The UUID is preserved to maintain referential integrity for system-level logs (see Section 3 Phase 14).
 - It does **not** hard-delete `audit_log` rows. Those are retention-governed and retain their `org_id` FK pointing to the tombstone row, providing a permanent archive link.
@@ -179,7 +179,8 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 | 12.2 | `public.client_guardians` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id)`; `guardian_id → guardians(id)` | Delete before client_profiles and guardians. |
 | 12.3 | `public.guardians` | `org_id → organizations(id)` | After client_guardians and form_submissions deleted. |
 | 12.4 | `public.client_settings_history` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id) ON DELETE CASCADE` | The dated client status and personal price. Delete explicitly before client_profiles to surface the row count. |
-| 12.5 | `public.client_profiles` | `org_id → organizations(id)` | All FK references deleted in earlier phases. |
+| 12.5 | `public.money_change_history` | `org_id → organizations(id)`; `lesson_participant_id → lesson_participants(id) ON DELETE SET NULL`; `hmo_authorization_id → hmo_authorizations(id) ON DELETE SET NULL`; `client_profile_id → client_profiles(id) ON DELETE CASCADE` | The money change history (stage 7 S4). Its triggers write rows while the tracked tables are deleted above, so it is deleted after all of them. |
+| 12.6 | `public.client_profiles` | `org_id → organizations(id)` | All FK references deleted in earlier phases. |
 
 #### Phase 13 — Employee and service roots
 
@@ -257,7 +258,7 @@ WHERE id = $1;
 
 **7 platform tables retained:** `profiles`, `permission_registry`, `admin_data`, `email_log`, `error_events` (FK → tombstone), `audit_log` (FK → tombstone), `impersonation_sessions` (FK → tombstone).
 
-Total manifest coverage: **56 tables** = 48 hard-deleted + 1 tombstoned (`organizations`) + 7 platform.
+Total manifest coverage: **57 tables** = 49 hard-deleted + 1 tombstoned (`organizations`) + 7 platform.
 
 ---
 
@@ -799,6 +800,7 @@ The tool is built (files in Section 12; endpoints also listed in [`95-system-adm
 | v1 | Initial | Full 52-table manifest. 46 tenant tables, 6 platform tables. 14 deletion phases. Hard-delete on organizations root. |
 | v1.1 | 2026-05-03 | **Tombstone pivot.** Phase 14.4 changed from `hard_delete` to `tombstone` UPDATE on organizations row. UUID preserved for FK integrity. Added Phase 14.5 (tombstone SQL contract). Updated platform table classification for audit_log and impersonation_sessions (FK → tombstone, not SET NULL). Added self-identifying archive requirement (original org name in export, filename, and audit entry). Updated API execute response shape (tombstoned_org field). |
 | v1.2 | 2026-05-14 | Added `lesson_template_participants` to Phase 5 as the multi-student template membership table. Classified `error_events` as retained platform/support data pointing to the tombstone while retained. Coverage is now 54 tables: 46 hard-deleted, 1 tombstoned, 7 retained platform tables. |
+| v1.5 | 2026-12-10 | Added `money_change_history` to Phase 12 as step 12.5, after every table its triggers track; `client_profiles` is now 12.6. Coverage is now 57 tables: 49 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.4 | 2026-12-10 | Added `service_price_history` (the dated service price) to Phase 10 as step 10.4, before `Services`. Coverage is now 56 tables: 48 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.3 | 2026-12-08 | Added `client_settings_history` (the dated client status) to Phase 12 as step 12.4, before `client_profiles` (now 12.5). Coverage is now 55 tables: 47 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 

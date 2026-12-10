@@ -1,11 +1,11 @@
 # Student billing: live charges, one wallet, HMO pipeline (stage 7)
 
 ## Resume here
-- **Stage:** S0 to S3 are done (S3 on 2026-12-10). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S4. Change history.
+- **Stage:** S0 to S4 are done (S3 and S4 on 2026-12-10). The plan was written on 2026-12-07 after the owner's decisions below.
+- **Next subtask:** S5. One live charge engine, run beside the ledger.
 - **Migrations 0007 (S1), 0008 (S2), 0009 and 0010 (S3) run by hand on the shared database before `setup-sql.js`,** as every migration. 0009 and 0010 have not been run on the shared tester database yet: 0010 drops `"Services".default_customer_charge_amount` and `students.special_rate`, which other local checkouts still write.
 - **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `tests/billing-calculation.test.js` (S5 and S6), and `npm run test:billing-scale` against a local stack (S5 and S6).
-- **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration` and `npm run test:dated-billing-integration`.
+- **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration` and `npm run test:money-history-integration`.
 - **Blockers:** none.
 - **Before building S7,** the owner approves a mockup of the HMO pipeline.
 - **Branch:** `feat/stage7-student-billing` (PR #85 to `staging`). It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
@@ -153,10 +153,11 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [x] Tests: `tests/billing-policies.test.js`, `tests/dated-prices.test.js` and the lesson-date price case in `BillingLedgerService.test.js` (in `test:finance-calendar`); `tests/integration/dated-billing.test.js` (`npm run test:dated-billing-integration`). The tester scenarios that set a service price use `PUT /api/services`; a scenario for a policy and price change from a date is in S8.
 
 ### S4: change history
-- [ ] The history table and its triggers on the participant status, the waiver, HMO authorizations and client status, with FKs to the source rows.
-- [ ] A test fails if a write path bypasses the history.
+- [x] The history table and its triggers on the participant status, HMO authorizations and client status, with FKs to the source rows: `money_change_history`, written only by `record_money_change` (rule 80, "Money change history"). The waiver is not a column yet; its field joins the participant trigger in S5, where the waiver fact is added.
+- [x] A test fails if a write path bypasses the history: `tests/money-change-history.test.js` checks each trigger and fails on an unclassified HMO authorization column; `tests/integration/money-change-history.test.js` writes through a direct update, the lesson-completion RPC, a delete, `set_client_profile_status` and the price helper, and checks a no-change write leaves nothing.
 
 ### S5: one live charge engine, run beside the ledger
+- [ ] The waiver fact on the participant, tracked by the money change history trigger (add its column to `trg_lesson_participants_money_change`).
 - [ ] A single function decides a participant's charge from the facts: the policy and price on the lesson date, the waiver, unmarked-as-attended, and HMO coverage in a fixed order (marked attended first, a submitted line keeps its slot).
 - [ ] It runs as an RPC per student, per org overview and per period, with no URL id lists.
 - [ ] The HMO track copay, claim and post-coverage amounts are dated (owner decision 2026-12-10, "Open questions"): the track price on the lesson date unless the authorization has its own amount; existing authorizations keep theirs.
@@ -210,3 +211,4 @@ Each subtask is one commit, and the tests run before the next one starts.
 - 2026-12-08: S2 done: the dated client status, migration 0008. The tester scenario passed against a Functions host of this checkout; the shared tester database got 0007, 0008 and the snapshot, and `client_profiles.is_active` was added back there only, so other local checkouts that still write it keep working.
 - 2026-12-08: Codex reviewed the plan. Added: the payment-reversal distinction, the wallet keyed by client profile, the authorization on a submission (moved to S5), opening rows for inactive profiles, payment status per provider and month, and suspension that keeps the student in the template.
 - 2026-12-10: S3 done: dated billing policies (migration 0009; the resync removed; a saved `hmo_coverage` policy was ignored before and is now read) and dated prices (migration 0010). Both migrations and the snapshot ran twice on the isolated stack; `test:dated-billing-integration` 5/5. The backup had failed for every org since S2, because `client_settings_history` was missing from its table list; fixed. The price after an authorization is used up no longer falls back to the track's amount today (`tests/hmo-post-coverage.test.js`).
+- 2026-12-10: S4 done: `money_change_history` and its triggers (no migration: a new table and triggers only). A first draft made the trigger function SECURITY DEFINER to check the actor against `auth.users`; that broke a re-run of migration 0006, so the actor is stored without a foreign key instead. On the isolated stack: the snapshot twice, 0006 re-run, `test:money-history-integration` 4/4.

@@ -53,6 +53,7 @@ const EXPORTABLE_TABLES = [
 const EXPORT_ONLY_TABLES = [
   { name: 'audit_log', reason: 'audit records are exported for reference only and are not re-imported' },
   { name: 'email_log', reason: 'email delivery history is exported for reference only and is not re-imported' },
+  { name: 'money_change_history', reason: 'the change history refers to rows of the exporting database; exported for reference only' },
 ];
 
 export const LOCAL_EXPORT_TABLES = EXPORTABLE_TABLES;

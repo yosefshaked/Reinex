@@ -149,6 +149,9 @@ export const EXPORT_TABLES = [
   'import_rows',
   'import_candidates',
   'import_commit_ledger',
+  // Last: its rows reference participants, HMO authorizations and client profiles. Restoring those
+  // tables above also adds history rows of the restore itself.
+  'money_change_history',
 ];
 
 const SINCE_THE_BEGINNING = '2000-01-01';

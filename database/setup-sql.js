@@ -4016,6 +4016,140 @@ BEGIN
 END $$;
 
 -- =================================================================
+-- public.money_change_history (stage 7 S4, owner decision 13)
+-- =================================================================
+-- The change history of the facts money is computed from: a participant's status, an HMO
+-- authorization, and a client's dated status and personal price (client_settings_history). Only the
+-- triggers below write it, in the same transaction as the change, so no write path can skip it.
+-- audit_log is not used for this: it is a best-effort user-action log with retention.
+--   * lesson_participants: an UPDATE that changes participant_status, and a DELETE (an insert is a
+--     scheduled lesson, which carries no money until its status changes).
+--   * hmo_authorizations and client_settings_history: every INSERT and DELETE, and an UPDATE that
+--     changes a money field.
+-- old_values / new_values hold only the tracked fields. source_id is the changed row's id and stays
+-- when that row is deleted; the typed foreign key to it is then NULL. changed_by is the user id the
+-- writer put on the row (updated_by / created_by) or the session user (auth.uid()), else NULL. It has
+-- no foreign key: checking it would need auth.users, and a history row must never fail a write.
+
+CREATE TABLE IF NOT EXISTS public.money_change_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  source_table text NOT NULL,
+  source_id uuid NOT NULL,
+  operation text NOT NULL,
+  lesson_participant_id uuid NULL REFERENCES public.lesson_participants(id) ON DELETE SET NULL,
+  hmo_authorization_id uuid NULL REFERENCES public.hmo_authorizations(id) ON DELETE SET NULL,
+  client_profile_id uuid NULL REFERENCES public.client_profiles(id) ON DELETE CASCADE,
+  changed_fields text[] NOT NULL DEFAULT '{}',
+  old_values jsonb NULL,
+  new_values jsonb NULL,
+  changed_by uuid NULL,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT money_change_history_source_table_check
+    CHECK (source_table IN ('lesson_participants', 'hmo_authorizations', 'client_settings_history')),
+  CONSTRAINT money_change_history_operation_check CHECK (operation IN ('insert', 'update', 'delete'))
+);
+
+CREATE INDEX IF NOT EXISTS money_change_history_participant_idx
+  ON public.money_change_history (org_id, lesson_participant_id) WHERE lesson_participant_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS money_change_history_authorization_idx
+  ON public.money_change_history (org_id, hmo_authorization_id) WHERE hmo_authorization_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS money_change_history_client_idx
+  ON public.money_change_history (org_id, client_profile_id) WHERE client_profile_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS money_change_history_source_idx
+  ON public.money_change_history (org_id, source_table, source_id, changed_at);
+
+-- The tracked fields are the trigger's arguments. Runs as the writer, as the other triggers here.
+-- It reads nothing outside the changed row (service_role cannot read auth.users), so recording a
+-- change can never fail the change.
+CREATE OR REPLACE FUNCTION public.record_money_change()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_old jsonb := CASE WHEN TG_OP IN ('UPDATE', 'DELETE') THEN to_jsonb(OLD) ELSE NULL END;
+  v_new jsonb := CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN to_jsonb(NEW) ELSE NULL END;
+  v_row jsonb := COALESCE(v_new, v_old);
+  v_fields text[] := TG_ARGV;
+  v_changed text[] := '{}';
+  v_old_values jsonb := NULL;
+  v_new_values jsonb := NULL;
+  v_field text;
+  v_actor uuid;
+  v_source_id uuid := (v_row ->> 'id')::uuid;
+  v_live boolean := TG_OP <> 'DELETE';
+BEGIN
+  FOREACH v_field IN ARRAY v_fields LOOP
+    IF TG_OP <> 'UPDATE' OR (v_old -> v_field) IS DISTINCT FROM (v_new -> v_field) THEN
+      v_changed := v_changed || v_field;
+    END IF;
+  END LOOP;
+  IF TG_OP = 'UPDATE' AND cardinality(v_changed) = 0 THEN
+    RETURN NULL;
+  END IF;
+
+  IF v_old IS NOT NULL THEN
+    SELECT jsonb_object_agg(f, v_old -> f) INTO v_old_values FROM unnest(v_fields) AS f;
+  END IF;
+  IF v_new IS NOT NULL THEN
+    SELECT jsonb_object_agg(f, v_new -> f) INTO v_new_values FROM unnest(v_fields) AS f;
+  END IF;
+
+  BEGIN
+    v_actor := COALESCE(
+      NULLIF(v_new ->> 'updated_by', '')::uuid,
+      NULLIF(v_new ->> 'created_by', '')::uuid,
+      auth.uid()
+    );
+  EXCEPTION WHEN invalid_text_representation THEN
+    v_actor := auth.uid();
+  END;
+
+  INSERT INTO public.money_change_history (
+    org_id, source_table, source_id, operation,
+    lesson_participant_id, hmo_authorization_id, client_profile_id,
+    changed_fields, old_values, new_values, changed_by
+  ) VALUES (
+    (v_row ->> 'org_id')::uuid,
+    TG_TABLE_NAME,
+    v_source_id,
+    lower(TG_OP),
+    CASE WHEN TG_TABLE_NAME = 'lesson_participants' AND v_live THEN v_source_id END,
+    CASE WHEN TG_TABLE_NAME = 'hmo_authorizations' AND v_live THEN v_source_id END,
+    -- A client_settings_history delete cascading from a deleted client profile leaves no profile.
+    (SELECT cp.id FROM public.client_profiles AS cp WHERE cp.id = NULLIF(v_row ->> 'client_profile_id', '')::uuid),
+    v_changed,
+    v_old_values,
+    v_new_values,
+    v_actor
+  );
+  RETURN NULL;
+END;
+$$;
+
+-- CREATE OR REPLACE: a change to the tracked fields reaches a database that has the trigger.
+CREATE OR REPLACE TRIGGER trg_lesson_participants_money_change
+  AFTER UPDATE OR DELETE ON public.lesson_participants
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_money_change('participant_status', 'lesson_instance_id', 'student_id');
+
+CREATE OR REPLACE TRIGGER trg_hmo_authorizations_money_change
+  AFTER INSERT OR UPDATE OR DELETE ON public.hmo_authorizations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_money_change(
+    'student_id', 'service_id', 'provider_track_id', 'authorized_lessons', 'valid_from', 'expires_at',
+    'covered_customer_charge_amount', 'covered_insurer_claim_amount', 'post_coverage_policy',
+    'post_coverage_customer_charge_amount', 'customer_charge_amount_override',
+    'insurer_claim_amount_override', 'contracted_rate_amount', 'status'
+  );
+
+CREATE OR REPLACE TRIGGER trg_client_settings_history_money_change
+  AFTER INSERT OR UPDATE OR DELETE ON public.client_settings_history
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_money_change('setting_key', 'effective_date', 'settings_value');
+
+-- =================================================================
 -- Tenant Public Domain Tables — RLS + Diagnostics
 -- =================================================================
 
@@ -4519,6 +4653,7 @@ ALTER TABLE public."Settings" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."SettingsHistory" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.client_settings_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.service_price_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.money_change_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
 
 DO $$
@@ -4571,6 +4706,7 @@ BEGIN
     'SettingsHistory',
     'client_settings_history',
     'service_price_history',
+    'money_change_history',
     'Documents'
   ]
   LOOP
@@ -4668,6 +4804,7 @@ GRANT ALL ON TABLE public."Settings" TO app_user;
 GRANT ALL ON TABLE public."SettingsHistory" TO app_user;
 GRANT ALL ON TABLE public.client_settings_history TO app_user;
 GRANT ALL ON TABLE public.service_price_history TO app_user;
+GRANT ALL ON TABLE public.money_change_history TO app_user;
 GRANT ALL ON TABLE public."Documents" TO app_user;
 
 GRANT app_user TO postgres, authenticated, anon;
@@ -4943,6 +5080,7 @@ DECLARE
     'SettingsHistory',
     'client_settings_history',
     'service_price_history',
+    'money_change_history',
     'Documents'
   ];
   table_name text;
