@@ -23,13 +23,16 @@ import { isDateKey, normalizeDateKey } from './local-time.js';
 import { selectInChunks } from './query-chunks.js';
 
 /**
- * The settings that are read as of a date. Each affects pay: what pays an instructor, what a leave
- * day is worth, and how many leave days an employee is owed (leave-entitlement.js).
+ * The settings that are read as of a date. Each affects money: what pays an instructor, what a leave
+ * day is worth, how many leave days an employee is owed (leave-entitlement.js), which participant
+ * outcomes charge the student, and what an HMO student who did not attend pays.
  */
 export const DATED_SETTING_KEYS = Object.freeze([
   'instructor_earnings_policy',
   'leave_pay_policy',
   'leave_entitlement_policy',
+  'billing_consumption_policy',
+  'hmo_non_attendance_billing_policy',
 ]);
 
 const DATED_KEY_SET = new Set(DATED_SETTING_KEYS);

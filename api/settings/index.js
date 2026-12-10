@@ -15,7 +15,12 @@ import { normalizeSessionFormConfigValue } from '../_shared/settings-utils.js';
 import { ensureOrgPermissions } from '../_shared/permissions-utils.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { validateInstructorEarningsPolicyInput, validateLeavePayPolicyInput } from '../_shared/employee-finance.js';
+import {
+  validateBillingConsumptionPolicyInput,
+  validateHmoNonAttendanceBillingPolicyInput,
+  validateInstructorEarningsPolicyInput,
+  validateLeavePayPolicyInput,
+} from '../_shared/employee-finance.js';
 import {
   DATED_SETTING_KEYS,
   isDatedSettingKey,
@@ -33,6 +38,8 @@ const TYPED_SETTING_VALIDATORS = {
   leave_pay_policy: validateLeavePayPolicyInput,
   instructor_earnings_policy: validateInstructorEarningsPolicyInput,
   leave_entitlement_policy: validateLeaveEntitlementPolicyInput,
+  billing_consumption_policy: validateBillingConsumptionPolicyInput,
+  hmo_non_attendance_billing_policy: validateHmoNonAttendanceBillingPolicyInput,
 };
 
 /**

@@ -1133,8 +1133,10 @@ describe('BillingLedgerService.syncLessonParticipantCharge', () => {
   });
 
   it('HMO no-show uses private student rate by default and does not create HMO receivable', async () => {
-    client._store.Settings = [{
+    client._store.SettingsHistory = [{
       org_id: 'org-1',
+      employee_id: null,
+      effective_date: '2000-01-01',
       key: 'billing_consumption_policy',
       settings_value: {
         attended: true,

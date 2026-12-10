@@ -65,7 +65,8 @@ function makeWorkflowClient({ settings = [], participantStatus = 'scheduled', se
   ];
 
   return createMockSupabaseClient({
-    Settings: seededSettings.map((row) => ({ org_id: ORG_ID, ...row })),
+    // Billing policies are dated settings: a version from an effective date (dated-settings.js).
+    SettingsHistory: seededSettings.map((row) => ({ org_id: ORG_ID, employee_id: null, effective_date: '2000-01-01', ...row })),
     Services: [{
       id: SERVICE_ID,
       org_id: ORG_ID,
@@ -248,7 +249,7 @@ describe('finance/calendar self-seeded workflows', () => {
     assert.deepEqual(audit.findings, []);
   });
 
-  it('org policy switch from HMO coverage to private non-attendance resyncs active rows without stale HMO claims', async () => {
+  it('a policy change applies from its effective date: a later version leaves the lesson as charged, an earlier one re-prices it', async () => {
     const client = makeWorkflowClient({
       settings: [{
         key: 'hmo_non_attendance_billing_policy',
@@ -261,40 +262,32 @@ describe('finance/calendar self-seeded workflows', () => {
     assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 4500);
     assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 5000);
 
-    client._store.Settings = [{
-      id: 'setting-billing-policy',
+    // A version from the day after the lesson: the lesson keeps the policy of its own date.
+    client._store.SettingsHistory.push({
+      id: 'hmo-policy-after-lesson',
       org_id: ORG_ID,
-      key: 'billing_consumption_policy',
-      settings_value: {
-        attended: true,
-        no_show: true,
-        cancelled_student: true,
-        cancelled_clinic: true,
-      },
-    }, {
-      id: 'setting-hmo-non-attendance',
-      org_id: ORG_ID,
+      employee_id: null,
       key: 'hmo_non_attendance_billing_policy',
+      effective_date: '2026-04-27',
       settings_value: JSON.stringify('student_private_rate'),
-    }];
-
-    const service = new BillingLedgerService({ tenantClient: client, orgId: ORG_ID, clock: CLOCK });
-    const resyncResult = await service.resyncBillingPolicyParticipants({
-      actorUserId: ACTOR_USER_ID,
-      reasonCode: 'policy_changed_to_private_non_attendance',
     });
+    await syncParticipant(client, 'attendance_resynced');
+    assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 4500);
+    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 5000);
 
-    assert.equal(resyncResult.syncedParticipantCount, 1);
-    assert.equal(resyncResult.reversedTransactionCount, 2);
-    assert.equal(resyncResult.createdTransactionCount, 1);
+    // A version from the lesson's own date: the lesson is charged by it the next time it is synced.
+    client._store.SettingsHistory.push({
+      id: 'hmo-policy-on-lesson-date',
+      org_id: ORG_ID,
+      employee_id: null,
+      key: 'hmo_non_attendance_billing_policy',
+      effective_date: '2026-04-26',
+      settings_value: JSON.stringify('student_private_rate'),
+    });
+    await syncParticipant(client, 'attendance_resynced');
     assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 9500);
     assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 0);
     assert.equal(activeLessonCharges(client).length, 1);
-
-    const snapshot = await fetchStudentSnapshot(client);
-    assert.equal(snapshot.summary.lesson_charge_total, 9500);
-    assert.equal(snapshot.summary.hmo_charge_total, 0);
-    assert.equal(snapshot.authorizations[0].lesson_counts.consumed_lessons, 0);
 
     const audit = auditFinanceCalendarInvariants({
       participants: client._store.lesson_participants,

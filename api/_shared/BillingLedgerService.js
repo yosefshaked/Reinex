@@ -1147,69 +1147,6 @@ export default class BillingLedgerService {
     };
   }
 
-  async resyncBillingPolicyParticipants({
-    actorUserId,
-    reasonCode = 'billing_policy_updated',
-    limit = 2000,
-  } = {}) {
-    const pageLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), 5000) : 2000;
-    const { data: participants, error } = await this.tenantClient
-      .from('lesson_participants')
-      .select('id')
-      .eq('org_id', this.orgId)
-      .in('participant_status', Array.from(RESOLVED_PARTICIPANT_STATUSES))
-      .limit(pageLimit);
-
-    if (error) {
-      throw error;
-    }
-
-    const participantIds = (participants || []).map((row) => normalizeString(row?.id)).filter(Boolean);
-    const { data: locks, error: locksError } = participantIds.length > 0
-      ? await this.tenantClient
-        .from('participant_locks')
-        .select('lesson_participant_id')
-        .eq('org_id', this.orgId)
-        .in('lesson_participant_id', participantIds)
-      : { data: [], error: null };
-
-    if (locksError && locksError.code !== '42P01') {
-      throw locksError;
-    }
-
-    const lockedParticipantIds = new Set((locks || [])
-      .map((row) => normalizeString(row?.lesson_participant_id))
-      .filter(Boolean));
-    const participantResults = [];
-    for (const lessonParticipantId of participantIds) {
-      if (lockedParticipantIds.has(lessonParticipantId)) {
-        participantResults.push({
-          lessonParticipantId,
-          status: 'skipped_locked',
-          createdTransactionIds: [],
-          reversedTransactionIds: [],
-          warnings: ['participant_locked'],
-        });
-        continue;
-      }
-      participantResults.push(await this.syncLessonParticipantCharge({
-        lessonParticipantId,
-        actorUserId,
-        reasonCode,
-      }));
-    }
-
-    return {
-      scannedParticipantCount: participantIds.length,
-      syncedParticipantCount: participantResults.filter((row) => row.status !== 'skipped_locked').length,
-      skippedLockedParticipantIds: Array.from(lockedParticipantIds),
-      createdTransactionCount: participantResults.reduce((sum, row) => sum + (row.createdTransactionIds?.length || 0), 0),
-      reversedTransactionCount: participantResults.reduce((sum, row) => sum + (row.reversedTransactionIds?.length || 0), 0),
-      blockedParticipantIds: participantResults.filter((row) => row.status === 'blocked').map((row) => row.lessonParticipantId),
-      participantResults,
-    };
-  }
-
   async resyncAuthorizationWindow({
     hmoAuthorizationId,
     actorUserId,

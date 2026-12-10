@@ -20,18 +20,11 @@ import BillingSettingsWorkspace from '@/features/finance/components/BillingSetti
 import LeaveDefaultSettings from '@/features/finance/components/LeaveDefaultSettings.jsx';
 import { fetchSettingsValue } from '@/features/settings/api/settings.js';
 import { upsertSetting } from '@/features/settings/api/settings.js';
-import { useInstructorEarningsPolicy } from '@/features/finance/hooks/useInstructorEarningsPolicy.js';
+import { useBillingPolicies } from '@/features/finance/hooks/useBillingPolicies.js';
 import { OnboardingCard } from '@/features/onboarding/components/OnboardingCard.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import PageLayout from '@/components/ui/PageLayout.jsx';
-
-const DEFAULT_BILLING_POLICY = {
-  attended: true,
-  no_show: false,
-  cancelled_student: false,
-  cancelled_clinic: false,
-};
 
 export default function Settings() {
   const { activeOrg, activeOrgId, refreshOrganizations } = useOrg();
@@ -49,10 +42,8 @@ export default function Settings() {
   const [orgDocsVisibility, setOrgDocsVisibility] = useState(false);
   const [refreshingPermissions, setRefreshingPermissions] = useState(false);
   const [isInstructor, setIsInstructor] = useState(false);
-  const [billingPolicy, setBillingPolicy] = useState(DEFAULT_BILLING_POLICY);
-  const [savingBillingPolicy, setSavingBillingPolicy] = useState(false);
-  // A dated setting: read and saved as versions from a date (dated-settings.js on the server).
-  const instructorEarnings = useInstructorEarningsPolicy({
+  // Dated settings: read and saved as versions from a date (dated-settings.js on the server).
+  const billingPolicies = useBillingPolicies({
     session,
     orgId: activeOrgId,
     enabled: canManageSessionForm,
@@ -286,40 +277,6 @@ export default function Settings() {
     };
   }, [session, activeOrgId]);
 
-  useEffect(() => {
-    if (!session || !activeOrgId || !canManageSessionForm) {
-      setBillingPolicy(DEFAULT_BILLING_POLICY);
-      return;
-    }
-
-    let cancelled = false;
-    const loadBillingPolicy = async () => {
-      try {
-        const billingResponse = await fetchSettingsValue({
-          session,
-          orgId: activeOrgId,
-          key: 'billing_consumption_policy',
-        });
-        if (!cancelled) {
-          setBillingPolicy({
-            ...DEFAULT_BILLING_POLICY,
-            ...(billingResponse?.value && typeof billingResponse.value === 'object' ? billingResponse.value : {}),
-          });
-        }
-      } catch (error) {
-        console.error('Failed to load billing policy in settings', error);
-        if (!cancelled) {
-          setBillingPolicy(DEFAULT_BILLING_POLICY);
-        }
-      }
-    };
-
-    void loadBillingPolicy();
-    return () => {
-      cancelled = true;
-    };
-  }, [session, activeOrgId, canManageSessionForm]);
-
   const handleModuleDialogChange = (open) => {
     if (!open) {
       setSelectedModule(null);
@@ -398,29 +355,6 @@ export default function Settings() {
       toast.error('שגיאה בעדכון הרשאות');
     } finally {
       setRefreshingPermissions(false);
-    }
-  };
-
-  const handleSaveBillingPolicy = async () => {
-    if (!session || !activeOrgId || !canManageSessionForm) {
-      return;
-    }
-
-    setSavingBillingPolicy(true);
-    try {
-      await upsertSetting({
-        session,
-        orgId: activeOrgId,
-        key: 'billing_consumption_policy',
-        value: billingPolicy,
-      });
-      await instructorEarnings.save();
-      toast.success('מדיניות החיוב נשמרה.');
-    } catch (error) {
-      console.error('Failed to save billing policy from settings', error);
-      toast.error('שמירת מדיניות החיוב נכשלה.');
-    } finally {
-      setSavingBillingPolicy(false);
     }
   };
 
@@ -985,15 +919,8 @@ export default function Settings() {
                 )}
                 {selectedModule === 'billingSettings' && (
                   <BillingSettingsWorkspace
-                    billingPolicy={billingPolicy}
-                    setBillingPolicy={setBillingPolicy}
-                    instructorPolicy={instructorEarnings.policy}
-                    setInstructorPolicy={instructorEarnings.setPolicy}
-                    instructorPolicyDates={instructorEarnings}
+                    policies={billingPolicies}
                     canMutateBillingPolicy={canManageSessionForm}
-                    savingPolicy={savingBillingPolicy}
-                    loadingPolicy={instructorEarnings.loading}
-                    onSaveBillingPolicy={handleSaveBillingPolicy}
                   />
                 )}
                 {selectedModule === 'leaveDefault' && (

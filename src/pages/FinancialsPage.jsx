@@ -36,8 +36,7 @@ import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useStudents } from '@/hooks/useOrgData.js';
-import { upsertSetting } from '@/features/settings/api/settings.js';
-import { useInstructorEarningsPolicy } from '@/features/finance/hooks/useInstructorEarningsPolicy.js';
+import { useBillingPolicies } from '@/features/finance/hooks/useBillingPolicies.js';
 import StudentBillingWorkspace from '@/features/students/components/StudentBillingWorkspace.jsx';
 import BillingSettingsWorkspace from '@/features/finance/components/BillingSettingsWorkspace.jsx';
 import HmoProviderBillingWorkspace from '@/features/finance/components/HmoProviderBillingWorkspace.jsx';
@@ -47,15 +46,6 @@ import { formatCurrency, toAgorot } from '@/lib/currency.js';
 import { getHmoClaimFeedback, getHmoClaimValidationFeedback } from '@/features/finance/lib/hmo-claim-feedback.js';
 import PayrollMonthTable from '@/features/finance/components/PayrollMonthTable.jsx';
 import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, todayKey } from '@/lib/local-time.js';
-
-const DEFAULT_BILLING_POLICY = {
-  attended: true,
-  no_show: false,
-  cancelled_student: false,
-  cancelled_clinic: false,
-};
-
-const DEFAULT_HMO_NON_ATTENDANCE_BILLING_POLICY = 'student_private_rate';
 
 function startOfMonth(date) {
   return new Date(date.getFullYear(), date.getMonth(), 1);
@@ -294,15 +284,12 @@ export default function FinancialsPage() {
   const [studentSearch, setStudentSearch] = useState('');
   const deferredStudentSearch = useDeferredValue(studentSearch);
   const [selectedStudentId, setSelectedStudentId] = useState('');
-  const [billingPolicy, setBillingPolicy] = useState(DEFAULT_BILLING_POLICY);
-  // A dated setting: read and saved as versions from a date (dated-settings.js on the server).
-  const instructorEarnings = useInstructorEarningsPolicy({
+  // Dated settings: read and saved as versions from a date (dated-settings.js on the server).
+  const billingPolicies = useBillingPolicies({
     session,
     orgId: activeOrgId,
     enabled: Boolean(canViewFinancials),
   });
-  const [hmoNonAttendanceBillingPolicy, setHmoNonAttendanceBillingPolicy] = useState(DEFAULT_HMO_NON_ATTENDANCE_BILLING_POLICY);
-  const [savingPolicy, setSavingPolicy] = useState(false);
   const [processingClaimBatch, setProcessingClaimBatch] = useState(false);
   const [savingProviderPolicy, setSavingProviderPolicy] = useState(false);
   const [selectedClaimLedgerIds, setSelectedClaimLedgerIds] = useState(() => new Set());
@@ -312,7 +299,6 @@ export default function FinancialsPage() {
   const [submitClaimBatchForm, setSubmitClaimBatchForm] = useState(() => buildClaimSubmitForm());
 
   const [isBillingPolicyOpen, setIsBillingPolicyOpen] = useState(false);
-  const [confirmPolicySave, setConfirmPolicySave] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [providerBillingSheetId, setProviderBillingSheetId] = useState('');
   const [cancelBatchConfirmDialog, setCancelBatchConfirmDialog] = useState(null);
@@ -358,8 +344,6 @@ export default function FinancialsPage() {
   const loadBillingOverview = useCallback(async () => {
     if (!activeOrgId || !canViewFinancials) {
       setBillingSnapshot(null);
-      setBillingPolicy(DEFAULT_BILLING_POLICY);
-      setHmoNonAttendanceBillingPolicy(DEFAULT_HMO_NON_ATTENDANCE_BILLING_POLICY);
       return;
     }
 
@@ -370,19 +354,10 @@ export default function FinancialsPage() {
         params: { org_id: activeOrgId, start_date: monthStart, end_date: monthEnd },
       });
       setBillingSnapshot(payload || null);
-      setBillingPolicy({
-        ...DEFAULT_BILLING_POLICY,
-        ...(payload?.policies?.billing_consumption_policy || {}),
-      });
-      setHmoNonAttendanceBillingPolicy(
-        payload?.policies?.hmo_non_attendance_billing_policy || DEFAULT_HMO_NON_ATTENDANCE_BILLING_POLICY,
-      );
     } catch (error) {
       console.error('Failed to load billing overview', error);
       toast.error(error?.message || 'טעינת נתוני החיובים נכשלה.');
       setBillingSnapshot(null);
-      setBillingPolicy(DEFAULT_BILLING_POLICY);
-      setHmoNonAttendanceBillingPolicy(DEFAULT_HMO_NON_ATTENDANCE_BILLING_POLICY);
     } finally {
       setLoadingBilling(false);
     }
@@ -552,51 +527,6 @@ export default function FinancialsPage() {
     () => studentOptions.find((student) => student.id === selectedStudentId) || null,
     [selectedStudentId, studentOptions],
   );
-
-  async function handleSaveBillingPolicy() {
-    if (!activeOrgId || !canMutateBillingPolicy) {
-      return;
-    }
-
-    setSavingPolicy(true);
-    try {
-      await upsertSetting({
-        session,
-        orgId: activeOrgId,
-        key: 'billing_consumption_policy',
-        value: billingPolicy,
-      });
-      await instructorEarnings.save();
-      await upsertSetting({
-        session,
-        orgId: activeOrgId,
-        key: 'hmo_non_attendance_billing_policy',
-        value: hmoNonAttendanceBillingPolicy,
-      });
-      const resyncResult = await authenticatedFetch('billing', {
-        session,
-        method: 'POST',
-        body: {
-          org_id: activeOrgId,
-          action: 'resync_billing_policy_participants',
-        },
-      });
-      await loadBillingOverview();
-      const skippedCount = Array.isArray(resyncResult?.skippedLockedParticipantIds)
-        ? resyncResult.skippedLockedParticipantIds.length
-        : 0;
-      toast.success(
-        skippedCount > 0
-          ? `מדיניות החיוב נשמרה. ${skippedCount} שיעורים נעולים לא סונכרנו אוטומטית.`
-          : 'מדיניות החיוב נשמרה והחיובים סונכרנו.',
-      );
-    } catch (error) {
-      console.error('Failed to save billing policy', error);
-      toast.error(error?.message || 'שמירת מדיניות החיוב נכשלה.');
-    } finally {
-      setSavingPolicy(false);
-    }
-  }
 
   function toggleClaimSelection(ledgerTransactionId, checked) {
     const normalizedId = String(ledgerTransactionId || '');
@@ -1629,43 +1559,21 @@ export default function FinancialsPage() {
           <DialogHeader>
             <DialogTitle>הגדרות חיוב שיעורים</DialogTitle>
             <DialogDescription>
-              המדיניות כאן מגדירה אילו סטטוסים של שיעור מייצרים חיוב ושכר. החיובים עצמם נרשמים רק דרך הלדר.
+              המדיניות כאן מגדירה אילו מצבים של שיעור מחויבים ומשולמים, מהתאריך שנבחר והלאה.
             </DialogDescription>
           </DialogHeader>
 
           <div className="mt-6 max-h-[78vh] overflow-y-auto pe-4">
             <BillingSettingsWorkspace
-              billingPolicy={billingPolicy}
-              setBillingPolicy={setBillingPolicy}
-              instructorPolicy={instructorEarnings.policy}
-              setInstructorPolicy={instructorEarnings.setPolicy}
-              instructorPolicyDates={instructorEarnings}
-              hmoNonAttendanceBillingPolicy={hmoNonAttendanceBillingPolicy}
-              setHmoNonAttendanceBillingPolicy={setHmoNonAttendanceBillingPolicy}
+              policies={billingPolicies}
               canMutateBillingPolicy={canMutateBillingPolicy}
-              savingPolicy={savingPolicy}
-              loadingPolicy={loadingBilling || instructorEarnings.loading}
-              onSaveBillingPolicy={() => setConfirmPolicySave(true)}
+              onSaved={loadBillingOverview}
               onChanged={loadBillingOverview}
             />
           </div>
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={confirmPolicySave} onOpenChange={setConfirmPolicySave}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>שמירת מדיניות חיוב</AlertDialogTitle>
-            <AlertDialogDescription>
-              שינוי מדיניות החיוב ישפיע על חיובי שיעורים עתידיים ועל חישובי בנייה מחדש. להמשיך?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>ביטול</AlertDialogCancel>
-            <AlertDialogAction onClick={handleSaveBillingPolicy}>שמור</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </PageLayout>
   );
 }

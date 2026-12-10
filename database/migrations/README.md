@@ -55,3 +55,7 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   Every profile that is inactive in `client_profiles.is_active` gets an opening "inactive" row from
   2000-01-01, and then the column and its index are dropped. Run it before `setup-sql.js`, which
   adds the `client_status_today` view and the `set_client_profile_status` function.
+- `0009_billing_policies_dated.sql` - the student billing policies (`billing_consumption_policy`,
+  `hmo_non_attendance_billing_policy`) move from `Settings` to `SettingsHistory` as a first version
+  from 2000-01-01, as `0003` did for the pay settings. Run it before `setup-sql.js`, whose lesson
+  functions then read the version in force on the lesson's date.

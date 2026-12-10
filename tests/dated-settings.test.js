@@ -29,6 +29,8 @@ import {
   loadSettingsMap,
   resolveLeavePayMethod,
   validateInstructorEarningsPolicyInput,
+  validateBillingConsumptionPolicyInput,
+  validateHmoNonAttendanceBillingPolicyInput,
 } from '../api/_shared/employee-finance.js';
 import { validateLeavePayMethodVersion } from '../api/_shared/leave-pay-method-version.js';
 import {
@@ -53,12 +55,20 @@ const ROWS = [
 ];
 
 describe('the registry of dated settings', () => {
-  it('names every setting that affects pay, and only those', () => {
-    assert.deepEqual([...DATED_SETTING_KEYS].sort(), ['instructor_earnings_policy', 'leave_entitlement_policy', 'leave_pay_policy']);
+  it('names every setting that affects pay or a student charge, and only those', () => {
+    assert.deepEqual([...DATED_SETTING_KEYS].sort(), [
+      'billing_consumption_policy',
+      'hmo_non_attendance_billing_policy',
+      'instructor_earnings_policy',
+      'leave_entitlement_policy',
+      'leave_pay_policy',
+    ]);
     assert.equal(isDatedSettingKey('leave_entitlement_policy'), true);
     assert.equal(isDatedSettingKey('leave_pay_policy'), true);
     assert.equal(isDatedSettingKey(' instructor_earnings_policy '), true);
-    assert.equal(isDatedSettingKey('billing_consumption_policy'), false, 'student billing is not dated yet');
+    assert.equal(isDatedSettingKey('billing_consumption_policy'), true);
+    assert.equal(isDatedSettingKey('hmo_non_attendance_billing_policy'), true);
+    assert.equal(isDatedSettingKey('leave_policy'), false, 'the holiday rules are not dated');
     assert.equal(isDatedSettingKey('session_form_config'), false);
   });
 
@@ -182,13 +192,22 @@ describe('finance policies as of a date', () => {
   it('resolves the dated policies per date and keeps the plain ones', () => {
     const policies = buildFinancePolicies({
       asOf: '2026-11-15',
-      settingsMap: { billing_consumption_policy: { attended: true, no_show: true } },
-      datedRows: ROWS,
+      settingsMap: { leave_policy: { holiday_rules: [{ id: 'h1' }] } },
+      datedRows: [
+        ...ROWS,
+        version('billing_consumption_policy', '2000-01-01', { attended: true, no_show: false }),
+        version('billing_consumption_policy', '2026-12-01', { attended: true, no_show: true }),
+        version('hmo_non_attendance_billing_policy', '2026-12-01', 'hmo_coverage'),
+      ],
     });
     assert.equal(policies.asOfDate, '2026-11-15');
     assert.equal(policies.instructorEarningsPolicy.no_show, true);
     assert.equal(policies.onDate('2026-12-02').instructorEarningsPolicy.no_show, false);
+    assert.equal(policies.billingConsumptionPolicy.no_show, false, 'a later version does not reach back');
     assert.equal(policies.onDate('2026-12-02').billingConsumptionPolicy.no_show, true);
+    assert.equal(policies.hmoNonAttendanceBillingPolicy, 'student_private_rate', 'no version yet: the default');
+    assert.equal(policies.onDate('2026-12-01').hmoNonAttendanceBillingPolicy, 'hmo_coverage');
+    assert.equal(policies.onDate('2026-12-02').leavePolicy.holiday_rules.length, 1, 'the plain one is the same on every date');
     assert.equal(financePoliciesOnDate(policies, '2026-12-02').asOfDate, '2026-12-02');
     // A lesson instant resolves by its Israel date: 23:30Z on 30.11 is 1.12 in Israel.
     assert.equal(financePoliciesOnDate(policies, '2026-11-30T23:30:00Z').instructorEarningsPolicy.no_show, false);
@@ -214,6 +233,24 @@ describe('finance policies as of a date', () => {
     assert.deepEqual(validateInstructorEarningsPolicyInput({ no_show: false }).value, { ...DEFAULT_INSTRUCTOR_EARNINGS_POLICY, no_show: false });
     assert.deepEqual(validateInstructorEarningsPolicyInput({ no_show: 'yes' }), { error: 'invalid_instructor_earnings_policy' });
     assert.deepEqual(validateInstructorEarningsPolicyInput([]), { error: 'invalid_instructor_earnings_policy' });
+  });
+
+  it('checks the student billing policies before they are stored', () => {
+    assert.deepEqual(validateBillingConsumptionPolicyInput({ no_show: true }).value, {
+      attended: true, no_show: true, cancelled_student: false, cancelled_clinic: false,
+    });
+    assert.deepEqual(validateBillingConsumptionPolicyInput({ no_show: 'yes' }), { error: 'invalid_billing_consumption_policy' });
+    assert.deepEqual(validateBillingConsumptionPolicyInput('hmo_coverage'), { error: 'invalid_billing_consumption_policy' });
+    assert.deepEqual(validateHmoNonAttendanceBillingPolicyInput('hmo_coverage'), { value: 'hmo_coverage' });
+    assert.deepEqual(validateHmoNonAttendanceBillingPolicyInput(' Student_Private_Rate '), { value: 'student_private_rate' });
+    assert.deepEqual(validateHmoNonAttendanceBillingPolicyInput('other'), { error: 'invalid_hmo_non_attendance_billing_policy' });
+  });
+
+  it('reads the HMO policy as the settings API stores it: a plain string, or JSON-encoded twice in an older row', () => {
+    const plain = buildFinancePolicies({ asOf: '2026-12-01', datedRows: [version('hmo_non_attendance_billing_policy', '2000-01-01', 'hmo_coverage')] });
+    const encoded = buildFinancePolicies({ asOf: '2026-12-01', datedRows: [version('hmo_non_attendance_billing_policy', '2000-01-01', '"hmo_coverage"')] });
+    assert.equal(plain.hmoNonAttendanceBillingPolicy, 'hmo_coverage');
+    assert.equal(encoded.hmoNonAttendanceBillingPolicy, 'hmo_coverage');
   });
 });
 

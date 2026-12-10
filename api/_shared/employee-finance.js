@@ -115,6 +115,10 @@ function normalizeBooleanPolicy(raw, defaults) {
 }
 
 function normalizeHmoNonAttendanceBillingPolicy(raw) {
+  // The settings API stores the policy as a JSON string ("hmo_coverage"), which reads back as a plain
+  // string; an older row may hold it JSON-encoded twice. Both mean the same policy.
+  const plain = normalizeString(raw).toLowerCase();
+  if (HMO_NON_ATTENDANCE_BILLING_POLICIES.has(plain)) return plain;
   const parsed = parseJsonValue(raw, DEFAULT_HMO_NON_ATTENDANCE_BILLING_POLICY);
   const normalized = normalizeString(parsed).toLowerCase();
   return HMO_NON_ATTENDANCE_BILLING_POLICIES.has(normalized)
@@ -188,6 +192,35 @@ export function validateLeavePayPolicyInput(raw) {
 }
 
 const INSTRUCTOR_EARNINGS_STATUSES = Object.keys(DEFAULT_INSTRUCTOR_EARNINGS_POLICY);
+const BILLING_CONSUMPTION_STATUSES = Object.keys(DEFAULT_BILLING_CONSUMPTION_POLICY);
+
+/**
+ * Checks a billing_consumption_policy written through the settings API: an object whose four
+ * statuses are booleans. A missing status takes the default; anything else is refused.
+ * Returns { value } (normalized) or { error }.
+ */
+export function validateBillingConsumptionPolicyInput(raw) {
+  const parsed = parseJsonValue(raw, null);
+  if (!isPlainObject(parsed)) {
+    return { error: 'invalid_billing_consumption_policy' };
+  }
+  for (const status of BILLING_CONSUMPTION_STATUSES) {
+    if (parsed[status] !== undefined && typeof parsed[status] !== 'boolean') {
+      return { error: 'invalid_billing_consumption_policy' };
+    }
+  }
+  return { value: normalizeBooleanPolicy({ ...DEFAULT_BILLING_CONSUMPTION_POLICY, ...parsed }, DEFAULT_BILLING_CONSUMPTION_POLICY) };
+}
+
+/**
+ * Checks a hmo_non_attendance_billing_policy written through the settings API: one of the known
+ * policies, stored as a plain string. Returns { value } or { error }.
+ */
+export function validateHmoNonAttendanceBillingPolicyInput(raw) {
+  const plain = normalizeString(raw).toLowerCase();
+  if (HMO_NON_ATTENDANCE_BILLING_POLICIES.has(plain)) return { value: plain };
+  return { error: 'invalid_hmo_non_attendance_billing_policy' };
+}
 
 /**
  * Checks an instructor_earnings_policy written through the settings API: an object whose four
@@ -246,8 +279,9 @@ export async function loadSettingsMap(tenantClient, orgId, keys = []) {
 /**
  * The organisation's finance policies as they stand on a date.
  *
- * The plain settings (leave balance rules, student billing) have one value. The dated ones
- * (`instructorEarningsPolicy`, `leavePayPolicy`) are the versions in force on the date
+ * The plain setting (leave balance rules) has one value. The dated ones (`instructorEarningsPolicy`,
+ * `leavePayPolicy`, `leaveEntitlementPolicy`, `billingConsumptionPolicy`,
+ * `hmoNonAttendanceBillingPolicy`) are the versions in force on the date
  * (dated-settings.js). Every policies object also has `asOfDate` and `onDate(dateKey)`, which
  * returns the same policies as they stand on another date without reading the database again, so
  * pay code resolves each lesson and each leave day by its own local date (`financePoliciesOnDate`).
@@ -264,11 +298,7 @@ export async function loadFinancePolicies(tenantClient, orgId, { asOf } = /** @t
     throw new Error('loadFinancePolicies needs an as-of date key (YYYY-MM-DD)');
   }
   const [settingsMap, datedRows] = await Promise.all([
-    loadSettingsMap(tenantClient, orgId, [
-      'leave_policy',
-      'billing_consumption_policy',
-      'hmo_non_attendance_billing_policy',
-    ]),
+    loadSettingsMap(tenantClient, orgId, ['leave_policy']),
     loadDatedSettingRows(tenantClient, orgId),
   ]);
   return buildFinancePolicies({ settingsMap, datedRows, asOf: asOfDate });
@@ -282,8 +312,6 @@ export async function loadFinancePolicies(tenantClient, orgId, { asOf } = /** @t
 export function buildFinancePolicies({ settingsMap = {}, datedRows = [], asOf }) {
   const undated = {
     leavePolicy: normalizeLeavePolicy(settingsMap.leave_policy),
-    billingConsumptionPolicy: normalizeBooleanPolicy(settingsMap.billing_consumption_policy, DEFAULT_BILLING_CONSUMPTION_POLICY),
-    hmoNonAttendanceBillingPolicy: normalizeHmoNonAttendanceBillingPolicy(settingsMap.hmo_non_attendance_billing_policy),
   };
   const byDate = new Map();
   const onDate = (dateKey) => {
@@ -298,6 +326,13 @@ export function buildFinancePolicies({ settingsMap = {}, datedRows = [], asOf })
         instructorEarningsPolicy: normalizeBooleanPolicy(
           resolveSettingOnDate(datedRows, 'instructor_earnings_policy', date)?.settings_value,
           DEFAULT_INSTRUCTOR_EARNINGS_POLICY,
+        ),
+        billingConsumptionPolicy: normalizeBooleanPolicy(
+          resolveSettingOnDate(datedRows, 'billing_consumption_policy', date)?.settings_value,
+          DEFAULT_BILLING_CONSUMPTION_POLICY,
+        ),
+        hmoNonAttendanceBillingPolicy: normalizeHmoNonAttendanceBillingPolicy(
+          resolveSettingOnDate(datedRows, 'hmo_non_attendance_billing_policy', date)?.settings_value,
         ),
         asOfDate: date,
         onDate,

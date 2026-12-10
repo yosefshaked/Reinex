@@ -2833,8 +2833,7 @@ SELECT
 FROM public.organizations org
 CROSS JOIN (
   VALUES
-    ('leave_policy', '{"holiday_rules":[]}'::jsonb),
-    ('billing_consumption_policy', '{"attended":true,"no_show":false,"cancelled_student":false,"cancelled_clinic":false}'::jsonb)
+    ('leave_policy', '{"holiday_rules":[]}'::jsonb)
 ) AS seed(key, settings_value)
 ON CONFLICT ("org_id", "key") DO NOTHING;
 
@@ -2885,7 +2884,9 @@ FROM public.organizations org
 CROSS JOIN (
   VALUES
     ('leave_pay_policy', '{"default_method":"legal","lookback_months":3,"fixed_rate_default":0}'::jsonb),
-    ('instructor_earnings_policy', '{"attended":true,"no_show":true,"cancelled_student":false,"cancelled_clinic":false}'::jsonb)
+    ('instructor_earnings_policy', '{"attended":true,"no_show":true,"cancelled_student":false,"cancelled_clinic":false}'::jsonb),
+    ('billing_consumption_policy', '{"attended":true,"no_show":false,"cancelled_student":false,"cancelled_clinic":false}'::jsonb),
+    ('hmo_non_attendance_billing_policy', '"student_private_rate"'::jsonb)
 ) AS seed(key, settings_value)
 WHERE NOT EXISTS (
   SELECT 1 FROM public."SettingsHistory" existing
@@ -3217,11 +3218,15 @@ BEGIN
 
   v_base_metadata := COALESCE(v_instance.metadata, '{}'::jsonb);
 
+  -- The policy version in force on the lesson's local date (dated setting, api/_shared/dated-settings.js).
   SELECT settings_value
   INTO v_billing_policy
-  FROM public."Settings"
+  FROM public."SettingsHistory"
   WHERE "org_id" = p_org_id
     AND key = 'billing_consumption_policy'
+    AND employee_id IS NULL
+    AND effective_date <= (v_instance.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY effective_date DESC, created_at DESC
   LIMIT 1;
 
   IF v_billing_policy IS NULL THEN
@@ -3434,10 +3439,15 @@ BEGIN
 
   v_base_metadata := COALESCE(v_instance.metadata, '{}'::jsonb);
 
+  -- The policy version in force on the lesson's local date (dated setting, api/_shared/dated-settings.js).
   SELECT settings_value
   INTO v_billing_policy
-  FROM public."Settings"
-  WHERE "org_id" = p_org_id AND key = 'billing_consumption_policy'
+  FROM public."SettingsHistory"
+  WHERE "org_id" = p_org_id
+    AND key = 'billing_consumption_policy'
+    AND employee_id IS NULL
+    AND effective_date <= (v_instance.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY effective_date DESC, created_at DESC
   LIMIT 1;
 
   IF v_billing_policy IS NULL THEN
@@ -3694,10 +3704,15 @@ BEGIN
 
   v_base_metadata := COALESCE(v_instance.metadata, '{}'::jsonb);
 
+  -- The policy version in force on the lesson's local date (dated setting, api/_shared/dated-settings.js).
   SELECT settings_value
   INTO v_billing_policy
-  FROM public."Settings"
-  WHERE "org_id" = p_org_id AND key = 'billing_consumption_policy'
+  FROM public."SettingsHistory"
+  WHERE "org_id" = p_org_id
+    AND key = 'billing_consumption_policy'
+    AND employee_id IS NULL
+    AND effective_date <= (v_instance.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY effective_date DESC, created_at DESC
   LIMIT 1;
 
   IF v_billing_policy IS NULL THEN
