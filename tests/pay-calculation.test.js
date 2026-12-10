@@ -144,9 +144,18 @@ describe('one lesson', () => {
     const result = counted(
       lesson('l1', 'dana', '2026-10-05T08:00:00Z'),
       [participant('p1', 'l1', 'no_show')],
-      { graceParticipantIds: new Set(['p1']) },
+      { waivedParticipantIds: new Set(['p1']) },
     );
     assert.equal(result.counted, false);
+  });
+
+  it('a waived lesson that took place still pays the instructor (stage 7, rule 6)', () => {
+    const result = counted(
+      lesson('l1', 'dana', '2026-10-05T08:00:00Z'),
+      [participant('p1', 'l1', 'attended')],
+      { waivedParticipantIds: new Set(['p1']) },
+    );
+    assert.equal(result.counted, true);
   });
 
   it('the lesson date is the farm\'s date, not the UTC date', () => {
@@ -196,6 +205,10 @@ function createFakeClient(tables) {
       gte(column, value) { filters.push((row) => String(row[column]) >= String(value)); return api; },
       lte(column, value) { filters.push((row) => String(row[column]) <= String(value)); return api; },
       lt(column, value) { filters.push((row) => String(row[column]) < String(value)); return api; },
+      not(column, operator, value) {
+        if (operator === 'is' && value === null) filters.push((row) => row[column] !== null && row[column] !== undefined);
+        return api;
+      },
       order() { return api; },
       range(from, to) { window = [from, to]; return api; },
       maybeSingle() {
@@ -220,7 +233,6 @@ function baseTables(extra = {}) {
     lesson_instances: [],
     lesson_participants: [],
     calendar_instance_corrections: [],
-    grace_cancellation_requests: [],
     Services: [{ id: 'riding', org_id: ORG, name: 'רכיבה', payment_model: 'fixed_rate' }],
     RateHistory: RATES,
     Settings: [],

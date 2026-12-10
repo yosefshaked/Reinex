@@ -22,6 +22,7 @@ import {
   getParticipantStatusLabel,
   groupPreviewImpacts,
   hasAttendanceMarkChanged,
+  resolveExcuseRequestField,
   absenceCompensationChoice,
   readStoredAttendanceMark,
   isCancellationStatus,
@@ -1017,9 +1018,10 @@ describe('hasAttendanceMarkChanged', () => {
   const storedAbsence = {
     id: 'p1',
     participant_status: 'no_show',
+    charge_waived_at: '2026-10-05T10:00:00Z',
     metadata: {
       notes: 'חולה',
-      workflow: { instructor_compensation: { decision: 'not_compensated' }, is_excused: true },
+      workflow: { instructor_compensation: { decision: 'not_compensated' } },
     },
   };
   const sameDraft = { status: 'no_show', notes: 'חולה', instructorCompensationDecision: 'not_compensated', isExcused: true };
@@ -1101,5 +1103,16 @@ describe('resolveEditClockChangeNotice', () => {
     const baseline = { date: '2026-10-25', time: '01:30' };
     assert.equal(resolveEditClockChangeNotice({ date: '2026-10-25', time: '01:30' }, baseline), null);
     assert.equal(resolveEditClockChangeNotice({ date: '', time: '' }, null), null);
+  });
+});
+
+describe('resolveExcuseRequestField', () => {
+  it('sends true to waive, false only to remove a stored waiver, and nothing otherwise', () => {
+    const waived = { charge_waived_at: '2026-10-05T10:00:00Z' };
+    assert.equal(resolveExcuseRequestField({}, true), true);
+    assert.equal(resolveExcuseRequestField(waived, true), true);
+    assert.equal(resolveExcuseRequestField(waived, false), false);
+    assert.equal(resolveExcuseRequestField({}, false), undefined);
+    assert.equal(resolveExcuseRequestField(null, undefined), undefined);
   });
 });

@@ -1,0 +1,441 @@
+{
+  "meta": {
+    "id": "charge-waiver",
+    "name": "Charge waiver — one fact on the participant",
+    "description": "The waiver (\"ביטול גבייה\", stage 7 S5, #57) through the real attendance endpoint: a no-show marked with is_excused is not charged, is_excused false removes the waiver and charges the lesson, waiving again reverses the charge, and moving the lesson to attended clears the waiver. The tester org bills only attended lessons, so the scenario adds a billing policy version that bills a no-show on 2099-01-01 only (reverted on 2099-01-02), creates its lesson that day, and cancels both future versions at the end (the cleanup workflow runs even when an earlier one fails).",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-10T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/dashboard"
+      ],
+      "api_endpoints": [
+        "GET /api/services",
+        "PUT /api/services",
+        "POST /api/instructors",
+        "POST /api/employee-rates",
+        "POST /api/students-list",
+        "POST /api/settings",
+        "DELETE /api/settings",
+        "POST /api/lesson-instances",
+        "POST /api/calendar-attendance"
+      ]
+    }
+  },
+  "config": {
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": true
+  },
+  "variables": {
+    "WAIVER_LESSON_START": "2099-01-01T08:00:00.000Z"
+  },
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        {
+          "id": "do-login",
+          "description": "Sign in with admin credentials",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-dashboard",
+          "description": "Confirm landing on dashboard",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/dashboard"
+        }
+      ]
+    },
+    {
+      "id": "api-setup-service",
+      "name": "API – Resolve service ID",
+      "description": "Fetches the first available service and ensures it has a default customer charge so attendance marking can create billing (same fixture as hmo-claiming).",
+      "steps": [
+        {
+          "id": "get-service",
+          "action": "apiCall",
+          "description": "Fetch the first available service",
+          "method": "GET",
+          "endpoint": "/api/services?org_id={{TEST_ORG_ID}}",
+          "store": "SERVICE_ID",
+          "storeField": "0.id"
+        },
+        {
+          "id": "ensure-service-price",
+          "action": "apiCall",
+          "description": "Give the selected service a price in force since the beginning through PUT /api/services (a price is a version from a date). Billing blocks lesson ledger creation when the service has no price on the lesson date, even for fully HMO-covered lessons.",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
+            "payment_model": "fixed_rate"
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-setup-instructor",
+      "name": "API – Create the instructor",
+      "steps": [
+        {
+          "id": "create-instructor-single",
+          "action": "apiCall",
+          "description": "Create the instructor for the single-participant lesson",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "דיאלוג יחיד",
+            "employee_id": "TEST-WVR-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "SINGLE_INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "set-single-instructor-rate-direct",
+          "action": "apiCall",
+          "description": "Direct Supabase INSERT of a capability for the service (ignore 409 if it exists)",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{SINGLE_INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "max_students": 1,
+            "availability_windows": [],
+            "metadata": {}
+          },
+          "ignoreStatus": [
+            409
+          ]
+        },
+        {
+          "id": "seed-single-instructor-lesson-rate",
+          "action": "apiCall",
+          "description": "The instructor's lesson rate for the service, from the start of employment. A lesson cannot be added for an instructor without a rate for its service on its date.",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{SINGLE_INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 10000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-setup-student",
+      "name": "API – Create the student",
+      "steps": [
+        {
+          "id": "create-waiver-student",
+          "action": "apiCall",
+          "description": "Create the student ('ביטול גבייה <run>')",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "ביטול",
+            "last_name": "גבייה {{RUN_NUMERIC_ID}}",
+            "identity_number": "994{{RUN_NUMERIC_ID}}",
+            "phone": "0501234514"
+          },
+          "store": "WAIVER_STUDENT_UUID",
+          "storeField": "id"
+        }
+      ]
+    },
+    {
+      "id": "api-setup-policy",
+      "name": "API – Bill a no-show on 2099-01-01 only",
+      "steps": [
+        {
+          "id": "policy-bill-no-show",
+          "action": "apiCall",
+          "description": "A billing policy version from 2099-01-01 that bills a no-show",
+          "method": "POST",
+          "endpoint": "/api/settings",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "settings": {
+              "billing_consumption_policy": {
+                "value": {
+                  "attended": true,
+                  "no_show": true,
+                  "cancelled_student": false,
+                  "cancelled_clinic": false
+                },
+                "effective_date": "2099-01-01"
+              }
+            }
+          }
+        },
+        {
+          "id": "policy-revert",
+          "action": "apiCall",
+          "description": "Back to the tester org's policy from 2099-01-02",
+          "method": "POST",
+          "endpoint": "/api/settings",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "settings": {
+              "billing_consumption_policy": {
+                "value": {
+                  "attended": true,
+                  "no_show": false,
+                  "cancelled_student": false,
+                  "cancelled_clinic": false
+                },
+                "effective_date": "2099-01-02"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-setup-lesson",
+      "name": "API – The lesson on 2099-01-01",
+      "steps": [
+        {
+          "id": "create-waiver-lesson",
+          "action": "apiCall",
+          "description": "Create the lesson",
+          "method": "POST",
+          "endpoint": "/api/lesson-instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "{{WAIVER_LESSON_START}}",
+            "duration_minutes": 45,
+            "instructor_employee_id": "{{SINGLE_INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "student_ids": [
+              "{{WAIVER_STUDENT_UUID}}"
+            ]
+          },
+          "store": "WAIVER_INSTANCE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "get-waiver-participant",
+          "action": "apiCall",
+          "description": "The lesson's participant",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?lesson_instance_id=eq.{{WAIVER_INSTANCE_ID}}&select=id",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "store": "WAIVER_PARTICIPANT_ID",
+          "storeField": "0.id"
+        }
+      ]
+    },
+    {
+      "id": "api-waiver-flow",
+      "name": "API – Waive, remove, waive again, mark attended",
+      "steps": [
+        {
+          "id": "mark-no-show-waived",
+          "action": "apiCall",
+          "description": "Mark a no-show with the waiver",
+          "method": "POST",
+          "endpoint": "/api/calendar-attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{WAIVER_INSTANCE_ID}}",
+            "participant_id": "{{WAIVER_PARTICIPANT_ID}}",
+            "participant_status": "no_show",
+            "is_excused": true,
+            "reason": "חולה"
+          }
+        },
+        {
+          "id": "assert-waiver-stored",
+          "action": "apiCall",
+          "description": "The waiver is stored on the participant, with its reason",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?id=eq.{{WAIVER_PARTICIPANT_ID}}&charge_waived_at=not.is.null&select=id,charge_waiver_reason",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "length": 1,
+            "0.charge_waiver_reason": "חולה"
+          }
+        },
+        {
+          "id": "assert-no-charge",
+          "action": "apiCall",
+          "description": "A waived no-show leaves no charge for the student",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/ledger_transactions?lesson_participant_id=eq.{{WAIVER_PARTICIPANT_ID}}&student_id=not.is.null&select=id,direction,amount&order=created_at",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "length": 0
+          }
+        },
+        {
+          "id": "remove-waiver",
+          "action": "apiCall",
+          "description": "Save the same no-show with is_excused false",
+          "method": "POST",
+          "endpoint": "/api/calendar-attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{WAIVER_INSTANCE_ID}}",
+            "participant_id": "{{WAIVER_PARTICIPANT_ID}}",
+            "participant_status": "no_show",
+            "is_excused": false
+          }
+        },
+        {
+          "id": "assert-waiver-removed",
+          "action": "apiCall",
+          "description": "The waiver is gone",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?id=eq.{{WAIVER_PARTICIPANT_ID}}&charge_waived_at=not.is.null&select=id,charge_waiver_reason",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "length": 0
+          }
+        },
+        {
+          "id": "assert-charged",
+          "action": "apiCall",
+          "description": "The no-show is charged the service price",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/ledger_transactions?lesson_participant_id=eq.{{WAIVER_PARTICIPANT_ID}}&student_id=not.is.null&select=id,direction,amount&order=created_at",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "length": 1,
+            "0.direction": "DEBIT",
+            "0.amount": 10000
+          }
+        },
+        {
+          "id": "waive-again",
+          "action": "apiCall",
+          "description": "Waive it again",
+          "method": "POST",
+          "endpoint": "/api/calendar-attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{WAIVER_INSTANCE_ID}}",
+            "participant_id": "{{WAIVER_PARTICIPANT_ID}}",
+            "participant_status": "no_show",
+            "is_excused": true
+          }
+        },
+        {
+          "id": "assert-charge-reversed",
+          "action": "apiCall",
+          "description": "The charge is reversed by one credit",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/ledger_transactions?lesson_participant_id=eq.{{WAIVER_PARTICIPANT_ID}}&student_id=not.is.null&direction=eq.CREDIT&select=id,direction,amount&order=created_at",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "length": 1,
+            "0.amount": 10000
+          }
+        },
+        {
+          "id": "mark-attended",
+          "action": "apiCall",
+          "description": "Mark the lesson attended (no is_excused field)",
+          "method": "POST",
+          "endpoint": "/api/calendar-attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{WAIVER_INSTANCE_ID}}",
+            "participant_id": "{{WAIVER_PARTICIPANT_ID}}",
+            "participant_status": "attended"
+          }
+        },
+        {
+          "id": "assert-attended-clears-waiver",
+          "action": "apiCall",
+          "description": "A waiver is only for an absence: attended clears it",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?id=eq.{{WAIVER_PARTICIPANT_ID}}&charge_waived_at=not.is.null&select=id,charge_waiver_reason",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "length": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-cleanup-policy",
+      "name": "API – Cancel the 2099 policy versions",
+      "steps": [
+        {
+          "id": "cancel-policy-revert",
+          "action": "apiCall",
+          "description": "Cancel the 2099-01-02 version",
+          "method": "DELETE",
+          "endpoint": "/api/settings",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "key": "billing_consumption_policy",
+            "effective_date": "2099-01-02"
+          },
+          "ignoreStatus": [
+            400,
+            404
+          ]
+        },
+        {
+          "id": "cancel-policy-bill-no-show",
+          "action": "apiCall",
+          "description": "Cancel the 2099-01-01 version",
+          "method": "DELETE",
+          "endpoint": "/api/settings",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "key": "billing_consumption_policy",
+            "effective_date": "2099-01-01"
+          },
+          "ignoreStatus": [
+            400,
+            404
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -260,8 +260,17 @@ export function readStoredAttendanceMark(participant) {
     status: String(participant?.participant_status || '').trim().toLowerCase() || 'scheduled',
     notes: typeof metadata.notes === 'string' ? metadata.notes : '',
     instructorCompensationDecision: String(workflow.instructor_compensation?.decision || '').trim().toLowerCase(),
-    isExcused: workflow.is_excused === true,
+    isExcused: Boolean(participant?.charge_waived_at),
   };
+}
+
+/**
+ * The is_excused field a save sends: true to waive the charge, false to remove a stored waiver, and
+ * nothing when there is no waiver to remove, so a save that does not touch the waiver leaves it.
+ */
+export function resolveExcuseRequestField(participant, isExcused) {
+  if (isExcused === true) return true;
+  return participant?.charge_waived_at ? false : undefined;
 }
 
 /**

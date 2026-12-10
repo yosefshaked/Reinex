@@ -363,6 +363,7 @@ async function loadParticipantContext(tenantClient, orgId, lessonParticipantId) 
       student_id,
       participant_status,
       metadata,
+      charge_waived_at,
       client_profile:client_profiles(
         id,
         first_name,
@@ -699,7 +700,28 @@ export function resolveHmoSplitAmounts({
   };
 }
 
-export function buildDesiredChargeDescriptors({
+/**
+ * The ledger entries a participant should have. A waiver ("ביטול גבייה",
+ * lesson_participants.charge_waived_at) frees the student: their entries are dropped, and the fund
+ * entries stay as they are, so the waiver never changes what is claimed (stage 7, #57). Removing the
+ * waiver brings the student's charge back on the next sync.
+ */
+export function buildDesiredChargeDescriptors(args) {
+  const result = buildChargeDescriptorsIgnoringWaiver(args);
+  if (!args?.participant?.charge_waived_at || !Array.isArray(result?.entries)) {
+    return result;
+  }
+  const entries = result.entries.filter((entry) => entry.accountType !== STUDENT_ACCOUNT_TYPE);
+  return {
+    ...result,
+    status: entries.length > 0 ? result.status : 'not_chargeable',
+    billingStatus: entries.length > 0 ? result.billingStatus : 'not_applicable',
+    billingReason: 'charge_waived',
+    entries,
+  };
+}
+
+function buildChargeDescriptorsIgnoringWaiver({
   participant,
   service,
   coverageDecision = null,

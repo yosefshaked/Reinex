@@ -52,6 +52,7 @@ import {
   getPreviewImpactClass,
   buildConflictLines,
   hasAttendanceMarkChanged,
+  resolveExcuseRequestField,
   absenceCompensationChoice,
   resolveEditClockChangeNotice,
 } from '../utils/lessonDialogModel.js';
@@ -424,10 +425,9 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         if (payload.instructorCompensationDecision) {
           body.instructor_compensation_decision = payload.instructorCompensationDecision;
         }
-        if (payload.isExcused === true) {
-          body.is_excused = true;
-          body.reason = payload.notes || null;
-        }
+        const retryExcuseField = resolveExcuseRequestField(latestParticipant, payload.isExcused);
+        if (retryExcuseField !== undefined) body.is_excused = retryExcuseField;
+        if (retryExcuseField === true) body.reason = payload.notes || null;
         const result = await authenticatedFetch('calendar/attendance', {
           method: 'POST',
           body,
@@ -688,10 +688,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       if (options.instructorCompensationDecision) {
         body.instructor_compensation_decision = options.instructorCompensationDecision;
       }
-      if (options.isExcused === true) {
-        body.is_excused = true;
-        body.reason = typeof notes === 'string' ? notes.trim() : null;
-      }
+      const storedParticipant = displayParticipants.find((entry) => entry.id === participantId);
+      const excuseField = resolveExcuseRequestField(storedParticipant, options.isExcused);
+      if (excuseField !== undefined) body.is_excused = excuseField;
+      if (excuseField === true) body.reason = typeof notes === 'string' ? notes.trim() : null;
       const result = await authenticatedFetch('calendar/attendance', {
         method: 'POST',
         body,
@@ -758,7 +758,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       status: nextStatus,
       notes: existingNotes,
       // Start from what is stored, so an untouched form compares as unchanged.
-      waiveFee: participant?.metadata?.workflow?.is_excused === true,
+      waiveFee: Boolean(participant?.charge_waived_at),
       instructorCompensationDecision:
         existingCompensationDecision === 'compensated' || existingCompensationDecision === 'not_compensated'
           ? existingCompensationDecision
@@ -999,7 +999,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           ...(options.instructorCompensationDecision
             ? { instructor_compensation_decision: options.instructorCompensationDecision }
             : {}),
-          ...(options.isExcused === true ? { is_excused: true } : {}),
+          ...(() => {
+            const excuseField = resolveExcuseRequestField(participant, options.isExcused);
+            return excuseField === undefined ? {} : { is_excused: excuseField };
+          })(),
         },
       });
       if (requestId !== latestPreviewRequestIdRef.current) {

@@ -21,7 +21,7 @@ import {
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import {
-  loadGraceCancellationParticipantIds,
+  loadWaivedParticipantIds,
   loadFinancePolicies,
 } from '../_shared/employee-finance.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
@@ -101,79 +101,6 @@ function getBillingPreviewBlockMessage(billingReason) {
         ? `לא ניתן לחשב את החיוב כרגע (${billingReason}).`
         : 'לא ניתן לחשב את החיוב כרגע.';
   }
-}
-
-async function recordGraceCancellationRequest(client, orgId, {
-  participantId,
-  userId,
-  reason,
-} = {}) {
-  const payload = {
-    lesson_participant_id: participantId,
-    created_by: userId,
-    reason: reason || null,
-    status: 'manually_excused',
-  };
-
-  const { error: upsertError } = await withOrgScope(client, 'grace_cancellation_requests', orgId)
-    .upsert(payload, { onConflict: 'org_id,lesson_participant_id' });
-
-  if (!upsertError) {
-    return null;
-  }
-
-  // Some tenant databases may be missing the unique index required by ON CONFLICT.
-  // Fallback to a manual select/update-or-insert flow in that case.
-  if (upsertError.code !== '42P10') {
-    return upsertError;
-  }
-
-  const { data: existingRows, error: existingError } = await withOrgScope(client, 'grace_cancellation_requests', orgId)
-    .select('id')
-    .eq('lesson_participant_id', participantId)
-    .order('created_at', { ascending: false })
-    .limit(1);
-
-  if (existingError) {
-    return existingError;
-  }
-
-  const existingRequestId = Array.isArray(existingRows) && existingRows.length > 0
-    ? existingRows[0]?.id
-    : null;
-
-  if (existingRequestId) {
-    const { error: updateError } = await withOrgScope(client, 'grace_cancellation_requests', orgId)
-      .update({
-        created_by: userId,
-        reason: reason || null,
-        status: 'manually_excused',
-      })
-      .eq('id', existingRequestId);
-
-    return updateError || null;
-  }
-
-  const { error: insertError } = await withOrgScope(client, 'grace_cancellation_requests', orgId)
-    .insert(payload);
-
-  if (!insertError) {
-    return null;
-  }
-
-  if (insertError.code === '23505') {
-    const { error: retryUpdateError } = await withOrgScope(client, 'grace_cancellation_requests', orgId)
-      .update({
-        created_by: userId,
-        reason: reason || null,
-        status: 'manually_excused',
-      })
-      .eq('lesson_participant_id', participantId);
-
-    return retryUpdateError || null;
-  }
-
-  return insertError;
 }
 
 function buildParticipantWorkflowDecisionState(
@@ -277,12 +204,27 @@ async function getAttendanceStatusRequirements(client, orgId, participantStatus,
   };
 }
 
+const WAIVABLE_PARTICIPANT_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
+
+/**
+ * The waiver a participant has after a save. Only an absence can be waived today: true sets it,
+ * false clears it, a missing field keeps it, and a move to attended or scheduled clears it, so a
+ * waiver the screen no longer shows can never free a lesson.
+ */
+function resolveWaiverAfterSave(currentWaivedAt, targetStatus, excuseField) {
+  if (!WAIVABLE_PARTICIPANT_STATUSES.has(targetStatus)) return null;
+  if (excuseField === true) return currentWaivedAt || new Date().toISOString();
+  if (excuseField === false) return null;
+  return currentWaivedAt || null;
+}
+
 function projectParticipantsForStatusChange(
   participants,
   participantId,
   targetStatus,
   requestedInstructorCompensationDecision,
   statusRequirements = null,
+  excuseField = undefined,
 ) {
   const resolvedParticipants = Array.isArray(participants) ? participants : [];
   const resolvedTargetStatus = String(targetStatus || '').trim().toLowerCase();
@@ -306,6 +248,7 @@ function projectParticipantsForStatusChange(
       ...row,
       participant_status: resolvedTargetStatus,
       metadata: mergeParticipantWorkflowMetadata(currentMetadata, workflowPatch),
+      charge_waived_at: resolveWaiverAfterSave(row?.charge_waived_at || null, resolvedTargetStatus, excuseField),
     };
   });
 }
@@ -522,6 +465,12 @@ async function buildRestorePreview(client, orgId, body) {
   });
 }
 
+function readExcuseField(body) {
+  if (Object.prototype.hasOwnProperty.call(body || {}, 'is_excused')) return body.is_excused === true ? true : (body.is_excused === false ? false : undefined);
+  if (Object.prototype.hasOwnProperty.call(body || {}, 'isExcused')) return body.isExcused === true ? true : (body.isExcused === false ? false : undefined);
+  return undefined;
+}
+
 async function buildParticipantStatusPreview(client, orgId, body, {
   targetStatus,
   requestedInstructorCompensationDecision = 'unknown',
@@ -556,7 +505,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
       .eq('id', body.instance_id)
       .maybeSingle(),
     withOrgScope(client, 'lesson_participants', orgId)
-      .select('id, student_id, client_profile_id, participant_status, lesson_instance_id, metadata')
+      .select('id, student_id, client_profile_id, participant_status, lesson_instance_id, metadata, charge_waived_at')
       .eq('lesson_instance_id', body.instance_id),
     withOrgScope(client, 'ledger_transactions', orgId)
       .select('id, student_id, client_profile_id, hmo_provider_id, direction, amount, lesson_participant_id, reverses_transaction_id, source_type, metadata')
@@ -576,7 +525,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
   if (!instanceDetail) return null;
 
   const currentParticipants = allParticipants || [];
-  const graceParticipantIds = await loadGraceCancellationParticipantIds(
+  const waivedParticipantIds = await loadWaivedParticipantIds(
     client,
     orgId,
     currentParticipants.map((row) => row.id).filter(Boolean),
@@ -587,6 +536,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     resolvedTargetStatus,
     requestedInstructorCompensationDecision,
     statusRequirements,
+    readExcuseField(body),
   );
 
   const projectedInstanceStatus = deriveAggregateInstanceStatus(projectedParticipants, instance.status);
@@ -649,7 +599,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     instance: instanceDetail,
     participants,
     policies,
-    graceParticipantIds,
+    waivedParticipantIds,
     rateRows,
     servicePaymentModel: serviceRow?.payment_model,
     now,
@@ -1074,7 +1024,10 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
   let transitionAuditPreview = null;
   let requestedInstructorCompensationDecision = 'unknown';
   let statusRequirements = null;
-  const requestedGraceExcuse = body?.is_excused === true || body?.isExcused === true;
+  // The waiver ("ביטול גבייה") is one fact on the participant (charge_waived_*, migration 0012).
+  // true sets it, false clears it, and a request without the field leaves it as it is.
+  const excuseField = readExcuseField(body);
+  const requestedGraceExcuse = excuseField === true;
   const graceReason = typeof body?.reason === 'string'
     ? body.reason.trim()
     : (typeof body?.grace_reason === 'string' ? body.grace_reason.trim() : '');
@@ -1200,31 +1153,14 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
           reason: 'grace_excused',
         },
       });
-      participantUpdate.metadata.workflow = {
-        ...(participantUpdate.metadata.workflow || {}),
-        is_excused: true,
-        grace_reason: graceReason || null,
-        grace_decided_at: new Date().toISOString(),
-        grace_decided_by: userId,
-      };
-    }
-  }
-
-  if (requestedGraceExcuse) {
-    const graceUpsertError = await recordGraceCancellationRequest(client, orgId, {
-      participantId: body.participant_id,
-      userId,
-      reason: graceReason,
-    });
-
-    if (graceUpsertError) {
-      context.log?.error?.('calendar/attendance failed to upsert grace cancellation request', {
-        message: graceUpsertError.message,
-        code: graceUpsertError.code,
-        participantId: body.participant_id,
-        instanceId: body.instance_id,
-      });
-      return respondTracked(context, 500, { message: 'failed_to_record_grace_cancellation' }, undefined, { error: graceUpsertError });
+      participantUpdate.charge_waived_at = new Date().toISOString();
+      participantUpdate.charge_waiver_reason = graceReason || null;
+      participantUpdate.charge_waived_by = userId || null;
+    } else if (!resolveWaiverAfterSave(participant?.charge_waived_at || null, participantStatus, excuseField)
+      && participant?.charge_waived_at) {
+      participantUpdate.charge_waived_at = null;
+      participantUpdate.charge_waiver_reason = null;
+      participantUpdate.charge_waived_by = null;
     }
   }
 

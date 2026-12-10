@@ -1682,6 +1682,12 @@ CREATE TABLE IF NOT EXISTS public.lesson_participants (
   version int NOT NULL DEFAULT 1,
   updated_by uuid NULL,
   metadata jsonb NULL,
+  -- The waiver ("ביטול גבייה", stage 7): the one fact that frees the student from this lesson's
+  -- charge, read by billing and pay. Pay skips a waived non-attendance (an excused absence, PD4);
+  -- a waived lesson that took place still pays the instructor. It does not change the fund side.
+  charge_waived_at timestamptz NULL,
+  charge_waiver_reason text NULL,
+  charge_waived_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
   CONSTRAINT lesson_participants_lesson_instance_id_fkey FOREIGN KEY (lesson_instance_id) REFERENCES public.lesson_instances(id),
   CONSTRAINT lesson_participants_client_profile_id_fkey FOREIGN KEY (client_profile_id) REFERENCES public.client_profiles(id),
   CONSTRAINT lesson_participants_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
@@ -1697,6 +1703,11 @@ BEGIN
 EXCEPTION
   WHEN others THEN NULL;
 END $$;
+
+ALTER TABLE public.lesson_participants
+  ADD COLUMN IF NOT EXISTS charge_waived_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS charge_waiver_reason text NULL,
+  ADD COLUMN IF NOT EXISTS charge_waived_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS lesson_participants_instance_client_profile_uidx
   ON public.lesson_participants (org_id, lesson_instance_id, client_profile_id);
@@ -4022,8 +4033,8 @@ END $$;
 -- authorization, and a client's dated status and personal price (client_settings_history). Only the
 -- triggers below write it, in the same transaction as the change, so no write path can skip it.
 -- audit_log is not used for this: it is a best-effort user-action log with retention.
---   * lesson_participants: an UPDATE that changes participant_status, and a DELETE (an insert is a
---     scheduled lesson, which carries no money until its status changes).
+--   * lesson_participants: an UPDATE that changes the status, the lesson, the student or the waiver,
+--     and a DELETE (an insert is a scheduled lesson, which carries no money until its status changes).
 --   * hmo_authorizations and client_settings_history: every INSERT and DELETE, and an UPDATE that
 --     changes a money field.
 -- old_values / new_values hold only the tracked fields. source_id is the changed row's id and stays
@@ -4132,7 +4143,9 @@ $$;
 CREATE OR REPLACE TRIGGER trg_lesson_participants_money_change
   AFTER UPDATE OR DELETE ON public.lesson_participants
   FOR EACH ROW
-  EXECUTE FUNCTION public.record_money_change('participant_status', 'lesson_instance_id', 'student_id');
+  EXECUTE FUNCTION public.record_money_change(
+    'participant_status', 'lesson_instance_id', 'student_id', 'charge_waived_at', 'charge_waiver_reason'
+  );
 
 CREATE OR REPLACE TRIGGER trg_hmo_authorizations_money_change
   AFTER INSERT OR UPDATE OR DELETE ON public.hmo_authorizations

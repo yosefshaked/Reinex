@@ -15,7 +15,7 @@ import {
   fetchApprovedLeaveDays,
   fetchAttendanceRecords,
   listFinanceCorrections,
-  loadGraceCancellationParticipantIds,
+  loadWaivedParticipantIds,
   resolveEmployeeRecord,
   validateInstructorRateForLesson,
 } from '../api/_shared/employee-finance.js';
@@ -73,6 +73,10 @@ function createFakeClient(tables) {
       delete() { pendingWrite = { op: 'delete', table }; writes.push(pendingWrite); return api; },
       eq(column, value) { filters.push((row) => row[column] === value); return api; },
       neq(column, value) { filters.push((row) => row[column] !== value); return api; },
+      not(column, operator, value) {
+        if (operator === 'is' && value === null) filters.push((row) => row[column] !== null && row[column] !== undefined);
+        return api;
+      },
       in(column, values) { filters.push((row) => values.includes(row[column])); return api; },
       is(column, value) { filters.push((row) => (row[column] ?? null) === value); return api; },
       gt(column, value) { filters.push((row) => String(row[column]) > String(value)); return api; },
@@ -129,14 +133,11 @@ function twoOrgTables(extra = {}) {
     finance_corrections: [
       { id: 'bonus-b', org_id: ORG_B, employee_id: EMP_B, correction_type: 'bonus', amount: 50000, effective_date: '2026-10-10' },
     ],
-    grace_cancellation_requests: [
-      { id: 'grace-b', org_id: ORG_B, lesson_participant_id: PARTICIPANT_B },
-    ],
     lesson_instances: [
       { id: LESSON_B, org_id: ORG_B, instructor_employee_id: EMP_B, service_id: 'riding-b', datetime_start: '2026-10-07T08:00:00Z', duration_minutes: 60, status: 'scheduled', version: 1 },
     ],
     lesson_participants: [
-      { id: PARTICIPANT_B, org_id: ORG_B, lesson_instance_id: LESSON_B, student_id: 'student-b', participant_status: 'attended', version: 1 },
+      { id: PARTICIPANT_B, org_id: ORG_B, lesson_instance_id: LESSON_B, student_id: 'student-b', participant_status: 'attended', version: 1, charge_waived_at: '2026-10-07T10:00:00Z' },
     ],
     instance_locks: [],
     participant_locks: [],
@@ -171,19 +172,19 @@ describe('employee pay and leave helpers read one organisation', () => {
     assert.equal(result.employee.annual_leave_days, 12);
   });
 
-  it('attendance, leave, bonuses and grace requests of org B are not returned to org A', async () => {
+  it('attendance, leave, bonuses and waivers of org B are not returned to org A', async () => {
     const client = createFakeClient(twoOrgTables());
     const range = { employeeId: EMP_B, startDate: '2026-10-01', endDate: '2026-10-31' };
     assert.deepEqual(await fetchAttendanceRecords(client, ORG_A, range), []);
     assert.deepEqual(await fetchApprovedLeaveDays(client, ORG_A, range), []);
     assert.deepEqual(await listFinanceCorrections(client, ORG_A, { employeeId: EMP_B }), []);
-    assert.equal((await loadGraceCancellationParticipantIds(client, ORG_A, [PARTICIPANT_B])).size, 0);
+    assert.equal((await loadWaivedParticipantIds(client, ORG_A, [PARTICIPANT_B])).size, 0);
 
     // The same reads in org B do find them, so the empty answers above are the org filter.
     assert.equal((await fetchAttendanceRecords(client, ORG_B, range)).length, 1);
     assert.equal((await fetchApprovedLeaveDays(client, ORG_B, range)).length, 1);
     assert.equal((await listFinanceCorrections(client, ORG_B, { employeeId: EMP_B })).length, 1);
-    assert.equal((await loadGraceCancellationParticipantIds(client, ORG_B, [PARTICIPANT_B])).size, 1);
+    assert.equal((await loadWaivedParticipantIds(client, ORG_B, [PARTICIPANT_B])).size, 1);
   });
 
   it('conflict checks in org A see nothing of org B (no 409 that reveals B\'s leave or lessons)', async () => {
@@ -233,7 +234,7 @@ describe('employee pay and leave helpers read one organisation', () => {
     await assert.rejects(fetchAttendanceRecords(client, undefined, { employeeId: EMP_B, startDate: '2026-10-01', endDate: '2026-10-31' }));
     await assert.rejects(fetchApprovedLeaveDays(client, null, { employeeId: EMP_B, startDate: '2026-10-01', endDate: '2026-10-31' }));
     await assert.rejects(listFinanceCorrections(client, '', {}));
-    await assert.rejects(loadGraceCancellationParticipantIds(client, '', [PARTICIPANT_B]));
+    await assert.rejects(loadWaivedParticipantIds(client, '', [PARTICIPANT_B]));
   });
 });
 

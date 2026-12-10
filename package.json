@@ -38,7 +38,8 @@
     "test:dated-billing-integration": "node --test tests/integration/dated-billing.test.js",
     "test:validator": "node scripts/test-validator.js",
     "preview": "vite preview",
-    "test:money-history-integration": "node --test tests/integration/money-change-history.test.js"
+    "test:money-history-integration": "node --test tests/integration/money-change-history.test.js",
+    "test:charge-waiver-integration": "node --test tests/integration/charge-waiver.test.js"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

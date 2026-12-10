@@ -1,5 +1,5 @@
 /* eslint-env node */
-import { loadGraceCancellationParticipantIds, loadFinancePolicies } from './employee-finance.js';
+import { loadWaivedParticipantIds, loadFinancePolicies } from './employee-finance.js';
 import { resolveCountedLesson } from './pay-calculation.js';
 import { normalizeEntityVersion } from './calendar-editing.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
@@ -330,7 +330,7 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
     currentInstance.service_id,
     effectiveInstance.service_id,
   ], { onDate: effectiveInstance.datetime_start });
-  const graceParticipantIds = await loadGraceCancellationParticipantIds(
+  const waivedParticipantIds = await loadWaivedParticipantIds(
     tenantClient,
     orgId,
     currentParticipants.map((participant) => participant.id).filter(Boolean),
@@ -343,7 +343,7 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
     instance,
     participants,
     policies,
-    graceParticipantIds,
+    waivedParticipantIds,
     rateRows,
     servicePaymentModel: serviceMap.get(instance.service_id)?.payment_model,
     now,

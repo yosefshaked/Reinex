@@ -466,6 +466,42 @@ describe('buildDesiredChargeDescriptors', () => {
     assert.equal(result.entries[0].hmoAuthorizationId, null);
   });
 
+  it('a waiver frees the student and keeps the fund entry (#57)', () => {
+    const coverageDecision = {
+      status: 'covered',
+      reason: 'authorization_applies',
+      authorization_id: 'auth-1',
+      authorization: makeAuthorization(),
+      covered_customer_charge_amount: 3000,
+      covered_insurer_claim_amount: 2000,
+    };
+    const waived = buildDesiredChargeDescriptors({
+      participant: makeParticipant({ charge_waived_at: '2026-04-01T10:00:00Z' }),
+      service: makeService({ default_customer_charge_amount: 5000 }),
+      coverageDecision,
+      policies: basePolicies,
+    });
+    assert.equal(waived.billingReason, 'charge_waived');
+    assert.deepEqual(waived.entries.map((entry) => entry.accountType), ['hmo_provider']);
+
+    const privateWaived = buildDesiredChargeDescriptors({
+      participant: makeParticipant({ charge_waived_at: '2026-04-01T10:00:00Z' }),
+      service: makeService({ default_customer_charge_amount: 5000 }),
+      policies: basePolicies,
+    });
+    assert.equal(privateWaived.entries.length, 0);
+    assert.equal(privateWaived.billingStatus, 'not_applicable');
+
+    // Removing the waiver brings the charge back.
+    const restored = buildDesiredChargeDescriptors({
+      participant: makeParticipant({ charge_waived_at: null }),
+      service: makeService({ default_customer_charge_amount: 5000 }),
+      policies: basePolicies,
+    });
+    assert.equal(restored.entries.length, 1);
+    assert.equal(restored.entries[0].amount, 5000);
+  });
+
   it('HMO split — copay floored at zero when contracted_rate >= service_rate', () => {
     const result = buildDesiredChargeDescriptors({
       participant: makeParticipant(),

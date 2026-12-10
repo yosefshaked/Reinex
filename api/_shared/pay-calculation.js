@@ -38,7 +38,7 @@ import {
   legalLeaveHistoryStart,
   listFinanceCorrections,
   loadFinancePolicies,
-  loadGraceCancellationParticipantIds,
+  loadWaivedParticipantIds,
   loadLeavePayMethodVersions,
   priceAttendanceRecords,
   resolveCompensationEligibleParticipants,
@@ -151,7 +151,7 @@ export function resolveCountedLesson({
   instance,
   participants = [],
   policies = null,
-  graceParticipantIds = new Set(),
+  waivedParticipantIds = new Set(),
   rateRows = [],
   servicePaymentModel = 'fixed_rate',
   now = new Date(),
@@ -162,7 +162,7 @@ export function resolveCountedLesson({
   // The earnings policy in force on the lesson's own date, not today's.
   const lessonPolicies = financePoliciesOnDate(policies, lessonDate);
   const paidParticipants = employeeId
-    ? resolveCompensationEligibleParticipants(participantsForPay, lessonPolicies, graceParticipantIds)
+    ? resolveCompensationEligibleParticipants(participantsForPay, lessonPolicies, waivedParticipantIds)
     : [];
   const markedPaidParticipants = paidParticipants.filter((participant) => !unmarkedIds.has(participant?.id));
   const counted = paidParticipants.length > 0;
@@ -331,9 +331,9 @@ export async function loadCountedLessons(client, orgId, {
   ));
 
   const participantIds = effectiveLessons.flatMap((lesson) => lesson.participants.map((row) => row?.id)).filter(Boolean);
-  const graceParticipantIds = new Set();
+  const waivedParticipantIds = new Set();
   for (const idChunk of chunkArray(participantIds, ID_CHUNK_SIZE)) {
-    for (const id of await loadGraceCancellationParticipantIds(client, orgId, idChunk)) graceParticipantIds.add(id);
+    for (const id of await loadWaivedParticipantIds(client, orgId, idChunk)) waivedParticipantIds.add(id);
   }
 
   const serviceIds = Array.from(new Set(effectiveLessons.map((lesson) => lesson.instance.service_id).filter(Boolean)));
@@ -353,7 +353,7 @@ export async function loadCountedLessons(client, orgId, {
           instance: lesson.instance,
           participants: lesson.participants,
           policies: resolvedPolicies,
-          graceParticipantIds,
+          waivedParticipantIds,
           rateRows: resolvedRateRows,
           servicePaymentModel: service?.payment_model,
           now,

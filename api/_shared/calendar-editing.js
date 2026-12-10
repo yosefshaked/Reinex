@@ -107,7 +107,7 @@ export async function fetchLessonMutationState(tenantClient, orgId, options) {
 
   if (participantId) {
     const { data: participant, error } = await withOrgScope(tenantClient, 'lesson_participants', scopedOrgId)
-      .select('id, lesson_instance_id, client_profile_id, student_id, participant_status, version, locked_at, updated_by, metadata')
+      .select('id, lesson_instance_id, client_profile_id, student_id, participant_status, version, locked_at, updated_by, metadata, charge_waived_at')
       .eq('id', participantId)
       .maybeSingle();
 

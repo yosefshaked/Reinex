@@ -537,6 +537,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
         attendance_confirmed_at,
         documented_at,
         metadata,
+        charge_waived_at,
         student:students(
           id,
           client_profile_id,

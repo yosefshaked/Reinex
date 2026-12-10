@@ -468,31 +468,43 @@ export function normalizeServicePaymentModel(value) {
   return SERVICE_PAYMENT_MODELS.has(normalized) ? normalized : 'fixed_rate';
 }
 
-export async function loadGraceCancellationParticipantIds(tenantClient, orgId, participantIds = []) {
-  const scopedOrgId = requireOrgId(orgId, 'loadGraceCancellationParticipantIds');
+/**
+ * The participants whose charge is waived (`lesson_participants.charge_waived_at`, the one waiver
+ * fact). Read by id, because a corrected lesson's participants come from its correction snapshot.
+ */
+export async function loadWaivedParticipantIds(tenantClient, orgId, participantIds = []) {
+  const scopedOrgId = requireOrgId(orgId, 'loadWaivedParticipantIds');
   const ids = Array.from(new Set((participantIds || []).map((participantId) => normalizeString(participantId)).filter(Boolean)));
   if (ids.length === 0) {
     return new Set();
   }
 
-  const { data: graceRows, error: graceRowsError } = await withOrgScope(tenantClient, 'grace_cancellation_requests', scopedOrgId)
-    .select('lesson_participant_id')
-    .in('lesson_participant_id', ids);
+  const { data: waivedRows, error: waivedRowsError } = await withOrgScope(tenantClient, 'lesson_participants', scopedOrgId)
+    .select('id')
+    .in('id', ids)
+    .not('charge_waived_at', 'is', null);
 
-  if (graceRowsError && graceRowsError.code !== '42P01') {
-    throw graceRowsError;
+  if (waivedRowsError) {
+    throw waivedRowsError;
   }
 
-  return new Set((graceRows || [])
-    .map((row) => normalizeString(row?.lesson_participant_id))
+  return new Set((waivedRows || [])
+    .map((row) => normalizeString(row?.id))
     .filter(Boolean));
 }
 
-export function resolveCompensationEligibleParticipants(participants = [], policies = null, graceParticipantIds = new Set()) {
-  return (participants || []).filter((participant) => (
-    !graceParticipantIds.has(normalizeString(participant?.id))
-    && shouldParticipantTriggerInstructorCompensation(participant, policies)
-  ));
+const EXCUSABLE_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
+
+/**
+ * The participants that pay their instructor. A waived non-attendance is an excused absence and pays
+ * nothing (PD4, PD20); a waived lesson that took place still pays (stage 7, rule 6).
+ */
+export function resolveCompensationEligibleParticipants(participants = [], policies = null, waivedParticipantIds = new Set()) {
+  return (participants || []).filter((participant) => {
+    const excused = waivedParticipantIds.has(normalizeString(participant?.id))
+      && EXCUSABLE_STATUSES.has(normalizeString(participant?.participant_status).toLowerCase());
+    return !excused && shouldParticipantTriggerInstructorCompensation(participant, policies);
+  });
 }
 
 export function resolveLessonInstructorPayout({

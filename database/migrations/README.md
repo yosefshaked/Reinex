@@ -67,3 +67,7 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
 - `0011_copay_only_policy.sql` - the HMO non-attendance billing policy value `hmo_coverage` becomes
   `copay_only` in every stored version (a no-show of a covered student pays only the copay, and
   nothing is claimed from the fund).
+- `0012_participant_charge_waiver.sql` - the waiver ("ביטול גבייה") becomes the columns
+  `charge_waived_at`, `charge_waiver_reason` and `charge_waived_by` on `lesson_participants`; each
+  participant's row in `grace_cancellation_requests` is copied into them. Nothing writes
+  `grace_cancellation_requests` any more; stage 7 S8 removes it.
