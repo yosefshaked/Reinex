@@ -159,6 +159,7 @@ Each subtask is one commit, and the tests run before the next one starts.
 ### S5: one live charge engine, run beside the ledger
 - [ ] A single function decides a participant's charge from the facts: the policy and price on the lesson date, the waiver, unmarked-as-attended, and HMO coverage in a fixed order (marked attended first, a submitted line keeps its slot).
 - [ ] It runs as an RPC per student, per org overview and per period, with no URL id lists.
+- [ ] The HMO track copay, claim and post-coverage amounts are dated (owner decision 2026-12-10, "Open questions"): the track price on the lesson date unless the authorization has its own amount; existing authorizations keep theirs.
 - [ ] `insurance_submissions` is added here, with the authorization it was submitted against, so a submitted line keeps its slot. Concurrent submissions on the last slot are serialised in the RPC.
 - [ ] A comparison against today's ledger on the QA data; every difference is explained before S6.
 
@@ -195,7 +196,7 @@ Each subtask is one commit, and the tests run before the next one starts.
 
 ## Open questions
 - **Decided in S3 (owner, 2026-12-09):** the dated service price is a dedicated table, `service_price_history`; the customer price is the key `price` in `client_settings_history`.
-- **The HMO track copay and claim amount (`hmo_provider_tracks`) are not dated.** Open: should they be?
+- **Decided (owner, 2026-12-10): the HMO track amounts become dated, built in S5.** Today they are only defaults copied into an authorization when it is created, so a tariff change never reaches an open authorization. In S5 it follows the price model: the track price on the lesson date is the default (as the service price), and an amount set on the authorization itself overrides it (as the personal price). Existing authorizations keep the amounts copied into them, so no existing charge changes.
 
 ## Verification
 - **After each subtask,** run the checks in the AGENTS.md table: `lint:sql`, `lint:upsert-conflicts`, `lint:api`, `lint:error-tracking:strict`, `lint`, `test:finance-calendar` and `build`.
@@ -208,4 +209,4 @@ Each subtask is one commit, and the tests run before the next one starts.
 - 2026-12-08: S0 written; the new Node tests fail on the missing modules, and `test:billing-scale` fails on the isolated stack with "URI too long" and 200 of 250 students.
 - 2026-12-08: S2 done: the dated client status, migration 0008. The tester scenario passed against a Functions host of this checkout; the shared tester database got 0007, 0008 and the snapshot, and `client_profiles.is_active` was added back there only, so other local checkouts that still write it keep working.
 - 2026-12-08: Codex reviewed the plan. Added: the payment-reversal distinction, the wallet keyed by client profile, the authorization on a submission (moved to S5), opening rows for inactive profiles, payment status per provider and month, and suspension that keeps the student in the template.
-- 2026-12-10: S3 done: dated billing policies (migration 0009; the resync removed; a saved `hmo_coverage` policy was ignored before and is now read) and dated prices (migration 0010). Both migrations and the snapshot ran twice on the isolated stack; `test:dated-billing-integration` 5/5. The backup had failed for every org since S2, because `client_settings_history` was missing from its table list; fixed.
+- 2026-12-10: S3 done: dated billing policies (migration 0009; the resync removed; a saved `hmo_coverage` policy was ignored before and is now read) and dated prices (migration 0010). Both migrations and the snapshot ran twice on the isolated stack; `test:dated-billing-integration` 5/5. The backup had failed for every org since S2, because `client_settings_history` was missing from its table list; fixed. The price after an authorization is used up no longer falls back to the track's amount today (`tests/hmo-post-coverage.test.js`).

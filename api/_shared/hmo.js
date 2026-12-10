@@ -407,9 +407,9 @@ export async function resolveLessonCoverageDecision(tenantClient, {
   if (remainingAuthorizedLessons <= 0) {
     const postCoveragePolicy = normalizePostCoveragePolicy(authorization?.post_coverage_policy, '');
     const requiresExplicitPostCoverageAmount = postCoveragePolicy === 'explicit_customer_charge';
-    const explicitPostCoverageAmount = authorization?.post_coverage_customer_charge_amount == null
-      ? authorization?.provider_track?.default_post_coverage_customer_charge_amount ?? null
-      : authorization.post_coverage_customer_charge_amount;
+    // Only the authorization's own amount: the track holds defaults for a new authorization, and its
+    // value today must not price a past lesson.
+    const explicitPostCoverageAmount = authorization?.post_coverage_customer_charge_amount ?? null;
     if (!postCoveragePolicy || (requiresExplicitPostCoverageAmount && explicitPostCoverageAmount == null)) {
       return {
         status: 'blocked',
