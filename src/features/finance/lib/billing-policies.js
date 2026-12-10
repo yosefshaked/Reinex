@@ -33,7 +33,7 @@ export const DEFAULT_INSTRUCTOR_EARNINGS_POLICY = Object.freeze({
   cancelled_clinic: false,
 });
 
-export const HMO_NON_ATTENDANCE_POLICIES = Object.freeze(['student_private_rate', 'hmo_coverage']);
+export const HMO_NON_ATTENDANCE_POLICIES = Object.freeze(['student_private_rate', 'copay_only']);
 export const DEFAULT_HMO_NON_ATTENDANCE_POLICY = 'student_private_rate';
 
 const DEFAULTS = Object.freeze({
@@ -93,5 +93,5 @@ export function describeOutcomePolicyVersion(version, labels, { yes, none }) {
 
 export const HMO_NON_ATTENDANCE_LABELS = Object.freeze({
   student_private_rate: 'חיוב פרטי לתלמיד',
-  hmo_coverage: 'לפי פיצול גורם מממן',
+  copay_only: 'השתתפות עצמית בלבד',
 });

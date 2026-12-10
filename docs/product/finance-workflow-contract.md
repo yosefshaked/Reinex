@@ -83,7 +83,7 @@ Source: `api/_shared/BillingLedgerService.js`
 	- reason is `covered_hmo_charge`
 - Billable non-attendance statuses (`no_show`, `cancelled_student`, `cancelled_clinic`) use org setting `hmo_non_attendance_billing_policy`, the version in force on the lesson's date (like `billing_consumption_policy`, a change applies from its effective date and never re-prices earlier lessons):
 	- `student_private_rate` (default): if coverage is still active, charge the student the service list price and do not create an HMO receivable or consume HMO entitlement
-	- `hmo_coverage`: preserve the normal covered HMO split pricing for those statuses
+	- `copay_only`: the student pays only the authorization's copay; nothing is claimed from the fund and no authorization slot is used (replaced `hmo_coverage` in stage 7, migration 0011)
 - `post_coverage`:
 	- applies only when a matching active in-range authorization has no remaining entitlement
 	- `post_coverage_policy = service_default` charges the service list price on `student`

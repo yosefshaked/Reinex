@@ -157,7 +157,9 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [x] A test fails if a write path bypasses the history: `tests/money-change-history.test.js` checks each trigger and fails on an unclassified HMO authorization column; `tests/integration/money-change-history.test.js` writes through a direct update, the lesson-completion RPC, a delete, `set_client_profile_status` and the price helper, and checks a no-change write leaves nothing.
 
 ### S5: one live charge engine, run beside the ledger
-- [ ] The waiver fact on the participant, tracked by the money change history trigger (add its column to `trg_lesson_participants_money_change`).
+- [x] The charge engine as pure functions, `api/_shared/billing-calculation.js`; `tests/billing-calculation.test.js` passes (30 tests: the S0 rules and the edges) and is in `test:finance-calendar`. The S0 fixtures were aligned with S3: the policies object is the real one, and the personal price is per client, as stored in `client_settings_history`.
+- [x] `hmo_coverage` is replaced by `copay_only` in every reader (settings, Financials, the ledger, the preview) and in the stored versions (migration 0011).
+- [ ] The waiver fact on the participant, tracked by the money change history trigger (add its column to `trg_lesson_participants_money_change`). Pay: a waiver of a lesson that took place leaves the instructor's pay unchanged (rule 6); a waiver of a non-attendance stays an excused absence, which pays nothing (PD4, PD20). Both decisions hold as they are.
 - [ ] A single function decides a participant's charge from the facts: the policy and price on the lesson date, the waiver, unmarked-as-attended, and HMO coverage in a fixed order (marked attended first, a submitted line keeps its slot).
 - [ ] It runs as an RPC per student, per org overview and per period, with no URL id lists.
 - [ ] The HMO track copay, claim and post-coverage amounts are dated (owner decision 2026-12-10, "Open questions"): the track price on the lesson date unless the authorization has its own amount.

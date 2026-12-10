@@ -167,7 +167,7 @@ describe('dated billing policies (local stack)', () => {
     }, '2027-01-01');
     await savePolicies(org, {
       billing_consumption_policy: CHARGE_NO_SHOW,
-      hmo_non_attendance_billing_policy: 'hmo_coverage',
+      hmo_non_attendance_billing_policy: 'copay_only',
     }, '2027-02-01');
   });
 
@@ -184,7 +184,7 @@ describe('dated billing policies (local stack)', () => {
       query: { keys: 'billing_consumption_policy,hmo_non_attendance_billing_policy', as_of: '2027-02-01' },
     });
     assert.deepEqual(after.body.settings.billing_consumption_policy, CHARGE_NO_SHOW);
-    assert.equal(after.body.settings.hmo_non_attendance_billing_policy, 'hmo_coverage');
+    assert.equal(after.body.settings.hmo_non_attendance_billing_policy, 'copay_only');
 
     const { data: plainRows } = await admin.from('Settings').select('key')
       .eq('org_id', org.orgId).in('key', ['billing_consumption_policy', 'hmo_non_attendance_billing_policy']);

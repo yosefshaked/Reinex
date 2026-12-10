@@ -205,11 +205,11 @@ export default function BillingSettingsWorkspace({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="student_private_rate">{HMO_NON_ATTENDANCE_LABELS.student_private_rate}</SelectItem>
-                <SelectItem value="hmo_coverage">{HMO_NON_ATTENDANCE_LABELS.hmo_coverage}</SelectItem>
+                <SelectItem value="copay_only">{HMO_NON_ATTENDANCE_LABELS.copay_only}</SelectItem>
               </SelectContent>
             </Select>
             <p className="mt-2 text-xs text-muted-foreground">
-              חיוב פרטי משתמש במחיר השירות הרגיל, ובמצב אחרי מיצוי זכויות משתמש במדיניות ההמשך של המסלול.
+              חיוב פרטי: המחיר האישי של התלמיד, או מחיר השירות. השתתפות עצמית בלבד: התלמיד משלם רק את ההשתתפות העצמית. בשני המקרים לא נשלחת תביעה לקופה, והשיעור לא נספר במכסה.
             </p>
           </div>
         </div>

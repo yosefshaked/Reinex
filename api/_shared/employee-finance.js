@@ -61,8 +61,10 @@ export const DEFAULT_INSTRUCTOR_EARNINGS_POLICY = Object.freeze({
   cancelled_clinic: false,
 });
 
+// copay_only replaced hmo_coverage in stage 7 (plan rule 10; migration 0011): a no-show or a
+// cancellation is never claimed from the fund, so the only choice is what the student pays.
 export const HMO_NON_ATTENDANCE_BILLING_POLICIES = new Set([
-  'hmo_coverage',
+  'copay_only',
   'student_private_rate',
 ]);
 
@@ -115,7 +117,7 @@ function normalizeBooleanPolicy(raw, defaults) {
 }
 
 function normalizeHmoNonAttendanceBillingPolicy(raw) {
-  // The settings API stores the policy as a JSON string ("hmo_coverage"), which reads back as a plain
+  // The settings API stores the policy as a JSON string ("copay_only"), which reads back as a plain
   // string; an older row may hold it JSON-encoded twice. Both mean the same policy.
   const plain = normalizeString(raw).toLowerCase();
   if (HMO_NON_ATTENDANCE_BILLING_POLICIES.has(plain)) return plain;

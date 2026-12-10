@@ -275,7 +275,7 @@ describe('finance preview contract - billing descriptors', () => {
     });
   }
 
-  it('keeps HMO split for billable no-show only when org policy explicitly asks for HMO coverage', async () => {
+  it('charges a billable no-show only the copay under copay_only, and claims nothing from the fund', async () => {
     const participant = {
       participant_status: 'no_show',
       client_profile_id: 'cp-1',
@@ -292,14 +292,14 @@ describe('finance preview contract - billing descriptors', () => {
       coverageDecision: coverageDecision(),
       policies: {
         ...BILLABLE_NON_ATTENDANCE_POLICIES,
-        hmoNonAttendanceBillingPolicy: 'hmo_coverage',
+        hmoNonAttendanceBillingPolicy: 'copay_only',
       },
     });
 
-    assert.equal(decision.usageType, 'hmo_split');
+    assert.equal(decision.billingReason, 'hmo_non_attendance_copay_only');
+    assert.equal(decision.usageType, 'standard');
     assert.equal(decision.chargeAmount, 1000);
-    assert.equal(decision.splitAmounts.insurerClaimAmount, 12000);
-    assert.equal(decision.pricingBreakdown.insurer_claim_amount, 12000);
+    assert.equal(decision.pricingBreakdown.insurer_claim_amount, 0);
   });
 
   it('uses post-coverage explicit student amount for non-attendance after entitlement exhaustion', async () => {

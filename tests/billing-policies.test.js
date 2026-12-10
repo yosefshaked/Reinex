@@ -35,7 +35,7 @@ describe('the billing policies of the settings screens', () => {
   it('reads a missing value as the default', () => {
     assert.deepEqual(readPolicyValue(BILLING_POLICY_KEY, null), { ...DEFAULT_BILLING_POLICY });
     assert.equal(readPolicyValue(HMO_NON_ATTENDANCE_POLICY_KEY, null), 'student_private_rate');
-    assert.equal(readPolicyValue(HMO_NON_ATTENDANCE_POLICY_KEY, 'HMO_COVERAGE'), 'hmo_coverage');
+    assert.equal(readPolicyValue(HMO_NON_ATTENDANCE_POLICY_KEY, 'COPAY_ONLY'), 'copay_only');
     assert.equal(readPolicyValue(HMO_NON_ATTENDANCE_POLICY_KEY, 'something else'), 'student_private_rate');
   });
 
@@ -50,13 +50,13 @@ describe('the billing policies of the settings screens', () => {
   });
 
   it('writes a version only for the policy that changed', () => {
-    const values = valuesOf({ [HMO_NON_ATTENDANCE_POLICY_KEY]: 'hmo_coverage' });
+    const values = valuesOf({ [HMO_NON_ATTENDANCE_POLICY_KEY]: 'copay_only' });
     assert.deepEqual(buildPolicyVersions({ values, versions: VERSIONS, effectiveDate: '2026-12-10' }), [
-      { key: HMO_NON_ATTENDANCE_POLICY_KEY, value: 'hmo_coverage' },
+      { key: HMO_NON_ATTENDANCE_POLICY_KEY, value: 'copay_only' },
     ]);
   });
 
   it('needs a date', () => {
-    assert.deepEqual(changedPolicyKeys({ values: valuesOf({ [HMO_NON_ATTENDANCE_POLICY_KEY]: 'hmo_coverage' }), versions: VERSIONS, effectiveDate: '' }), []);
+    assert.deepEqual(changedPolicyKeys({ values: valuesOf({ [HMO_NON_ATTENDANCE_POLICY_KEY]: 'copay_only' }), versions: VERSIONS, effectiveDate: '' }), []);
   });
 });

@@ -11,6 +11,7 @@ import {
   resolveParticipantCharge,
   summarizeChargesByMonth,
 } from '../api/_shared/billing-calculation.js';
+import { buildFinancePolicies } from '../api/_shared/employee-finance.js';
 
 const NOW = new Date('2026-12-08T12:00:00Z');
 const SERVICE = 'svc-riding';
@@ -22,18 +23,20 @@ const ATTENDED_ONLY = {
   hmo_non_attendance_billing_policy: 'student_private_rate',
 };
 
-/** A policies object as loadFinancePolicies returns it: `onDate(dateKey)` gives the policy in force. */
+/**
+ * A policies object as loadFinancePolicies returns it (`onDate(dateKey)` gives the policy in force),
+ * built from dated setting versions as they are stored in "SettingsHistory".
+ */
 function datedPolicies(versions) {
-  const sorted = [...versions].sort((a, b) => a.from.localeCompare(b.from));
-  return {
-    onDate(dateKey) {
-      let current = sorted[0].policy;
-      for (const version of sorted) {
-        if (version.from <= dateKey) current = version.policy;
-      }
-      return current;
-    },
-  };
+  const datedRows = versions.flatMap(({ from, policy }) => Object.entries(policy).map(([key, value]) => ({
+    key, employee_id: null, effective_date: from, settings_value: value,
+  })));
+  return buildFinancePolicies({ datedRows, asOf: '2026-12-08' });
+}
+
+/** A personal price version as stored: client_settings_history, key 'price' (per client, not per service). */
+function personalPrice(effectiveDate, amount) {
+  return { client_profile_id: CLIENT, setting_key: 'price', effective_date: effectiveDate, settings_value: { amount } };
 }
 
 const POLICIES = datedPolicies([{ from: '2000-01-01', policy: ATTENDED_ONLY }]);
@@ -133,7 +136,7 @@ describe('resolveParticipantCharge: what a lesson charges', () => {
 
   it('charges the personal price on the lesson date over the service price', () => {
     const result = charge({
-      clientPriceRows: [{ client_profile_id: CLIENT, service_id: SERVICE, effective_date: '2026-01-01', amount: 15000 }],
+      clientPriceRows: [personalPrice('2026-01-01', 15000)],
     });
     assert.equal(result.amount, 15000);
     assert.equal(result.price_source, 'personal');
@@ -141,7 +144,7 @@ describe('resolveParticipantCharge: what a lesson charges', () => {
 
   it('ignores a personal price that starts after the lesson', () => {
     const result = charge({
-      clientPriceRows: [{ client_profile_id: CLIENT, service_id: SERVICE, effective_date: '2026-12-01', amount: 15000 }],
+      clientPriceRows: [personalPrice('2026-12-01', 15000)],
     });
     assert.equal(result.amount, 18000);
   });
@@ -166,7 +169,7 @@ describe('resolveParticipantCharge: a lesson an HMO authorization covers', () =>
   it('charges the copay, even when the student has a personal price', () => {
     const result = charge({
       coverage: covered,
-      clientPriceRows: [{ client_profile_id: CLIENT, service_id: SERVICE, effective_date: '2026-01-01', amount: 10000 }],
+      clientPriceRows: [personalPrice('2026-01-01', 10000)],
     });
     assert.equal(result.amount, 3000);
     assert.equal(result.price_source, 'hmo_copay');
@@ -175,7 +178,7 @@ describe('resolveParticipantCharge: a lesson an HMO authorization covers', () =>
   it('charges the personal price after the quota is used up', () => {
     const result = charge({
       coverage: { status: 'post_coverage', authorization: AUTHORIZATION },
-      clientPriceRows: [{ client_profile_id: CLIENT, service_id: SERVICE, effective_date: '2026-01-01', amount: 10000 }],
+      clientPriceRows: [personalPrice('2026-01-01', 10000)],
     });
     assert.equal(result.amount, 10000);
     assert.equal(result.price_source, 'personal');
@@ -335,5 +338,93 @@ describe('computeWallet: one shekel balance per client profile', () => {
       charges: [{ lesson_participant_id: 'p-1', client_profile_id: CLIENT, counted: false, amount: 0 }],
     });
     assert.equal(wallet.balance, 0);
+  });
+});
+
+describe('the edges of a charge', () => {
+  const covered = { status: 'covered', authorization: AUTHORIZATION };
+
+  it('a waiver frees the student but keeps the fund side: the lesson stays claimable', () => {
+    const result = charge({ coverage: covered, waivedParticipantIds: new Set(['p-1']) });
+    assert.equal(result.counted, false);
+    assert.equal(result.amount, 0);
+    assert.equal(result.hmo_claimable, true);
+    assert.equal(result.hmo_claim_amount, 12000);
+  });
+
+  it('a lesson with no price on its date is charged but flagged, not silently free', () => {
+    const result = charge({ servicePriceRows: [] });
+    assert.equal(result.counted, true);
+    assert.equal(result.amount, 0);
+    assert.equal(result.missing_price, true);
+  });
+
+  it('after the quota: an explicit amount, a block, or a block when the explicit amount is missing', () => {
+    const after = (authorization) => charge({ coverage: { status: 'post_coverage', authorization } });
+    const explicit = after({ ...AUTHORIZATION, post_coverage_policy: 'explicit_customer_charge', post_coverage_customer_charge_amount: 7000 });
+    assert.equal(explicit.amount, 7000);
+    assert.equal(explicit.price_source, 'hmo_post_coverage');
+    assert.equal(after({ ...AUTHORIZATION, post_coverage_policy: 'manual_block' }).blocked, 'post_coverage_manual_block');
+    assert.equal(after({ ...AUTHORIZATION, post_coverage_policy: 'explicit_customer_charge', post_coverage_customer_charge_amount: null }).blocked, 'missing_post_coverage_amount');
+  });
+
+  it('two active authorizations on the same date block the lesson instead of guessing', () => {
+    const coverage = assignHmoCoverage({
+      rows: [{ instance: lesson('lesson-1', '2026-11-10T08:00:00Z'), participant: participant('p-1', 'attended') }],
+      authorizations: [AUTHORIZATION, { ...AUTHORIZATION, id: 'auth-2' }],
+      now: NOW,
+    });
+    assert.equal(coverage.get('p-1').status, 'blocked');
+    assert.equal(charge({ coverage: coverage.get('p-1') }).blocked, 'authorization_conflict');
+  });
+
+  it('a lesson that has not ended takes no slot yet', () => {
+    const coverage = assignHmoCoverage({
+      rows: [{ instance: lesson('lesson-f', '2026-12-20T08:00:00Z'), participant: participant('p-f', 'scheduled') }],
+      authorizations: [AUTHORIZATION],
+      now: NOW,
+    });
+    assert.equal(coverage.has('p-f'), false);
+  });
+
+  it('from slots to charges: a no-show under copay_only pays the copay and leaves both slots to the lessons', () => {
+    const policies = datedPolicies([{
+      from: '2000-01-01',
+      policy: {
+        billing_consumption_policy: { ...ATTENDED_ONLY.billing_consumption_policy, no_show: true },
+        hmo_non_attendance_billing_policy: 'copay_only',
+      },
+    }]);
+    const rows = [
+      { instance: lesson('l-1', '2026-11-02T08:00:00Z'), participant: participant('p-1', 'no_show') },
+      { instance: lesson('l-2', '2026-11-09T08:00:00Z'), participant: participant('p-2', 'attended') },
+      { instance: lesson('l-3', '2026-11-16T08:00:00Z'), participant: participant('p-3', 'attended') },
+    ];
+    const coverage = assignHmoCoverage({ rows, authorizations: [AUTHORIZATION], now: NOW });
+    const charges = rows.map((row) => charge({ ...row, policies, coverage: coverage.get(row.participant.id) || null }));
+    assert.deepEqual(charges.map((item) => [item.amount, item.price_source, item.hmo_claimable]), [
+      [3000, 'hmo_copay', false],
+      [3000, 'hmo_copay', true],
+      [3000, 'hmo_copay', true],
+    ]);
+  });
+
+  it('a no-show of a covered student under student_private_rate pays the personal price when there is one', () => {
+    const policies = datedPolicies([{
+      from: '2000-01-01',
+      policy: {
+        billing_consumption_policy: { ...ATTENDED_ONLY.billing_consumption_policy, no_show: true },
+        hmo_non_attendance_billing_policy: 'student_private_rate',
+      },
+    }]);
+    const result = charge({
+      policies,
+      participant: participant('p-1', 'no_show'),
+      coverage: { status: 'non_attendance', authorization: AUTHORIZATION },
+      clientPriceRows: [personalPrice('2026-01-01', 10000)],
+    });
+    assert.equal(result.amount, 10000);
+    assert.equal(result.price_source, 'personal');
+    assert.equal(result.hmo_claimable, false);
   });
 });

@@ -64,3 +64,6 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   and moves `students.special_rate` into `client_settings_history` under the key `price`
   (`{"amount": <agorot>}`); both as a first version from 2000-01-01, then drops the two columns. It
   stops if a student with a special rate has no client profile. Run it before `setup-sql.js`.
+- `0011_copay_only_policy.sql` - the HMO non-attendance billing policy value `hmo_coverage` becomes
+  `copay_only` in every stored version (a no-show of a covered student pays only the copay, and
+  nothing is claimed from the fund).

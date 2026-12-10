@@ -455,12 +455,15 @@ describe('buildDesiredChargeDescriptors', () => {
       },
       policies: {
         ...basePolicies,
-        hmoNonAttendanceBillingPolicy: 'hmo_coverage',
+        hmoNonAttendanceBillingPolicy: 'copay_only',
       },
     });
-    assert.equal(result.billingReason, 'covered_hmo_charge');
-    assert.equal(result.entries.length, 2);
-    assert.ok(result.entries.some((entry) => entry.accountType === 'hmo_provider'));
+    // copay_only: the student pays the copay; nothing is claimed and no slot is used.
+    assert.equal(result.billingReason, 'hmo_non_attendance_copay_only');
+    assert.equal(result.entries.length, 1);
+    assert.equal(result.entries[0].amount, 3000);
+    assert.equal(result.entries[0].accountType, 'student');
+    assert.equal(result.entries[0].hmoAuthorizationId, null);
   });
 
   it('HMO split — copay floored at zero when contracted_rate >= service_rate', () => {

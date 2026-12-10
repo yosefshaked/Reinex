@@ -778,6 +778,30 @@ export function buildDesiredChargeDescriptors({
     };
   }
 
+  // copay_only: a no-show or cancellation of a covered student pays only the copay. Nothing is
+  // claimed from the fund and no authorization slot is used (no hmoAuthorizationId on the row).
+  if (
+    HMO_NON_ATTENDANCE_STATUSES.has(participantStatus)
+    && !usePrivateRateForHmoNonAttendance
+    && effectiveCoverageDecision.status === 'covered'
+  ) {
+    const copay = coerceAgorot(effectiveCoverageDecision.covered_customer_charge_amount);
+    return {
+      status: copay > 0 ? 'debited' : 'not_chargeable',
+      billingStatus: copay > 0 ? 'charged' : 'not_applicable',
+      billingReason: 'hmo_non_attendance_copay_only',
+      warnings: [],
+      entries: copay > 0 ? [{
+        accountType: STUDENT_ACCOUNT_TYPE,
+        accountRefId: participant.student_id,
+        direction: 'DEBIT',
+        amount: copay,
+        rateSource: 'hmo_authorization',
+        hmoAuthorizationId: null,
+      }] : [],
+    };
+  }
+
   if (usePrivateRateForHmoNonAttendance && effectiveCoverageDecision.status === 'covered') {
     return {
       status: 'debited',

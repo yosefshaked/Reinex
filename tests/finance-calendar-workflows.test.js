@@ -254,14 +254,15 @@ describe('finance/calendar self-seeded workflows', () => {
     const client = makeWorkflowClient({
       settings: [{
         key: 'hmo_non_attendance_billing_policy',
-        settings_value: JSON.stringify('hmo_coverage'),
+        settings_value: JSON.stringify('copay_only'),
       }],
     });
 
     setParticipantStatus(client, 'no_show');
     await syncParticipant(client, 'attendance_marked_no_show');
+    // copay_only: the copay, and nothing claimed from the fund.
     assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 4500);
-    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 5000);
+    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 0);
 
     // A version from the day after the lesson: the lesson keeps the policy of its own date.
     client._store.SettingsHistory.push({
@@ -274,7 +275,7 @@ describe('finance/calendar self-seeded workflows', () => {
     });
     await syncParticipant(client, 'attendance_resynced');
     assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 4500);
-    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 5000);
+    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 0);
 
     // A version from the lesson's own date: the lesson is charged by it the next time it is synced.
     client._store.SettingsHistory.push({
