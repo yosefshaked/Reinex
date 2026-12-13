@@ -19,7 +19,7 @@
         "POST /api/settings",
         "DELETE /api/settings",
         "POST /api/lesson-instances",
-        "POST /api/calendar-attendance"
+        "POST /api/calendar/attendance"
       ]
     }
   },
@@ -258,7 +258,7 @@
           "action": "apiCall",
           "description": "Mark a no-show with the waiver",
           "method": "POST",
-          "endpoint": "/api/calendar-attendance",
+          "endpoint": "/api/calendar/attendance",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "instance_id": "{{WAIVER_INSTANCE_ID}}",
@@ -302,7 +302,7 @@
           "action": "apiCall",
           "description": "Save the same no-show with is_excused false",
           "method": "POST",
-          "endpoint": "/api/calendar-attendance",
+          "endpoint": "/api/calendar/attendance",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "instance_id": "{{WAIVER_INSTANCE_ID}}",
@@ -346,7 +346,7 @@
           "action": "apiCall",
           "description": "Waive it again",
           "method": "POST",
-          "endpoint": "/api/calendar-attendance",
+          "endpoint": "/api/calendar/attendance",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "instance_id": "{{WAIVER_INSTANCE_ID}}",
@@ -375,7 +375,7 @@
           "action": "apiCall",
           "description": "Mark the lesson attended (no is_excused field)",
           "method": "POST",
-          "endpoint": "/api/calendar-attendance",
+          "endpoint": "/api/calendar/attendance",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "instance_id": "{{WAIVER_INSTANCE_ID}}",
