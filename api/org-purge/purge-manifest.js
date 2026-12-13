@@ -13,7 +13,7 @@
  * See README Section 3.1 for field definitions.
  */
 
-export const MANIFEST_VERSION = 'v1.6';
+export const MANIFEST_VERSION = 'v1.7';
 
 /**
  * Tables that are never touched by the purge tool.
@@ -144,13 +144,7 @@ export const PURGE_MANIFEST = [
   },
 
   // ─── Phase 4: Calendar participants & instances ────────────────────────────
-  // grace_cancellation_requests → lesson_participants → lesson_instances.
-  {
-    phase: 4, step: '4.1',
-    table: 'grace_cancellation_requests', pgName: 'grace_cancellation_requests',
-    schemaQuoted: 'public.grace_cancellation_requests',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
+  // lesson_participants → lesson_instances.
   {
     phase: 4, step: '4.2',
     table: 'lesson_participants',    pgName: 'lesson_participants',

@@ -100,18 +100,18 @@ This is the starting list. Each item is checked against every reader before it i
 - The billing policies become dated keys in `"SettingsHistory"`: `billing_consumption_policy` and `hmo_non_attendance_billing_policy`.
 - One waiver fact on the participant, read by pay, billing and HMO.
 - A change-history table written by triggers (decision 13).
-- `insurance_submissions`: the participant (FK), the HMO authorization (FK), the submission date and `created_by`. A resubmission is a new row. It is added in S7 with the HMO pipeline that writes it, copied from `hmo_invoice_batch_items`; until then the engine reads those items.
+- `insurance_submissions`: the participant (FK), the HMO authorization (FK), the submission date and `created_by`. A resubmission is a new row. It is added in S7 with the HMO pipeline that writes it and replaces `hmo_invoice_batch_items`, which S7 removes with the batch tables and all their code (owner decision 2026-12-13: no data copy, no support for the old shape); until then the engine reads those items, through one function.
 - A `service_month` column on `ledger_transactions`: the month of lessons a payment from an HMO pays for. It is required for an HMO payment and empty otherwise. It stores the first day of the month, enforced by a check constraint; the user picks only a month and a year and never sees the day. `effective_at` keeps the date the money arrived. Money received from an HMO already lands in this table today, as a credit on the provider's `hmo_provider` ledger account (the `record_hmo_claim_payment` action), so no new table is added.
 - RPC functions for the student billing page, the Financials overview and the HMO pipeline, each added to the function privilege matrix.
 
-**Removed, once the switch is verified:**
+**Removed.** Owner decision 2026-12-13: an old path and its data are removed in the same stage that lands its replacement, with no compatibility layer, no data copy and no conversion of old backups (a backup from before stage 7 is refused: `BACKUP_FORMAT_VERSION` 3.0). S8 only removes what an earlier stage could not:
 - the `lesson_charge` rows in `ledger_transactions` and the `reversal` rows whose original row is a lesson charge (a reversal of a payment stays), including the claim charges on `hmo_provider` accounts (payments received from an HMO stay);
 - the legacy ledger columns `commitment_id`, `transaction_type`, `usage_type`, `source_ref`, `posted_at` (always a copy of `effective_at`; sorting moves to `effective_at` and `created_at`) and `posted_at_migrated`, together with the code that writes them;
 - the `commitments` table;
 - `lesson_participants.price_charged`, `pricing_breakdown` and `commitment_id`;
 - `lesson_instances.is_closed`, `closed_reason`, `closed_by` and `closed_at`, the lesson-closure maintenance and the closure reasons in the UI;
 - `metadata.workflow.student_billing`, `hmo_claim` and `instructor_compensation` (S6 first confirms that pay does not read the last one);
-- `grace_cancellation_requests`, replaced by the waiver fact;
+- ~~`grace_cancellation_requests`~~, replaced by the waiver fact: dropped in S5 (migration 0012), with the old backup conversions;
 - `hmo_invoice_batches` and `hmo_invoice_batch_items`;
 - `claim_batches` (see #43 and #44);
 - `dashboard_tasks` of type `hmo_claim_submission`;
@@ -166,7 +166,7 @@ Each subtask is one commit, and the tests run before the next one starts.
   - An authorization amount equal to its track's amount when the change ships becomes "follows the track"; one that differs stays its own. **Why:** the owner's case (2026-12-10): from 1.1.2027 every lesson costs ₪35 copay and ₪155 from the HMO, with 40 lessons already in the calendar; open authorizations must follow, and an amount set on purpose must not.
   - Saving a track price from a date lists the open authorizations with their own amount, which the new price does not reach.
   - A lesson already submitted to the HMO keeps its submitted amount; the difference shows as an anomaly (S7).
-- [ ] A submitted line keeps its slot: in S5 and S6 the engine reads the submissions from `hmo_invoice_batch_items` (a non-draft, non-cancelled item holds the participant, the authorization and the date), because that is where the current submit action records them. **Changed 2026-12-10 (one fact in one place):** `insurance_submissions` is created in S7 together with its writer, the HMO pipeline, by a migration that copies those items; creating it in S5 would leave it empty or need a double write. Concurrent submissions on the last slot are serialised in the S7 RPC.
+- [ ] A submitted line keeps its slot: in S5 and S6 the engine reads the submissions from `hmo_invoice_batch_items` (a non-draft, non-cancelled item holds the participant, the authorization and the date), because that is where the current submit action records them. **Changed 2026-12-10 (one fact in one place):** `insurance_submissions` is created in S7 together with its writer, the HMO pipeline; creating it in S5 would leave it empty or need a double write, and would break the S5.7 comparison against today's claims. Owner, 2026-12-13: accepted, on the condition that S7 removes the old batch tables and their code entirely, with no data copy. Concurrent submissions on the last slot are serialised in the S7 RPC.
 - [ ] A comparison against today's ledger on the QA data; every difference is explained before S6.
 
 ### S6: switch billing to the wallet
@@ -180,7 +180,7 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [ ] A mockup of the month view: grouped by student, date or weekday; the stages; exceptions with their reasons; the unmarked list; the instructor's name for Clalit.
 - [ ] `service_month` on HMO payments in `ledger_transactions` (a month-and-year picker); mark as submitted per line or in bulk; the received amount per provider and month, with paid in full, partly paid or not paid, the expected-vs-received gap and a drill-down; a reminder after 60 days.
 - [ ] An anomaly appears when a participant changes after its submission (read from the change history).
-- [ ] The old claim batch tables, the claim batches and the claim dashboard tasks are removed.
+- [ ] The old claim batch tables (`hmo_invoice_batches`, `hmo_invoice_batch_items`, `claim_batches`), the claim batches, the `claim_batch` locks and the claim dashboard tasks are removed in S7 itself, with all their code and UI: no compatibility path and no data copy (owner decision 2026-12-13).
 
 ### S8: cleanup and documents
 - [ ] A migration that removes everything in "Removed", after every reader is gone.

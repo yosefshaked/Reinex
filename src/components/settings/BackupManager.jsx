@@ -101,7 +101,9 @@ export default function BackupManager({ session, orgId }) {
       await loadBackups();
     } catch (requestError) {
       setError('restore_failed');
-      toast.error(requestError?.message || 'שחזור הגיבוי נכשל');
+      toast.error(requestError?.message === 'unsupported_manifest_version'
+        ? 'הגיבוי נוצר בגרסה קודמת של המערכת, ואי אפשר לשחזר אותו.'
+        : (requestError?.message || 'שחזור הגיבוי נכשל'));
     } finally {
       setRestoring(false);
     }

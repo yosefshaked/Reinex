@@ -48,18 +48,6 @@ export const EMPLOYEE_SETTING_KEYS = Object.freeze(['leave_pay_method']);
 const EMPLOYEE_KEY_SET = new Set(EMPLOYEE_SETTING_KEYS);
 
 /**
- * The `employee_id` a version of the whole organisation had before migrations/0007; it is NULL now.
- * Backups taken before that still carry it, so a restore turns it into NULL.
- */
-export const LEGACY_ORG_LEVEL_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000';
-
-/** A SettingsHistory row from a backup, as it can be written today. */
-export function normalizeSettingsHistoryRestoreRow(row) {
-  if (!row || typeof row !== 'object' || row.employee_id !== LEGACY_ORG_LEVEL_EMPLOYEE_ID) return row;
-  return { ...row, employee_id: null };
-}
-
-/**
  * The "since the beginning" date of a first version, the same date rates carried over from before
  * rate history start on (RateHistory backfill, `BACKFILL_DATE` in EmployeeRatesPanel.jsx).
  */

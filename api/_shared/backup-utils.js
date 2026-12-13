@@ -1,10 +1,9 @@
 /* eslint-env node */
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { withOrgScope } from './org-bff.js';
-import { normalizeSettingsHistoryRestoreRow } from './dated-settings.js';
 
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
@@ -34,6 +33,13 @@ const SYSTEM_TABLES = new Set([
 /**
  * Read the server-managed backup encryption key from env.
  */
+/**
+ * The backup format. 3.0 (stage 7): the status and the prices are dated (migrations 0008, 0010,
+ * 0013) and grace_cancellation_requests is gone. An older backup is refused before anything is
+ * written, rather than converted: the old shapes are not supported.
+ */
+export const BACKUP_FORMAT_VERSION = '3.0';
+
 export function keyFromEnv(env = process.env ?? {}) {
   const hex = env?.BACKUP_ENCRYPTION_KEY;
   if (!hex || !/^[0-9a-fA-F]{64}$/.test(hex)) {
@@ -139,7 +145,6 @@ export const EXPORT_TABLES = [
   'lesson_template_participants',
   'lesson_instances',
   'lesson_participants',
-  'grace_cancellation_requests',
   'instance_locks',
   'participant_locks',
   'calendar_instance_corrections',
@@ -155,110 +160,6 @@ export const EXPORT_TABLES = [
   'money_change_history',
 ];
 
-const SINCE_THE_BEGINNING = '2000-01-01';
-
-/**
- * The tables of a backup taken before the status and the prices were dated (migrations 0008 and
- * 0010), in today's shape: client_profiles.is_active, "Services".default_customer_charge_amount and
- * students.special_rate become versions from 2000-01-01, as the migrations did, and the columns are
- * dropped. A backup that already has the history tables is returned as it is.
- */
-export function upgradeLegacyBackupTables(tables = {}) {
-  const upgraded = { ...tables };
-  const strip = (rows, column) => rows.map((row) => {
-    if (!row || !Object.hasOwn(row, column)) return row;
-    const { [column]: _dropped, ...rest } = row;
-    return rest;
-  });
-
-  const services = Array.isArray(tables.Services) ? tables.Services : [];
-  if (services.some((row) => row && Object.hasOwn(row, 'default_customer_charge_amount'))) {
-    if (!Array.isArray(tables.service_price_history)) {
-      upgraded.service_price_history = services
-        .filter((row) => Number.isInteger(row?.default_customer_charge_amount) && row.default_customer_charge_amount >= 0)
-        .map((row) => ({
-          id: randomUUID(),
-          org_id: row.org_id,
-          service_id: row.id,
-          effective_date: SINCE_THE_BEGINNING,
-          amount: row.default_customer_charge_amount,
-        }));
-    }
-    upgraded.Services = strip(services, 'default_customer_charge_amount');
-  }
-
-  const legacyClientRows = [];
-  const profiles = Array.isArray(tables.client_profiles) ? tables.client_profiles : [];
-  if (profiles.some((row) => row && Object.hasOwn(row, 'is_active'))) {
-    profiles.filter((row) => row?.is_active === false).forEach((row) => legacyClientRows.push({
-      id: randomUUID(),
-      org_id: row.org_id,
-      client_profile_id: row.id,
-      setting_key: 'status',
-      effective_date: SINCE_THE_BEGINNING,
-      settings_value: 'inactive',
-    }));
-    upgraded.client_profiles = strip(profiles, 'is_active');
-  }
-  const students = Array.isArray(tables.students) ? tables.students : [];
-  if (students.some((row) => row && Object.hasOwn(row, 'special_rate'))) {
-    students
-      .filter((row) => row?.client_profile_id && row.special_rate !== null && row.special_rate !== undefined)
-      .forEach((row) => legacyClientRows.push({
-        id: randomUUID(),
-        org_id: row.org_id,
-        client_profile_id: row.client_profile_id,
-        setting_key: 'price',
-        effective_date: SINCE_THE_BEGINNING,
-        settings_value: { amount: row.special_rate },
-      }));
-    upgraded.students = strip(students, 'special_rate');
-  }
-  if (legacyClientRows.length && !Array.isArray(tables.client_settings_history)) {
-    upgraded.client_settings_history = legacyClientRows;
-  }
-
-  // migrations/0013: the track amounts become a version from 2000-01-01, and an authorization amount
-  // equal to its track's becomes empty (it follows the track).
-  const TRACK_AMOUNT_COLUMNS = ['default_customer_charge_amount', 'default_insurer_claim_amount', 'default_post_coverage_customer_charge_amount'];
-  const tracks = Array.isArray(tables.hmo_provider_tracks) ? tables.hmo_provider_tracks : [];
-  if (tracks.some((row) => row && TRACK_AMOUNT_COLUMNS.some((column) => Object.hasOwn(row, column)))) {
-    const trackById = new Map(tracks.map((row) => [row?.id, row]));
-    if (!Array.isArray(tables.hmo_track_price_history)) {
-      upgraded.hmo_track_price_history = tracks.filter(Boolean).map((row) => ({
-        id: randomUUID(),
-        org_id: row.org_id,
-        track_id: row.id,
-        effective_date: SINCE_THE_BEGINNING,
-        customer_charge_amount: Number.isInteger(row.default_customer_charge_amount) ? row.default_customer_charge_amount : 0,
-        insurer_claim_amount: Number.isInteger(row.default_insurer_claim_amount) ? row.default_insurer_claim_amount : 0,
-        post_coverage_customer_charge_amount: Number.isInteger(row.default_post_coverage_customer_charge_amount)
-          ? row.default_post_coverage_customer_charge_amount
-          : null,
-      }));
-      const authorizations = Array.isArray(tables.hmo_authorizations) ? tables.hmo_authorizations : [];
-      upgraded.hmo_authorizations = authorizations.map((row) => {
-        const track = trackById.get(row?.provider_track_id);
-        if (!row || !track) return row;
-        const follow = (own, fromTrack) => (own !== null && own !== undefined && own === fromTrack ? null : own);
-        return {
-          ...row,
-          covered_customer_charge_amount: follow(row.covered_customer_charge_amount, track.default_customer_charge_amount),
-          covered_insurer_claim_amount: follow(row.covered_insurer_claim_amount, track.default_insurer_claim_amount),
-          post_coverage_customer_charge_amount: follow(row.post_coverage_customer_charge_amount, track.default_post_coverage_customer_charge_amount),
-        };
-      });
-    }
-    upgraded.hmo_provider_tracks = TRACK_AMOUNT_COLUMNS.reduce((rows, column) => strip(rows, column), tracks);
-  }
-  return upgraded;
-}
-
-/** A row of a backup, as it can be written into today's schema (older backups predate some changes). */
-export function normalizeRestoreRow(table, row) {
-  if (table === 'SettingsHistory') return normalizeSettingsHistoryRestoreRow(row);
-  return row;
-}
 
 async function assertBackupTableCoverage(tenantClient) {
   const { data: liveTableRows, error: liveTablesError } = await tenantClient
@@ -314,7 +215,7 @@ export async function exportTenantData(tenantClient, orgId) {
   await assertBackupTableCoverage(tenantClient);
 
   const manifest = {
-    version: '2.0',
+    version: BACKUP_FORMAT_VERSION,
     schema_version: 'reinex_v2',
     org_id: orgId,
     exported_at: new Date().toISOString(),
@@ -358,7 +259,7 @@ export function validateBackupManifest(manifest) {
     return { valid: false, error: 'missing_required_fields' };
   }
 
-  if (manifest.version !== '2.0') {
+  if (manifest.version !== BACKUP_FORMAT_VERSION) {
     return { valid: false, error: 'unsupported_manifest_version' };
   }
 
@@ -379,10 +280,10 @@ export async function restoreTenantData(tenantClient, manifest, { clearExisting 
   };
 
   const tablesToRestore = EXPORT_TABLES;
-  const backupTables = upgradeLegacyBackupTables(manifest.tables || {});
+  const backupTables = manifest.tables || {};
 
   for (const table of tablesToRestore) {
-    const rows = (backupTables[table] || []).map((row) => normalizeRestoreRow(table, row));
+    const rows = backupTables[table] || [];
     if (!rows.length) continue;
 
     try {

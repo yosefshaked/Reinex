@@ -19,7 +19,7 @@ The Smart Nuke tool permanently and completely removes a single `organization_id
 
 ### What it does NOT do
 
-- It does **not** rely on `ON DELETE CASCADE` from the `organizations` row as its primary deletion mechanism. That approach is unreliable due to mixed cascade behaviour across 58 tables.
+- It does **not** rely on `ON DELETE CASCADE` from the `organizations` row as its primary deletion mechanism. That approach is unreliable due to mixed cascade behaviour across 57 tables.
 - It does **not** delete platform-control records (`profiles`, `permission_registry`, `admin_data`, `email_log`, `error_events`) that are not owned by the org.
 - It does **not** hard-delete the `organizations` row. The root record is **tombstoned** — all sensitive columns are wiped to NULL/empty defaults and the name is rewritten to `'PURGED: <original name>'`. The UUID is preserved to maintain referential integrity for system-level logs (see Section 3 Phase 14).
 - It does **not** hard-delete `audit_log` rows. Those are retention-governed and retain their `org_id` FK pointing to the tombstone row, providing a permanent archive link.
@@ -111,7 +111,6 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 4.1 | `public.grace_cancellation_requests` | `lesson_participant_id → lesson_participants(id)` | Delete before participants. |
 | 4.2 | `public.lesson_participants` | `lesson_instance_id → lesson_instances(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `commitment_id → commitments(id)` | Lock rows already removed. Delete before instances. |
 | 4.3 | `public.lesson_instances` | `template_id → lesson_templates(id)` (nullable); `instructor_employee_id → "Employees"(id)`; `service_id → "Services"(id)`; `applied_override_id → lesson_template_overrides(id)` | Lock and participant rows already removed. |
 
@@ -259,7 +258,7 @@ WHERE id = $1;
 
 **7 platform tables retained:** `profiles`, `permission_registry`, `admin_data`, `email_log`, `error_events` (FK → tombstone), `audit_log` (FK → tombstone), `impersonation_sessions` (FK → tombstone).
 
-Total manifest coverage: **58 tables** = 50 hard-deleted + 1 tombstoned (`organizations`) + 7 platform.
+Total manifest coverage: **57 tables** = 49 hard-deleted + 1 tombstoned (`organizations`) + 7 platform.
 
 ---
 
@@ -311,7 +310,7 @@ WHERE kcu.table_schema = 'public'
     'ledger_transactions','lesson_earnings','hmo_invoice_batch_items',
     'hmo_invoice_batches','payroll_runs','claim_batches','finance_corrections',
     'employee_leave_balance_events','employee_leave_days','employee_leave_entries',
-    'employee_attendance_records','grace_cancellation_requests','lesson_participants',
+    'employee_attendance_records','lesson_participants',
     'lesson_instances','lesson_template_overrides','lesson_templates',
     'hmo_authorizations','commitments','form_shared_block_links','form_submissions',
     'otp_challenges','waiting_list_entries','forms','shared_form_blocks',
@@ -508,7 +507,6 @@ This prevents two concurrent execute calls for the same org.
     "employee_leave_days": 92,
     "employee_leave_entries": 24,
     "employee_attendance_records": 430,
-    "grace_cancellation_requests": 7,
     "lesson_participants": 3421,
     "lesson_instances": 1140,
     "lesson_template_overrides": 55,
@@ -801,6 +799,7 @@ The tool is built (files in Section 12; endpoints also listed in [`95-system-adm
 | v1 | Initial | Full 52-table manifest. 46 tenant tables, 6 platform tables. 14 deletion phases. Hard-delete on organizations root. |
 | v1.1 | 2026-05-03 | **Tombstone pivot.** Phase 14.4 changed from `hard_delete` to `tombstone` UPDATE on organizations row. UUID preserved for FK integrity. Added Phase 14.5 (tombstone SQL contract). Updated platform table classification for audit_log and impersonation_sessions (FK → tombstone, not SET NULL). Added self-identifying archive requirement (original org name in export, filename, and audit entry). Updated API execute response shape (tombstoned_org field). |
 | v1.2 | 2026-05-14 | Added `lesson_template_participants` to Phase 5 as the multi-student template membership table. Classified `error_events` as retained platform/support data pointing to the tombstone while retained. Coverage is now 54 tables: 46 hard-deleted, 1 tombstoned, 7 retained platform tables. |
+| v1.7 | 2026-12-13 | Removed `grace_cancellation_requests` (step 4.1; dropped by migration 0012, replaced by the waiver columns on `lesson_participants`). Phase 4 starts at 4.2. Coverage is now 57 tables: 49 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.6 | 2026-12-10 | Added `hmo_track_price_history` (the dated HMO track amounts) to Phase 10 as step 10.5, before `hmo_provider_tracks`. Coverage is now 58 tables: 50 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.5 | 2026-12-10 | Added `money_change_history` to Phase 12 as step 12.5, after every table its triggers track; `client_profiles` is now 12.6. Coverage is now 57 tables: 49 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.4 | 2026-12-10 | Added `service_price_history` (the dated service price) to Phase 10 as step 10.4, before `Services`. Coverage is now 56 tables: 48 hard-deleted, 1 tombstoned, 7 retained platform tables. |

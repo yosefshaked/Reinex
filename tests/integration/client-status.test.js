@@ -260,7 +260,7 @@ describe('dated client status', () => {
     for (const monday of SUSPENDED_MONDAYS) assert.equal(await instanceCountOn(org, soloTemplate.id, monday), 0, monday);
   });
 
-  it('keeps a documented lesson inside the suspension', async () => {
+  it('keeps a documented lesson inside the suspension, and a marked (waived) absence is never removed', async () => {
     const lockedParticipant = await participantOn(org, documented, '2027-02-08');
     await insertRows('participant_locks', [{
       org_id: org.orgId,
@@ -269,14 +269,23 @@ describe('dated client status', () => {
       lock_source_id: crypto.randomUUID(),
       lock_reason: 'client-status integration test',
     }]);
+    // A waiver exists only on a marked absence (calendar-attendance removes it on a move back to
+    // scheduled), and a suspension removes only unmarked lessons, so a waived lesson always stays.
+    const waivedParticipant = await participantOn(org, documented, '2027-02-15');
+    const { error: waiveError } = await admin.from('lesson_participants')
+      .update({ participant_status: 'no_show', charge_waived_at: new Date().toISOString(), charge_waiver_reason: 'client-status integration test' })
+      .eq('id', waivedParticipant.id);
+    if (waiveError) throw new Error(`waive failed: ${waiveError.message}`);
 
     const result = await patchStatus(org, documented, { is_active: false, effective_date: SUSPEND_FROM, return_date: RETURN_ON });
     assert.equal(result.status, 200, `${JSON.stringify(result.body)} ${result.errors.join(' | ')}`);
     assert.deepEqual(result.body.status_change.kept_documented_participant_ids, [lockedParticipant.id]);
+    assert.equal(result.body.status_change.removed_participant_count, SUSPENDED_MONDAYS.length - 2);
 
     const dates = await lessonDatesOf(org, documented);
     assert.ok(dates.includes('2027-02-08'));
-    for (const monday of SUSPENDED_MONDAYS.filter((date) => date !== '2027-02-08')) assert.ok(!dates.includes(monday), monday);
+    assert.ok(dates.includes('2027-02-15'));
+    for (const monday of SUSPENDED_MONDAYS.filter((date) => date !== '2027-02-08' && date !== '2027-02-15')) assert.ok(!dates.includes(monday), monday);
   });
 
   it('a group lesson stays for the others; a return later adds the student back', async () => {

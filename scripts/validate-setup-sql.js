@@ -524,7 +524,6 @@ function validateUnqualifiedJoinAggregates() {
 // JS code and SQL file individually look correct.
 const KNOWN_UPSERT_CONFLICT_COLUMNS = {
   Settings: 'org_id,key',
-  grace_cancellation_requests: 'org_id,lesson_participant_id',
   instructor_service_capabilities: 'org_id,employee_id,service_id',
   instructor_profiles: 'employee_id',
 };

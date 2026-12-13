@@ -15,7 +15,6 @@ const EXPECTED_CONFLICTS_BY_TABLE = {
   client_settings_history: ['org_id,client_profile_id,setting_key,effective_date'],
   service_price_history: ['org_id,service_id,effective_date'],
   hmo_track_price_history: ['org_id,track_id,effective_date'],
-  grace_cancellation_requests: ['org_id,lesson_participant_id'],
   instructor_service_capabilities: ['org_id,employee_id,service_id'],
   instructor_profiles: ['employee_id'],
   client_guardians: ['org_id,client_profile_id,guardian_id'],

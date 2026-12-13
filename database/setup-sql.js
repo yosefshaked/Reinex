@@ -1846,43 +1846,6 @@ EXCEPTION
 END $$;
 
 -- -----------------------------------------------------------------
--- public.grace_cancellation_requests
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.grace_cancellation_requests (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  lesson_participant_id uuid NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  reason text NULL,
-  status text NOT NULL DEFAULT 'manually_excused',
-  CONSTRAINT grace_cancellation_requests_lesson_participant_id_fkey FOREIGN KEY (lesson_participant_id) REFERENCES public.lesson_participants(id),
-  CONSTRAINT grace_cancellation_requests_status_check CHECK (status IN ('manually_excused'))
-);
-
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'grace_cancellation_requests_created_by_fkey'
-  ) THEN
-    ALTER TABLE public.grace_cancellation_requests
-      ADD CONSTRAINT grace_cancellation_requests_created_by_fkey
-      FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL NOT VALID;
-  END IF;
-EXCEPTION
-  WHEN undefined_table THEN NULL;
-  WHEN insufficient_privilege THEN NULL;
-END $$;
-
-CREATE UNIQUE INDEX IF NOT EXISTS grace_cancellation_requests_participant_uidx
-  ON public.grace_cancellation_requests (org_id, lesson_participant_id);
-
-CREATE INDEX IF NOT EXISTS grace_cancellation_requests_created_at_idx
-  ON public.grace_cancellation_requests (org_id, created_at DESC);
-
--- -----------------------------------------------------------------
 -- public.claim_batches
 -- -----------------------------------------------------------------
 
@@ -4676,7 +4639,6 @@ ALTER TABLE public.lesson_instances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.lesson_participants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_breaks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_break_templates ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.grace_cancellation_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.commitments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ledger_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.forms ENABLE ROW LEVEL SECURITY;
@@ -4730,7 +4692,6 @@ BEGIN
     'lesson_participants',
     'instructor_breaks',
     'instructor_break_templates',
-    'grace_cancellation_requests',
     'commitments',
     'ledger_transactions',
     'forms',
@@ -4829,7 +4790,6 @@ GRANT ALL ON TABLE public.lesson_instances TO app_user;
 GRANT ALL ON TABLE public.lesson_participants TO app_user;
 GRANT ALL ON TABLE public.instructor_breaks TO app_user;
 GRANT ALL ON TABLE public.instructor_break_templates TO app_user;
-GRANT ALL ON TABLE public.grace_cancellation_requests TO app_user;
 GRANT ALL ON TABLE public.commitments TO app_user;
 GRANT ALL ON TABLE public.ledger_transactions TO app_user;
 GRANT ALL ON TABLE public.forms TO app_user;
@@ -5108,7 +5068,6 @@ DECLARE
     'lesson_template_participants',
     'lesson_instances',
     'lesson_participants',
-    'grace_cancellation_requests',
     'commitments',
     'ledger_transactions',
     'forms',
@@ -7124,7 +7083,6 @@ BEGIN
     WITH in_range AS (
       SELECT lp.id, lp.lesson_instance_id, lp.participant_status,
         EXISTS (SELECT 1 FROM public.form_submissions fs WHERE fs.lesson_participant_id = lp.id)
-          OR EXISTS (SELECT 1 FROM public.grace_cancellation_requests g WHERE g.lesson_participant_id = lp.id)
           OR EXISTS (SELECT 1 FROM public.participant_locks pl WHERE pl.lesson_participant_id = lp.id)
           AS documented
       FROM public.lesson_participants AS lp

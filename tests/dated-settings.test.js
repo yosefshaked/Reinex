@@ -16,7 +16,6 @@ import {
   checkCancelableVersion,
   isDatedSettingKey,
   listSettingVersions,
-  normalizeSettingsHistoryRestoreRow,
   resolveSettingOnDate,
   validateSettingEffectiveDate,
 } from '../api/_shared/dated-settings.js';
@@ -456,12 +455,5 @@ describe('SettingsHistory foreign keys (migrations/0007)', () => {
       assert.match(sql, /"SettingsHistory_created_by_fkey"[\s\S]{0,80}REFERENCES auth\.users\("id"\) ON DELETE SET NULL/);
     }
     assert.doesNotMatch(snapshot, /"employee_id" uuid NOT NULL DEFAULT '00000000/);
-  });
-
-  it('restores an old backup\'s organisation version with a NULL employee and leaves the rest alone', () => {
-    const old = { id: 'v1', key: 'leave_pay_policy', employee_id: '00000000-0000-0000-0000-000000000000' };
-    assert.equal(normalizeSettingsHistoryRestoreRow(old).employee_id, null);
-    const own = { id: 'v2', key: 'leave_pay_method', employee_id: 'dana' };
-    assert.equal(normalizeSettingsHistoryRestoreRow(own), own);
   });
 });
