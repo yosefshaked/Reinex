@@ -15,7 +15,6 @@ import {
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import {
-  fetchBillingSnapshot,
   fetchClientWallet,
   fetchClientsOverview,
 } from '../_shared/student-billing.js';
@@ -494,17 +493,6 @@ async function buildHmoClaimsReadModel({
   };
 }
 
-function currentMonthRange() {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  const toKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  return {
-    startDate: toKey(start),
-    endDate: toKey(end),
-  };
-}
-
 function mapBillingActionError(errorCode, error = null) {
   const withDetails = (status) => ({
     status,
@@ -667,8 +655,8 @@ export default async function (context, req) {
     const studentId = normalizeString(req?.query?.student_id);
     const clientProfileId = normalizeString(req?.query?.client_profile_id || req?.query?.clientProfileId);
     const hmoProviderId = normalizeString(req?.query?.hmo_provider_id || req?.query?.hmoProviderId);
-    let startDate = normalizeDateKey(req?.query?.start_date);
-    let endDate = normalizeDateKey(req?.query?.end_date);
+    const startDate = normalizeDateKey(req?.query?.start_date);
+    const endDate = normalizeDateKey(req?.query?.end_date);
 
     if (view === 'wallet') {
       if (!studentId && !clientProfileId) return respond(context, 400, { message: 'missing_client' });
@@ -728,27 +716,14 @@ export default async function (context, req) {
       }
     }
 
-    if (!studentId && !clientProfileId && !hmoProviderId && !startDate && !endDate) {
-      const currentRange = currentMonthRange();
-      startDate = currentRange.startDate;
-      endDate = currentRange.endDate;
-    }
-
+    // The HMO provider's receivables. A client's money is view=wallet; the organisation's is view=clients.
+    if (!hmoProviderId) return respond(context, 400, { message: 'missing_view' });
     try {
-      const snapshot = hmoProviderId
-        ? await billingService.getHmoProviderReceivablesSnapshot({
-          hmoProviderId,
-          periodStart: startDate || null,
-          periodEnd: endDate || null,
-        })
-        : await fetchBillingSnapshot(supabase, {
-          orgId,
-          studentId,
-          clientProfileId,
-          startDate,
-          endDate,
-        });
-
+      const snapshot = await billingService.getHmoProviderReceivablesSnapshot({
+        hmoProviderId,
+        periodStart: startDate || null,
+        periodEnd: endDate || null,
+      });
       return respond(context, 200, snapshot);
     } catch (snapshotError) {
       context.log?.error?.('billing/snapshot failed', {

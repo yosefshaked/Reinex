@@ -1,7 +1,6 @@
 // @ts-check
 /* eslint-env node */
 import BillingLedgerService, { buildDesiredChargeDescriptors, resolveHmoSplitAmounts } from './BillingLedgerService.js';
-import { loadFinancePolicies } from './employee-finance.js';
 import { localDateKey, todayKey } from './local-time.js';
 import { loadServicePriceRows, servicePriceOnDate } from './service-prices.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
@@ -43,26 +42,13 @@ function resolveNoticeReferenceAt(entry) {
     || '';
 }
 
-function hasEffectiveLedgerActivity(entries = []) {
-  const rows = Array.isArray(entries) ? entries : [];
-  const reversedIds = new Set(rows
-    .filter((entry) => normalizeString(entry?.source_type) === 'reversal' && normalizeString(entry?.reverses_transaction_id))
-    .map((entry) => normalizeString(entry.reverses_transaction_id)));
-
-  return rows.some((entry) => (
-    normalizeString(entry?.source_type) !== 'reversal'
-    && !reversedIds.has(normalizeString(entry?.id))
-    && Math.abs(Number(entry?.amount || 0)) > 0
-  ));
-}
-
 export function buildIntakeFinanceNotice({
   entry = null,
-  hasLedgerActivity = false,
+  hasFinanceActivity = false,
   hasHmoAuthorization = false,
   now = new Date(),
 } = {}) {
-  if (!entry?.id || hasLedgerActivity || hasHmoAuthorization) {
+  if (!entry?.id || hasFinanceActivity || hasHmoAuthorization) {
     return null;
   }
 
@@ -290,130 +276,36 @@ async function loadMatchedWaitingListEntryForStudent(tenantClient, {
     })[0] || null;
 }
 
-async function hasStudentLedgerActivity(tenantClient, { orgId = '', studentId = '' } = {}) {
-  const normalizedOrgId = normalizeString(orgId);
-  const normalizedStudentId = normalizeString(studentId);
-  if (!normalizedOrgId || !normalizedStudentId) {
-    return false;
-  }
-
-  const { data, error } = await withOrgScope(tenantClient, 'ledger_transactions', normalizedOrgId)
-    .select('id, amount, source_type, reverses_transaction_id')
-    .eq('student_id', normalizedStudentId)
-    .limit(1000);
-
-  if (error) {
-    if (error.code === '42P01') {
-      return false;
-    }
-    throw error;
-  }
-  return hasEffectiveLedgerActivity(data || []);
-}
-
+/**
+ * The waiting-list funding notice of a new student: shown until the wallet has any activity (a
+ * charged lesson or a payment) or the student has an HMO authorization.
+ */
 async function loadStudentIntakeFinanceNotice(tenantClient, {
   orgId = '',
   studentId = '',
-  snapshot = null,
+  clientProfileId = '',
+  hasFinanceActivity = false,
+  hasHmoAuthorization = false,
 } = {}) {
   const normalizedStudentId = normalizeString(studentId);
-  if (!normalizedStudentId || !snapshot?.student) {
-    return null;
-  }
-
-  const hasHmoAuthorization = Array.isArray(snapshot?.authorizations) && snapshot.authorizations.length > 0;
-  const hasLedgerActivity = await hasStudentLedgerActivity(tenantClient, { orgId, studentId: normalizedStudentId });
-  if (hasLedgerActivity || hasHmoAuthorization) {
+  if (!normalizedStudentId || hasFinanceActivity || hasHmoAuthorization) {
     return null;
   }
 
   const entry = await loadMatchedWaitingListEntryForStudent(tenantClient, {
     orgId,
     studentId: normalizedStudentId,
-    clientProfileId: snapshot?.student?.client_profile_id,
+    clientProfileId,
   });
 
-  return buildIntakeFinanceNotice({
-    entry,
-    hasLedgerActivity,
-    hasHmoAuthorization,
-  });
+  return buildIntakeFinanceNotice({ entry, hasFinanceActivity, hasHmoAuthorization });
 }
 
-export async function fetchBillingSnapshot(tenantClient, {
-  orgId = '',
-  studentId = '',
-  clientProfileId = '',
-  startDate = '',
-  endDate = '',
-} = {}) {
-  const service = new BillingLedgerService({ tenantClient, orgId });
-  if (normalizeString(studentId)) {
-    const snapshot = await service.getStudentBillingSnapshot({
-      studentId,
-      startDate: normalizeString(startDate) || null,
-      endDate: normalizeString(endDate) || null,
-    });
-    return {
-      ...snapshot,
-      intake_finance_notice: await loadStudentIntakeFinanceNotice(tenantClient, {
-        orgId,
-        studentId,
-        snapshot,
-      }),
-    };
-  }
-  if (normalizeString(clientProfileId)) {
-    return service.getClientBillingSnapshot({
-      clientProfileId,
-      startDate: normalizeString(startDate) || null,
-      endDate: normalizeString(endDate) || null,
-    });
-  }
-
-  // Only the student-billing policies are returned; they have one value (not dated).
-  const policies = await loadFinancePolicies(tenantClient, orgId, { asOf: todayKey() });
-  const { data: students, error } = await withOrgScope(tenantClient, 'students', orgId)
-    .select(`
-      id,
-      client_profile:client_profiles(
-        id,
-        first_name,
-        middle_name,
-        last_name
-      )
-    `)
-    .order('created_at', { ascending: false })
-    .limit(200);
-
-  if (error) {
-    throw error;
-  }
-
-  const studentSummaries = [];
-  for (const row of students || []) {
-    const snapshot = await service.getStudentBillingSnapshot({
-      studentId: row.id,
-      startDate: normalizeString(startDate) || null,
-      endDate: normalizeString(endDate) || null,
-    });
-    studentSummaries.push({
-      student_id: row.id,
-      student: snapshot.student || null,
-      balance: snapshot.summary?.balance ?? 0,
-      lesson_charge_total: snapshot.summary?.lesson_charge_total ?? 0,
-      hmo_charge_total: snapshot.summary?.hmo_charge_total ?? 0,
-      authorizations: await loadHmoAuthorizations(tenantClient, { orgId, studentId: row.id, activeOnly: true }),
-    });
-  }
-
-  return {
-    policies: {
-      billing_consumption_policy: policies.billingConsumptionPolicy,
-      hmo_non_attendance_billing_policy: policies.hmoNonAttendanceBillingPolicy,
-    },
-    student_summaries: studentSummaries,
-  };
+/** Whether a wallet statement has any money in it: a charged lesson, or a payment or adjustment not cancelled. */
+function statementHasActivity(statement) {
+  return (statement?.lines || []).some((line) => (
+    line.kind === 'lesson' ? line.counted && line.amount !== 0 : !line.cancelled_on && line.amount !== 0
+  ));
 }
 
 /** The client profile of a student, or null. */
@@ -455,7 +347,9 @@ export async function fetchClientWallet(tenantClient, { orgId = '', studentId = 
     intake_finance_notice: await loadStudentIntakeFinanceNotice(tenantClient, {
       orgId,
       studentId: normalizedStudentId,
-      snapshot: { student: { client_profile_id: resolvedClientProfileId }, authorizations },
+      clientProfileId: resolvedClientProfileId,
+      hasFinanceActivity: statementHasActivity(statement),
+      hasHmoAuthorization: authorizations.length > 0,
     }),
   };
 }

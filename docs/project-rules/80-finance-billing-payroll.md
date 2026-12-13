@@ -22,7 +22,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../src/features/finance/components/ClientWalletWorkspace.jsx`](../../src/features/finance/components/ClientWalletWorkspace.jsx)
 - [`../../src/features/students/components/HmoAuthorizationManager.jsx`](../../src/features/students/components/HmoAuthorizationManager.jsx)
 - [`../../api/billing/index.js`](../../api/billing/index.js)
-- [`../../api/consumption-entries/index.js`](../../api/consumption-entries/index.js)
 - [`../../api/hmo-authorizations/index.js`](../../api/hmo-authorizations/index.js)
 - [`../../api/payroll/index.js`](../../api/payroll/index.js)
 - [`../../api/payroll-adjustments/index.js`](../../api/payroll-adjustments/index.js)
@@ -44,7 +43,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
   create reversals,
   create HMO invoice batches,
   compute balances and billing snapshots.
-- `fetchBillingSnapshot`, `buildBillingDecision`, `buildDirectClientBillingDecision`, `reconcileStudentBilling` in [`../../api/_shared/student-billing.js`](../../api/_shared/student-billing.js) are compatibility/read helpers over the ledger service.
+- `fetchClientWallet` and `fetchClientsOverview` (the wallet screens), `buildBillingDecision`, `buildDirectClientBillingDecision`, `reconcileStudentBilling` in [`../../api/_shared/student-billing.js`](../../api/_shared/student-billing.js): the first two read the live engine; the last three are the ledger writes that S6 removes.
 - Finance policy helpers in [`../../api/_shared/employee-finance.js`](../../api/_shared/employee-finance.js)
 - HMO authorization loaders in [`../../api/_shared/hmo.js`](../../api/_shared/hmo.js)
 - Lesson-entitlement helpers in [`../../api/_shared/commitment-behavior.js`](../../api/_shared/commitment-behavior.js) — shared bucket semantics for `consumed`, `reserved`, and `available_to_book`
