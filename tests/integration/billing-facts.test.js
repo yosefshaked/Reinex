@@ -15,7 +15,7 @@ import process from 'node:process';
 import { before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
-import { computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
+import { computeClientWallets, computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -191,5 +191,40 @@ describe('live charges from billing_charge_facts (local stack)', () => {
     const all = byParticipant((await chargesOf(seed.org, { clientProfileId: seed.hmo.client_profile_id })).charges);
     assert.equal(all.get(seed.hmoNovember.id).coverage_status, 'covered');
     assert.equal(all.get(seed.hmoDecember.id).coverage_status, 'post_coverage');
+  });
+
+  it('the wallet: payments, a cancelled payment and an adjustment against the live charges of all time; old lesson charge rows are ignored', async () => {
+    const { orgId } = seed.org;
+    const clientProfileId = seed.private.client_profile_id;
+    const [account] = await insertRows('ledger_accounts', [{
+      org_id: orgId, account_type: 'student', client_profile_id: clientProfileId, student_id: seed.private.id,
+    }]);
+    const money = (direction, amount, sourceType, extra = {}) => ({
+      org_id: orgId, ledger_account_id: account.id, client_profile_id: clientProfileId, student_id: seed.private.id,
+      direction, amount, source_type: sourceType, effective_at: '2027-01-20T08:00:00Z',
+      transaction_type: direction, usage_type: direction === 'CREDIT' ? 'manual_topup' : 'manual_adjustment', ...extra,
+    });
+    const [paid] = await insertRows('ledger_transactions', [money('CREDIT', 50000, 'manual_payment')]);
+    const [cancelled] = await insertRows('ledger_transactions', [money('CREDIT', 10000, 'manual_payment')]);
+    await insertRows('ledger_transactions', [money('DEBIT', 10000, 'reversal', { reverses_transaction_id: cancelled.id, usage_type: 'refund' })]);
+    await insertRows('ledger_transactions', [money('DEBIT', 2000, 'manual_adjustment')]);
+    // The old ledger's lesson charge and its reversal: the live charges replace them.
+    const [oldCharge] = await insertRows('ledger_transactions', [money('DEBIT', 18000, 'lesson_charge', {
+      usage_type: 'standard', lesson_participant_id: seed.december.id,
+    })]);
+    await insertRows('ledger_transactions', [money('CREDIT', 18000, 'reversal', {
+      usage_type: 'manual_topup', reverses_transaction_id: oldCharge.id, lesson_participant_id: seed.december.id,
+    })]);
+
+    const facts = await loadBillingFacts(admin, orgId, { clientProfileId });
+    assert.deepEqual(facts.moneyEvents.map((row) => row.amount).sort((a, b) => a - b), [2000, 10000, 10000, 50000]);
+    assert.ok(facts.moneyEvents.some((row) => row.id === paid.id));
+    const { charges } = computeLiveCharges(facts, { now: NOW });
+    const wallet = computeClientWallets(facts, charges).get(clientProfileId);
+    // December 18000 + January 15000 + the unmarked January lesson 15000; the waived no-show is free.
+    assert.equal(wallet.charges_total, 48000);
+    assert.equal(wallet.unmarked_amount, 15000);
+    assert.equal(wallet.payments_total, 50000);
+    assert.equal(wallet.balance, 50000 - 2000 - 48000);
   });
 });

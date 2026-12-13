@@ -7185,8 +7185,8 @@ $function$;
 -- the charges of a client, or of the whole organisation, for a period, filtered here so the API
 -- never sends a list of ids. The lessons in the period, plus every lesson of the same student and
 -- service inside the dates of an HMO authorization that covers one of them (the slots are counted
--- over all of them), the authorizations, the lines already submitted to the fund, and the personal
--- price versions of the clients involved. Read only.
+-- over all of them), the authorizations, the lines already submitted to the fund, the personal
+-- price versions of the clients involved, and the clients' money events (all time). Read only.
 -- =================================================================
 
 CREATE OR REPLACE FUNCTION public.billing_charge_facts(
@@ -7289,6 +7289,39 @@ AS $function$
       WHERE h.org_id = p_org_id
         AND h.setting_key = 'price'
         AND h.client_profile_id IN (SELECT r.client_profile_id FROM all_rows AS r)
+    ), '[]'::jsonb),
+    -- The money that moved, for the wallet: every row on a client's accounts except the lesson
+    -- charges and their reversals, which the live charges replace. Not limited to the period: the
+    -- balance is over all time.
+    'money_events', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', lt.id,
+        'client_profile_id', COALESCE(la.client_profile_id, st.client_profile_id),
+        'direction', lt.direction,
+        'amount', lt.amount,
+        'source_type', lt.source_type,
+        'reverses_transaction_id', lt.reverses_transaction_id,
+        'effective_at', lt.effective_at,
+        'external_reference', lt.external_reference,
+        'notes', lt.notes,
+        'created_at', lt.created_at
+      ) ORDER BY lt.effective_at, lt.created_at)
+      FROM public.ledger_transactions AS lt
+      JOIN public.ledger_accounts AS la
+        ON la.id = lt.ledger_account_id
+       AND la.org_id = p_org_id
+      LEFT JOIN public.students AS st
+        ON st.id = la.student_id
+       AND st.org_id = p_org_id
+      WHERE lt.org_id = p_org_id
+        AND la.account_type IN ('student', 'client_profile')
+        AND lt.source_type <> 'lesson_charge'
+        AND NOT EXISTS (
+          SELECT 1 FROM public.ledger_transactions AS original
+          WHERE original.id = lt.reverses_transaction_id
+            AND original.source_type = 'lesson_charge'
+        )
+        AND (p_client_profile_id IS NULL OR COALESCE(la.client_profile_id, st.client_profile_id) = p_client_profile_id)
     ), '[]'::jsonb)
   );
 $function$;

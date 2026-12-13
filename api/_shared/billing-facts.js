@@ -8,7 +8,7 @@
  *
  * The caller authorises first (ensureMembership and its role check): the RPC trusts `orgId`.
  */
-import { assignHmoCoverage, resolveParticipantCharge, summarizeChargesByMonth } from './billing-calculation.js';
+import { assignHmoCoverage, computeWallet, resolveParticipantCharge, summarizeChargesByMonth } from './billing-calculation.js';
 import { loadFinancePolicies } from './employee-finance.js';
 import { normalizeAuthorizationRow } from './hmo.js';
 import { listTrackPriceVersions, loadTrackPriceRows } from './hmo-track-prices.js';
@@ -53,6 +53,7 @@ export async function loadBillingFacts(client, orgId, { clientProfileId = null, 
     authorizations: Array.isArray(facts.authorizations) ? facts.authorizations : [],
     submissions: Array.isArray(facts.submissions) ? facts.submissions : [],
     clientPriceRows: Array.isArray(facts.client_prices) ? facts.client_prices : [],
+    moneyEvents: Array.isArray(facts.money_events) ? facts.money_events : [],
     servicePriceRows,
     trackPriceRows,
     policies,
@@ -107,4 +108,42 @@ export function computeLiveCharges(facts, { now = new Date() } = {}) {
       now,
     }));
   return { charges, months: summarizeChargesByMonth(charges) };
+}
+
+const PAYMENT_SOURCE_TYPES = new Set(['manual_payment']);
+
+/**
+ * A ledger money row as computeWallet reads it. A reversal cancels the row it reverses; a payment
+ * received adds; any other row is an adjustment, signed by its direction (CREDIT adds to the
+ * client's balance, DEBIT takes from it).
+ */
+export function toMoneyEvent(row) {
+  const amount = Math.abs(Math.round(Number(row?.amount) || 0));
+  if (row?.reverses_transaction_id) return { id: row.id, kind: 'reversal', reverses_id: row.reverses_transaction_id, amount };
+  const credit = String(row?.direction || '').toUpperCase() === 'CREDIT';
+  if (credit && PAYMENT_SOURCE_TYPES.has(String(row?.source_type || ''))) return { id: row.id, kind: 'payment', amount };
+  return { id: row.id, kind: 'adjustment', amount: credit ? amount : -amount };
+}
+
+/**
+ * One wallet per client profile: the money events against the live charges. Give it the charges of
+ * all time (loadBillingFacts with no period): the balance is never limited to a period.
+ */
+export function computeClientWallets(facts, charges) {
+  const byClient = new Map();
+  const entry = (clientProfileId) => {
+    if (!byClient.has(clientProfileId)) byClient.set(clientProfileId, { moneyEvents: [], charges: [] });
+    return byClient.get(clientProfileId);
+  };
+  for (const row of facts?.moneyEvents || []) {
+    if (row?.client_profile_id) entry(row.client_profile_id).moneyEvents.push(toMoneyEvent(row));
+  }
+  for (const charge of charges || []) {
+    if (charge?.client_profile_id) entry(charge.client_profile_id).charges.push(charge);
+  }
+  const wallets = new Map();
+  for (const [clientProfileId, { moneyEvents, charges: clientCharges }] of byClient) {
+    wallets.set(clientProfileId, computeWallet({ moneyEvents, charges: clientCharges }));
+  }
+  return wallets;
 }

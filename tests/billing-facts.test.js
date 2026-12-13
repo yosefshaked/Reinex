@@ -56,3 +56,28 @@ test('a line already submitted keeps its slot, and the amounts follow the track 
   assert.equal(charges[0].amount, 4500);
   assert.equal(charges[0].hmo_claim_amount, 5000);
 });
+
+test('money rows: a payment adds, a reversal cancels its row, any other row is an adjustment by direction', async () => {
+  const { toMoneyEvent, computeClientWallets } = await import('../api/_shared/billing-facts.js');
+  assert.deepEqual(toMoneyEvent({ id: 'p', direction: 'CREDIT', amount: 50000, source_type: 'manual_payment' }), { id: 'p', kind: 'payment', amount: 50000 });
+  assert.deepEqual(toMoneyEvent({ id: 'a', direction: 'DEBIT', amount: 2000, source_type: 'manual_adjustment' }), { id: 'a', kind: 'adjustment', amount: -2000 });
+  assert.deepEqual(toMoneyEvent({ id: 'o', direction: 'CREDIT', amount: 3000, source_type: 'opening_balance' }), { id: 'o', kind: 'adjustment', amount: 3000 });
+  assert.deepEqual(toMoneyEvent({ id: 'r', direction: 'DEBIT', amount: 10000, source_type: 'reversal', reverses_transaction_id: 'p2' }),
+    { id: 'r', kind: 'reversal', reverses_id: 'p2', amount: 10000 });
+
+  const wallets = computeClientWallets({
+    moneyEvents: [
+      { id: 'p1', client_profile_id: 'cp-1', direction: 'CREDIT', amount: 50000, source_type: 'manual_payment' },
+      { id: 'p2', client_profile_id: 'cp-1', direction: 'CREDIT', amount: 10000, source_type: 'manual_payment' },
+      { id: 'r2', client_profile_id: 'cp-1', direction: 'DEBIT', amount: 10000, source_type: 'reversal', reverses_transaction_id: 'p2' },
+      { id: 'p3', client_profile_id: 'cp-2', direction: 'CREDIT', amount: 7000, source_type: 'manual_payment' },
+    ],
+  }, [
+    { client_profile_id: 'cp-1', counted: true, amount: 18000, unmarked: false },
+    { client_profile_id: 'cp-1', counted: true, amount: 15000, unmarked: true },
+    { client_profile_id: 'cp-1', counted: false, amount: 0 },
+  ]);
+  assert.equal(wallets.get('cp-1').balance, 50000 - 33000);
+  assert.equal(wallets.get('cp-1').unmarked_amount, 15000);
+  assert.equal(wallets.get('cp-2').balance, 7000);
+});
