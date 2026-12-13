@@ -110,7 +110,7 @@ This is the starting list. Each item is checked against every reader before it i
 - the `commitments` table;
 - `lesson_participants.price_charged`, `pricing_breakdown` and `commitment_id`;
 - `lesson_instances.is_closed`, `closed_reason`, `closed_by` and `closed_at`, the lesson-closure maintenance and the closure reasons in the UI;
-- `metadata.workflow.student_billing`, `hmo_claim` and `instructor_compensation` (S6 first confirms that pay does not read the last one);
+- `metadata.workflow.student_billing` and `hmo_claim`. `instructor_compensation` stays: checked 2026-12-13, pay reads it (`shouldParticipantTriggerInstructorCompensation`), because it holds the pay choice a person made for an absence, a fact no other column records;
 - ~~`grace_cancellation_requests`~~, replaced by the waiver fact: dropped in S5 (migration 0012), with the old backup conversions;
 - `hmo_invoice_batches` and `hmo_invoice_batch_items`;
 - `claim_batches` (see #43 and #44);
@@ -182,7 +182,8 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [ ] Payments, refunds, voids and manual adjustments stay in `ledger_transactions`, protected against duplicates. The wallet is keyed by the client profile.
 - [x] A lesson line's "לא לחייב על השיעור" marks an absence or an advance cancellation with a reason (the waiver, through the calendar attendance route, so its side effects run). A payment line's "ביטול התשלום" writes a linked reversal and the line stays, marked cancelled. Proven by the tester scenario `client-wallet`.
 - [ ] Lesson closure is removed; the lesson dialog gets its decisions from the server.
-- [ ] Writing `lesson_charge` rows and `metadata.workflow` billing decisions stops.
+- [ ] Writing `lesson_charge` rows and the `metadata.workflow` billing decisions (`student_billing`, `hmo_claim`) stops; `instructor_compensation` is the pay choice and stays.
+- [x] A waived absence asks no instructor pay choice, in the calendar's absence form and in "לא לחייב": it pays nothing (payroll PD4, PD20), so the choice had no effect. Proven by `tests/lesson-dialog-model.test.js`.
 
 ### S7: the HMO pipeline (after the mockup is approved)
 - [ ] A mockup of the month view: grouped by student, date or weekday; the stages; exceptions with their reasons; the unmarked list; the instructor's name for Clalit.
