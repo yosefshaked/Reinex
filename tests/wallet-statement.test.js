@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import {
   describeMoneyLine,
   describeMonthSums,
+  returnsHmoSlot,
   describePriceSource,
   describeUnmarkedIncluded,
   describeWaiver,
@@ -103,5 +104,13 @@ describe('the clients overview on screen', () => {
   it('a row opens the student page, or the one-time customer page', () => {
     assert.equal(walletPath(rows[0]), '/students/s-a/financial');
     assert.equal(walletPath(rows[1]), '/one-time-customers/b/financial');
+  });
+
+  it('only a covered lesson that took a slot gives it back', () => {
+    assert.equal(returnsHmoSlot({ price_source: 'hmo_copay', participant_status: 'attended' }), true);
+    assert.equal(returnsHmoSlot({ price_source: 'hmo_copay', participant_status: 'scheduled', unmarked: true }), true);
+    assert.equal(returnsHmoSlot({ price_source: 'hmo_copay', participant_status: 'no_show' }), false);
+    assert.equal(returnsHmoSlot({ price_source: 'hmo_post_coverage', participant_status: 'attended' }), false);
+    assert.equal(returnsHmoSlot({ price_source: 'service', participant_status: 'attended' }), false);
   });
 });

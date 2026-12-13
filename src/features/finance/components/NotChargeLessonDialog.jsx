@@ -8,6 +8,7 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 import { formatCurrency } from '@/lib/currency.js';
 import { toast } from '@/lib/toast.jsx';
 import { formatDateKey } from '@/lib/date-key-format.js';
+import { returnsHmoSlot } from '@/features/finance/lib/wallet-statement.js';
 
 const ABSENCE_OPTIONS = [
   { value: 'no_show', label: 'היעדרות' },
@@ -157,7 +158,7 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
 
           <div className="rounded-lg bg-slate-50 p-3 text-sm leading-6 text-slate-700">
             השיעור יישאר ברשימה עם {formatCurrency(0)}, והיתרה תעלה ב-{formatCurrency(amount)}.
-            {line?.price_source === 'hmo_copay' || line?.price_source === 'hmo_post_coverage' ? (
+            {returnsHmoSlot(line) ? (
               <span className="block text-xs text-slate-500">שיעור בכיסוי קופה: גם הניצול מהאישור יחזור.</span>
             ) : null}
           </div>

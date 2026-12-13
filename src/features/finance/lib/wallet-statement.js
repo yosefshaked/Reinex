@@ -115,6 +115,16 @@ export function describeUnmarkedIncluded(amount, count) {
     : `כולל ${formatCurrency(amount)} מ-${number} שיעורים שלא סומנו`;
 }
 
+/**
+ * Whether not charging this lesson also gives its slot back to the HMO authorization: only a lesson
+ * the fund covers (the copay) that took a slot, i.e. attended or unmarked. A no-show at the copay and
+ * a lesson after the quota never took one.
+ */
+export function returnsHmoSlot(line) {
+  if (line?.price_source !== 'hmo_copay') return false;
+  return Boolean(line.unmarked) || line.participant_status === 'attended';
+}
+
 /** A month's sums: "2 שיעורים ₪300.00 · שולם ₪500.00"; a month with no lesson shows only what was paid. */
 export function describeMonthSums(month) {
   const paid = `שולם ${formatCurrency(month?.paid || 0)}`;
