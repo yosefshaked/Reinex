@@ -7181,6 +7181,119 @@ END;
 $function$;
 
 -- =================================================================
+-- The live charge facts (stage 7 S5): everything api/_shared/billing-facts.js needs to compute
+-- the charges of a client, or of the whole organisation, for a period, filtered here so the API
+-- never sends a list of ids. The lessons in the period, plus every lesson of the same student and
+-- service inside the dates of an HMO authorization that covers one of them (the slots are counted
+-- over all of them), the authorizations, the lines already submitted to the fund, and the personal
+-- price versions of the clients involved. Read only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.billing_charge_facts(
+  p_org_id uuid,
+  p_client_profile_id uuid DEFAULT NULL,
+  p_from date DEFAULT NULL,
+  p_to date DEFAULT NULL,
+  p_time_zone text DEFAULT 'Asia/Jerusalem'
+)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+  WITH facts AS NOT MATERIALIZED (
+    SELECT
+      lp.id,
+      lp.student_id,
+      COALESCE(lp.client_profile_id, s.client_profile_id) AS client_profile_id,
+      lp.participant_status,
+      lp.charge_waived_at,
+      li.id AS lesson_instance_id,
+      li.datetime_start,
+      li.duration_minutes,
+      li.status AS instance_status,
+      li.service_id,
+      (li.datetime_start AT TIME ZONE p_time_zone)::date AS lesson_date
+    FROM public.lesson_participants AS lp
+    JOIN public.lesson_instances AS li
+      ON li.id = lp.lesson_instance_id
+     AND li.org_id = p_org_id
+    LEFT JOIN public.students AS s
+      ON s.id = lp.student_id
+     AND s.org_id = p_org_id
+    WHERE lp.org_id = p_org_id
+  ),
+  in_period AS (
+    SELECT f.*
+    FROM facts AS f
+    WHERE (p_client_profile_id IS NULL OR f.client_profile_id = p_client_profile_id)
+      AND (p_from IS NULL OR f.lesson_date >= p_from)
+      AND (p_to IS NULL OR f.lesson_date <= p_to)
+  ),
+  auths AS (
+    SELECT a.*, t.default_post_coverage_policy AS track_post_coverage_policy
+    FROM public.hmo_authorizations AS a
+    LEFT JOIN public.hmo_provider_tracks AS t
+      ON t.id = a.provider_track_id
+     AND t.org_id = p_org_id
+    WHERE a.org_id = p_org_id
+      AND EXISTS (
+        SELECT 1 FROM in_period AS ip
+        WHERE ip.student_id = a.student_id AND ip.service_id = a.service_id
+      )
+  ),
+  slot_rows AS (
+    SELECT DISTINCT f.*
+    FROM facts AS f
+    JOIN auths AS a
+      ON a.student_id = f.student_id
+     AND a.service_id = f.service_id
+     AND (a.valid_from IS NULL OR f.lesson_date >= a.valid_from)
+     AND (a.expires_at IS NULL OR f.lesson_date <= a.expires_at)
+  ),
+  all_rows AS (
+    SELECT ip.*, true AS in_period FROM in_period AS ip
+    UNION ALL
+    SELECT sr.*, false AS in_period
+    FROM slot_rows AS sr
+    WHERE NOT EXISTS (SELECT 1 FROM in_period AS ip WHERE ip.id = sr.id)
+  )
+  SELECT jsonb_build_object(
+    'participants', COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.datetime_start, r.id) FROM all_rows AS r), '[]'::jsonb),
+    'authorizations', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at) FROM auths AS a), '[]'::jsonb),
+    'submissions', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'lesson_participant_id', bi.lesson_participant_id,
+        'hmo_authorization_id', bi.hmo_authorization_id,
+        'submitted_at', b.submitted_at
+      ))
+      FROM public.hmo_invoice_batch_items AS bi
+      JOIN public.hmo_invoice_batches AS b
+        ON b.id = bi.batch_id
+       AND b.org_id = p_org_id
+      WHERE bi.org_id = p_org_id
+        AND bi.lesson_participant_id IS NOT NULL
+        AND bi.status NOT IN ('draft', 'cancelled')
+        AND b.status NOT IN ('draft', 'cancelled')
+        AND bi.hmo_authorization_id IN (SELECT a.id FROM auths AS a)
+    ), '[]'::jsonb),
+    'client_prices', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'client_profile_id', h.client_profile_id,
+        'setting_key', h.setting_key,
+        'effective_date', h.effective_date,
+        'settings_value', h.settings_value
+      ))
+      FROM public.client_settings_history AS h
+      WHERE h.org_id = p_org_id
+        AND h.setting_key = 'price'
+        AND h.client_profile_id IN (SELECT r.client_profile_id FROM all_rows AS r)
+    ), '[]'::jsonb)
+  );
+$function$;
+
+-- =================================================================
 -- Students roster (api/students-list, the list GET)
 -- =================================================================
 -- Filters, sorts and pages the students of one organisation in a single query, so the API never
@@ -7429,6 +7542,8 @@ REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[
 GRANT EXECUTE ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) TO service_role;
 REVOKE ALL ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) TO service_role;
 REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

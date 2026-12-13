@@ -216,32 +216,46 @@ export async function loadHmoAuthorizations(tenantClient, {
   const trackMap = await loadHmoTrackMap(tenantClient, authorizations.map((row) => row.provider_track_id), normalizedOrgId);
 
   return authorizations.map((row) => {
-    const provider = providerMap.get(row.provider_id) || null;
     const providerTrack = trackMap.get(row.provider_track_id) || null;
     return {
-      ...row,
-      authorized_lessons: Math.max(0, Math.round(Number(row.authorized_lessons) || 0)),
-      covered_customer_charge_amount: row?.covered_customer_charge_amount == null
-        ? null
-        : coerceAgorot(row.covered_customer_charge_amount),
-      covered_insurer_claim_amount: row?.covered_insurer_claim_amount == null
-        ? null
-        : coerceAgorot(row.covered_insurer_claim_amount),
-      post_coverage_policy: normalizePostCoveragePolicy(
-        row?.post_coverage_policy,
-        normalizePostCoveragePolicy(providerTrack?.default_post_coverage_policy, 'service_default'),
-      ),
-      post_coverage_customer_charge_amount: row?.post_coverage_customer_charge_amount == null
-        ? null
-        : coerceAgorot(row.post_coverage_customer_charge_amount),
-      status: normalizeAuthorizationStatus(row.status),
-      provider,
+      ...normalizeAuthorizationRow(row, {
+        trackPostCoveragePolicy: providerTrack?.default_post_coverage_policy,
+        trackPriceVersions: providerTrack?.price_versions,
+      }),
+      provider: providerMap.get(row.provider_id) || null,
       provider_track: providerTrack,
-      // An empty amount follows the track: authorizationOnDate reads these versions for a lesson date.
-      track_price_versions: providerTrack?.price_versions || [],
-      metadata: isPlainObject(row?.metadata) ? row.metadata : {},
     };
   });
+}
+
+/**
+ * One authorization row as billing reads it: whole lessons, agorot amounts (an empty amount stays
+ * null: it follows the track), the post-coverage policy (the track's when the row has none) and the
+ * track's price versions, which authorizationOnDate reads for a lesson date. Pure; the live charges
+ * (billing-facts.js) call it on the rows of billing_charge_facts.
+ */
+export function normalizeAuthorizationRow(row, { trackPostCoveragePolicy = null, trackPriceVersions = [] } = {}) {
+  return {
+    ...row,
+    authorized_lessons: Math.max(0, Math.round(Number(row.authorized_lessons) || 0)),
+    covered_customer_charge_amount: row?.covered_customer_charge_amount == null
+      ? null
+      : coerceAgorot(row.covered_customer_charge_amount),
+    covered_insurer_claim_amount: row?.covered_insurer_claim_amount == null
+      ? null
+      : coerceAgorot(row.covered_insurer_claim_amount),
+    post_coverage_policy: normalizePostCoveragePolicy(
+      row?.post_coverage_policy,
+      normalizePostCoveragePolicy(trackPostCoveragePolicy, 'service_default'),
+    ),
+    post_coverage_customer_charge_amount: row?.post_coverage_customer_charge_amount == null
+      ? null
+      : coerceAgorot(row.post_coverage_customer_charge_amount),
+    status: normalizeAuthorizationStatus(row.status),
+    // An empty amount follows the track: authorizationOnDate reads these versions for a lesson date.
+    track_price_versions: Array.isArray(trackPriceVersions) ? trackPriceVersions : [],
+    metadata: isPlainObject(row?.metadata) ? row.metadata : {},
+  };
 }
 
 export function isAuthorizationDateCovered(row, lessonDate = '') {
