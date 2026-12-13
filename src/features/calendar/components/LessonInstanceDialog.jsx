@@ -53,7 +53,8 @@ import {
   buildConflictLines,
   hasAttendanceMarkChanged,
   resolveExcuseRequestField,
-  absenceCompensationChoice,
+  absenceNeedsPayChoice,
+  absencePayDecisionToSend,
   resolveEditClockChangeNotice,
 } from '../utils/lessonDialogModel.js';
 import { lessonLocalStartFields } from '@/lib/clock-change.js';
@@ -799,8 +800,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       setAbsenceFormError('לא ניתן להמשיך לפני טעינת דרישות הסטטוס מהשרת.');
       return;
     }
-    if (absenceRequirements.requires_instructor_compensation_decision && !absenceForm.instructorCompensationDecision) {
-      setAbsenceFormError('יש לבחור אם המדריך/ה יקבל/תקבל שכר על המפגש.');
+    // A waived absence pays the instructor nothing (payroll PD4, PD20), so it needs no pay choice.
+    const applyGraceWaiver = shouldShowGraceWaiver(billingPolicy, absenceForm.status) && absenceForm.waiveFee === true;
+    if (absenceNeedsPayChoice(absenceRequirements, applyGraceWaiver) && !absenceForm.instructorCompensationDecision) {
+      setAbsenceFormError('יש לבחור אם לשלם שכר על המפגש.');
       return;
     }
     const currentParticipant = displayParticipants.find((entry) => entry.id === absenceForm.participantId);
@@ -808,11 +811,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       setAbsenceFormError('לא ניתן למצוא את המשתתף/ת לעדכון.');
       return;
     }
-    const applyGraceWaiver = shouldShowGraceWaiver(billingPolicy, absenceForm.status) && absenceForm.waiveFee === true;
     // Every absence is previewed by the server (the one-line confirm strip) before it is saved.
     await openAttendancePreview(currentParticipant, absenceForm.status, {
       notes: absenceForm.notes,
-      instructorCompensationDecision: absenceCompensationChoice(absenceForm),
+      instructorCompensationDecision: absencePayDecisionToSend(absenceForm, applyGraceWaiver),
       isExcused: applyGraceWaiver,
     });
   }
@@ -1430,8 +1432,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     error: restorePreviewError,
     note: [
       pendingPreview?.isExcused ? 'ויתור על חיוב' : '',
-      pendingPreview?.instructorCompensationDecision === 'compensated' ? 'המדריך/ה יקבל/תקבל שכר' : '',
-      pendingPreview?.instructorCompensationDecision === 'not_compensated' ? 'ללא שכר למדריך/ה' : '',
+      pendingPreview?.instructorCompensationDecision === 'compensated' ? 'ישולם שכר על המפגש' : '',
+      pendingPreview?.instructorCompensationDecision === 'not_compensated' ? 'ללא שכר על המפגש' : '',
     ].filter(Boolean).join(' · '),
     unchanged: isPendingMarkUnchanged(pendingPreview),
   } : null;
@@ -2159,7 +2161,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
                   <div className="flex items-center gap-3 px-4 py-3 text-sm">
                     {clinicCancellationPaysInstructor ? <Check className="h-4 w-4 shrink-0 text-emerald-500" /> : <X className="h-4 w-4 shrink-0 text-slate-400" />}
                     <span className="text-slate-700">
-                      {clinicCancellationPaysInstructor ? 'המדריך/ה יקבל/תקבל שכר לפי מדיניות הארגון' : 'ללא שכר למדריך/ה'}
+                      {clinicCancellationPaysInstructor ? 'ישולם שכר לפי מדיניות הארגון' : 'ללא שכר על המפגש'}
                     </span>
                   </div>
                 </div>

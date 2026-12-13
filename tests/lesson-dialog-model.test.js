@@ -24,6 +24,8 @@ import {
   hasAttendanceMarkChanged,
   resolveExcuseRequestField,
   absenceCompensationChoice,
+  absenceNeedsPayChoice,
+  absencePayDecisionToSend,
   readStoredAttendanceMark,
   isCancellationStatus,
   isResolvedParticipantStatus,
@@ -1048,6 +1050,17 @@ describe('hasAttendanceMarkChanged', () => {
   it('ignores surrounding spaces in notes and a missing notes field', () => {
     assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: '  חולה ' }), false);
     assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: undefined }), false);
+  });
+
+  it('a waived absence asks no pay choice and sends none (payroll PD4, PD20)', () => {
+    const needs = { requires_instructor_compensation_decision: true };
+    assert.equal(absenceNeedsPayChoice(needs, false), true);
+    assert.equal(absenceNeedsPayChoice(needs, true), false);
+    assert.equal(absenceNeedsPayChoice({ requires_instructor_compensation_decision: false }, false), false);
+    assert.equal(absenceNeedsPayChoice(null, false), false);
+    const clicked = { instructorCompensationDecision: 'compensated', compensationFromPolicy: false };
+    assert.equal(absencePayDecisionToSend(clicked, false), 'compensated');
+    assert.equal(absencePayDecisionToSend(clicked, true), null);
   });
 
   it('sends a pay choice only when a person made it, not the policy preset', () => {

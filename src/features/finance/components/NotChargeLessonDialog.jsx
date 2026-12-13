@@ -18,14 +18,12 @@ const ABSENCE_OPTIONS = [
 /**
  * "לא לחייב על השיעור" (stage 7 S6): marks the lesson as an absence with a waiver and a reason.
  * It saves through the calendar attendance route, like the lesson dialog, so the attendance, the
- * instructor's pay and the bill change together. When the absence needs the instructor's pay
- * decision, the choice starts from the pay settings on the lesson's date.
+ * instructor's pay and the bill change together. A waived absence pays the instructor nothing
+ * (payroll PD4, PD20), so the dialog asks no pay question and says so.
  */
 export default function NotChargeLessonDialog({ open, onOpenChange, line, clientName = '', session, orgId, onSaved }) {
   const [status, setStatus] = useState('no_show');
   const [reason, setReason] = useState('');
-  const [requirements, setRequirements] = useState(null);
-  const [instructorPaid, setInstructorPaid] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -35,28 +33,6 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
     setReason('');
     setError('');
   }, [line, open]);
-
-  useEffect(() => {
-    if (!open || !line || !orgId) return undefined;
-    let cancelled = false;
-    setRequirements(null);
-    authenticatedFetch('calendar/attendance', {
-      session,
-      method: 'POST',
-      body: { org_id: orgId, action: 'status-requirements', participant_status: status, instance_id: line.lesson_instance_id },
-    })
-      .then((payload) => {
-        if (cancelled) return;
-        setRequirements(payload || null);
-        setInstructorPaid(payload?.instructor_earnings_applies === true);
-      })
-      .catch(() => {
-        if (!cancelled) setRequirements({ requires_instructor_compensation_decision: false });
-      });
-    return () => { cancelled = true; };
-  }, [line, open, orgId, session, status]);
-
-  const needsPayDecision = requirements?.requires_instructor_compensation_decision === true;
 
   async function handleConfirm() {
     if (!reason.trim()) {
@@ -75,9 +51,6 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
           participant_status: status,
           is_excused: true,
           reason: reason.trim(),
-          ...(needsPayDecision
-            ? { instructor_compensation_decision: instructorPaid ? 'compensated' : 'not_compensated' }
-            : {}),
         },
       });
       toast.success('השיעור עודכן ללא חיוב.');
@@ -133,39 +106,19 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
             {error ? <p className="text-xs text-red-600">{error}</p> : null}
           </div>
 
-          {needsPayDecision ? (
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-700">שכר למדריך על השיעור</div>
-              <div className="flex gap-2" role="radiogroup" aria-label="שכר למדריך על השיעור">
-                {[{ value: true, label: 'משולם' }, { value: false, label: 'לא משולם' }].map((option) => (
-                  <button
-                    key={option.label}
-                    type="button"
-                    role="radio"
-                    aria-checked={instructorPaid === option.value}
-                    onClick={() => setInstructorPaid(option.value)}
-                    className={`rounded-full border px-3.5 py-2 text-sm ${instructorPaid === option.value
-                      ? 'border-indigo-600 bg-indigo-50 font-semibold text-indigo-800'
-                      : 'border-slate-300 bg-white text-slate-700'}`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-slate-500">ברירת המחדל לפי הגדרות השכר בתאריך השיעור.</p>
-            </div>
-          ) : null}
-
           <div className="rounded-lg bg-slate-50 p-3 text-sm leading-6 text-slate-700">
             השיעור יישאר ברשימה עם {formatCurrency(0)}, והיתרה תעלה ב-{formatCurrency(amount)}.
             {returnsHmoSlot(line) ? (
               <span className="block text-xs text-slate-500">שיעור בכיסוי קופה: גם הניצול מהאישור יחזור.</span>
             ) : null}
+            <span className="block text-xs text-slate-500">
+              {line?.instructor_name ? `ללא שכר ל${line.instructor_name} על השיעור.` : 'ללא שכר על השיעור.'}
+            </span>
           </div>
         </div>
 
         <DialogFooter className="gap-2 sm:justify-start">
-          <Button type="button" onClick={handleConfirm} disabled={saving || !requirements}>
+          <Button type="button" onClick={handleConfirm} disabled={saving}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             אישור
           </Button>

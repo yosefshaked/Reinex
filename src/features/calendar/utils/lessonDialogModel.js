@@ -250,6 +250,24 @@ export function absenceCompensationChoice(form) {
 }
 
 /**
+ * Whether the absence form asks for the instructor's pay: when the server says the status needs a
+ * decision, and the fee is not waived. A waived absence pays nothing (payroll PD4, PD20).
+ *
+ * @param {{ requires_instructor_compensation_decision?: boolean } | null} requirements
+ * @param {boolean} waived
+ */
+export function absenceNeedsPayChoice(requirements, waived) {
+  return Boolean(requirements?.requires_instructor_compensation_decision) && !waived;
+}
+
+/**
+ * The pay decision an absence save sends: none for a waived absence, otherwise the form's choice.
+ */
+export function absencePayDecisionToSend(form, waived) {
+  return waived ? null : absenceCompensationChoice(form);
+}
+
+/**
  * The attendance mark stored on a participant row, in the shape the save sends: status, notes, the
  * instructor pay decision and whether the fee was waived.
  */

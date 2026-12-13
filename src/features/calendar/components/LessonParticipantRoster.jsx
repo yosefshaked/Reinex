@@ -33,7 +33,8 @@ import {
 import { getParticipantDisplayName } from '../utils/participantDisplay.js';
 import {
   ATTENDANCE_MARK_UNCHANGED_REASON,
-  absenceCompensationChoice,
+  absenceNeedsPayChoice,
+  absencePayDecisionToSend,
   getParticipantCardHref,
   getParticipantStatusDisplay,
   hasAttendanceMarkChanged,
@@ -231,14 +232,16 @@ function AbsenceForm({
   onClose,
   onContinue,
 }) {
-  const needsCompensation = Boolean(requirements?.requires_instructor_compensation_decision)
-    && ABSENCE_STATUSES.includes(absenceForm.status);
   const waiverEligible = shouldShowGraceWaiver(billingPolicy, absenceForm.status);
+  // A waived absence pays the instructor nothing (payroll PD4, PD20): no pay choice to make.
+  const waived = waiverEligible && absenceForm.waiveFee === true;
+  const needsCompensation = ABSENCE_STATUSES.includes(absenceForm.status)
+    && absenceNeedsPayChoice(requirements, waived);
   const unchanged = !hasAttendanceMarkChanged(participant, {
     status: absenceForm.status,
     notes: absenceForm.notes,
-    instructorCompensationDecision: absenceCompensationChoice(absenceForm),
-    isExcused: waiverEligible && absenceForm.waiveFee === true,
+    instructorCompensationDecision: absencePayDecisionToSend(absenceForm, waived),
+    isExcused: waived,
   });
   const unchangedHintId = `absence-unchanged-${participant.id}`;
   const chip = (selected) => `inline-flex flex-col items-start rounded-lg border px-3 py-1.5 text-start text-xs font-bold transition ${
@@ -311,6 +314,11 @@ function AbsenceForm({
             />
             <Label htmlFor={`waive-fee-${participant.id}`} className="text-xs font-semibold">ויתור על החיוב</Label>
           </div>
+          {waived ? (
+            <p className="mt-1 text-[11px] text-slate-500">
+              {instructorName ? `ללא שכר ל${instructorName} על המפגש.` : 'ללא שכר על המפגש.'}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
