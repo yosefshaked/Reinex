@@ -1,11 +1,11 @@
 # Student billing: live charges, one wallet, HMO pipeline (stage 7)
 
 ## Resume here
-- **Stage:** S0 to S4 are done (S3 and S4 on 2026-12-10). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S5. One live charge engine, run beside the ledger.
-- **Migrations 0007 (S1), 0008 (S2), 0009 and 0010 (S3) run by hand on the shared database before `setup-sql.js`,** as every migration. 0009 and 0010 have not been run on the shared tester database yet: 0010 drops `"Services".default_customer_charge_amount` and `students.special_rate`, which other local checkouts still write.
-- **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `tests/billing-calculation.test.js` (S5 and S6), and `npm run test:billing-scale` against a local stack (S5 and S6).
-- **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration` and `npm run test:money-history-integration`.
+- **Stage:** S0 to S5 are done (S5 on 2026-12-13). The plan was written on 2026-12-07 after the owner's decisions below.
+- **Next subtask:** S6. Switch billing to the wallet: the pages read `loadBillingFacts` and `computeLiveCharges` (rule 80, "Loading the live charges").
+- **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0013 have run on the local tester database and on the isolated stack.
+- **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `npm run test:billing-scale` against a local stack (S6: the billing page and the Financials overview still read the old way; both cases fail, as expected, on 2026-12-13).
+- **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration`, `npm run test:money-history-integration`, `npm run test:charge-waiver-integration`, `npm run test:hmo-track-prices-integration` and `npm run test:billing-facts-integration`.
 - **Blockers:** none.
 - **Before building S7,** the owner approves a mockup of the HMO pipeline.
 - **Branch:** `feat/stage7-student-billing` (PR #85 to `staging`). It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
@@ -166,8 +166,12 @@ Each subtask is one commit, and the tests run before the next one starts.
   - An authorization amount equal to its track's amount when the change ships becomes "follows the track"; one that differs stays its own. **Why:** the owner's case (2026-12-10): from 1.1.2027 every lesson costs ₪35 copay and ₪155 from the HMO, with 40 lessons already in the calendar; open authorizations must follow, and an amount set on purpose must not.
   - Saving a track price from a date lists the open authorizations with their own amount, which the new price does not reach.
   - A lesson already submitted to the HMO keeps its submitted amount; the difference shows as an anomaly (S7).
-- [ ] A submitted line keeps its slot: in S5 and S6 the engine reads the submissions from `hmo_invoice_batch_items` (a non-draft, non-cancelled item holds the participant, the authorization and the date), because that is where the current submit action records them. **Changed 2026-12-10 (one fact in one place):** `insurance_submissions` is created in S7 together with its writer, the HMO pipeline; creating it in S5 would leave it empty or need a double write, and would break the S5.7 comparison against today's claims. Owner, 2026-12-13: accepted, on the condition that S7 removes the old batch tables and their code entirely; the submitted items move by the S7 migration. Concurrent submissions on the last slot are serialised in the S7 RPC.
-- [ ] A comparison against today's ledger on the QA data; every difference is explained before S6.
+- [x] A submitted line keeps its slot (proven by `tests/integration/billing-facts.test.js`): in S5 and S6 the engine reads the submissions from `hmo_invoice_batch_items` (a non-draft, non-cancelled item holds the participant, the authorization and the date), because that is where the current submit action records them. **Changed 2026-12-10 (one fact in one place):** `insurance_submissions` is created in S7 together with its writer, the HMO pipeline; creating it in S5 would leave it empty or need a double write, and would break the S5.7 comparison against today's claims. Owner, 2026-12-13: accepted, on the condition that S7 removes the old batch tables and their code entirely; the submitted items move by the S7 migration. Concurrent submissions on the last slot are serialised in the S7 RPC.
+- [x] A comparison against today's ledger on the QA data; every difference is explained before S6. Run 2026-12-13 on the local tester database (one org, 357 participants, 206 ledger charge and reversal rows) with a one-off read-only script: for each participant, the ledger's net per side (student, fund) against `computeLiveCharges`. 241 participants agree on both sides; 116 differ, all explained:
+  - 114 past lessons nobody marked: the engine charges them at the service price as attended and flags them `unmarked` (rule 1, PD14); the ledger charges a lesson only once it is marked. Intended.
+  - 2 HMO lessons marked attended, covered by an authorization with free slots: the engine claims ₪100 from the fund; the ledger has no row. The ledger's own read-only check (`inspectHmoClaimReadiness`) expects that claim too (`desired_hmo_entry: ok`, `primary_reason: receivable_rows`): the lessons were never synced after they were marked (an old `hmo-claiming` run). The stored ledger went stale; the live engine cannot.
+  - No participant has a ledger charge the engine does not know.
+  The QA data is narrow (one service price, a fully-paid HMO track, no personal prices, policy changes or waivers); those rules are proven by the integration tests on a real database (`billing-facts`, `dated-billing`, `charge-waiver`, `hmo-track-prices`).
 
 ### S6: switch billing to the wallet
 - [ ] Student and client billing pages: the live wallet balance, the "₪X from lessons not marked" highlight with its drill-down, and an explained line per correction.
