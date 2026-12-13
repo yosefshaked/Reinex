@@ -46,11 +46,9 @@ The one exception is the public announcement endpoint (`api/announcement/`) whic
 
 Current example: `Admin Tools` lives at `/system-admin/admin-tools` and is backed by `api/system-admin-admin-tools/`.
 
-Admin Tools has two kinds of tool:
-- **Read-only diagnostics** use `GET`, for example `hmo_claim_readiness`.
-- **Write jobs** use `POST` with `tool` in the body. The first is `lesson_closure_resync` (logic in [`../../api/_shared/lesson-closure-maintenance.js`](../../api/_shared/lesson-closure-maintenance.js), UI in `src/admin/modules/LessonClosureResyncTool.jsx`). It re-evaluates stored lesson closure state in keyset pages. `preview` never writes. `apply` writes only changed lessons, which bumps their versions, and logs `system_admin.lesson_closure_resync` to `audit_log`.
+Admin Tools has read-only diagnostics, served by `GET` with `tool` in the query, for example `hmo_claim_readiness`. The only write job, the lesson closure re-sync, was removed with lesson closure (stage 7 S6), so the endpoint accepts `GET` only.
 
-New write jobs follow the same pattern: preview then apply, one page per request (the console loops on `next_cursor`), shared plan/apply code with the product flow, and an audit row for every apply page that changes data.
+A new write job uses `POST` with `tool` in the body and follows this pattern: preview then apply, one page per request (the console loops on `next_cursor`), shared plan/apply code with the product flow, and an audit row for every apply page that changes data.
 
 If you only add to `LIVE_ELEMENTS` but forget the `<Route>`, navigation will hit the catch-all `path="*"` and redirect loop (triggers repeated `is_system_admin` checks visible as network spam).
 

@@ -121,9 +121,7 @@ Calendar
 │   ├── Tab: משתתפים (Participants)
 │   │   ├── Per-student attendance toggle
 │   │   └── [WhatsApp icon] per student → message student/guardian
-│   ├── Tab: מצב שיעור (Lesson Status)
-│   │   └── Closure progress chain:
-│   │       attendance ✓ → billing ✓ → earnings ✓ → HMO claim ✓
+│   ├── Footer: what is still missing (unmarked participants, session reports); a lesson is never "closed" and stays editable unless a paid HMO claim locks it
 │   └── Tab: ניהול (Management)
 │       ├── Source template info
 │       └── Audit trail

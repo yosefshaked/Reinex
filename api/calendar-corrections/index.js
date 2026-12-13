@@ -15,7 +15,6 @@ import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { parseExpectedVersion, respondWithVersionConflict } from '../_shared/calendar-editing.js';
 import { buildInstanceCorrectionPreview } from '../_shared/calendar-corrections.js';
 import { createDashboardTask } from '../_shared/dashboard-tasks.js';
-import { syncLessonClosureState } from '../_shared/calendar-workflow.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { ACTIVE_LESSON_INSTANCE_STATUSES, normalizeLessonInstanceStatus } from '../_shared/lesson-instance-status.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
@@ -423,15 +422,6 @@ export default async function calendarCorrections(context, req) {
       reasonCode,
       reasonText,
     });
-
-    try {
-      await syncLessonClosureState(supabase, originalInstanceId, userId);
-    } catch (closureError) {
-      context.log?.warn?.('calendar-corrections failed to sync lesson closure after correction', {
-        message: closureError?.message,
-        originalInstanceId,
-      });
-    }
 
     await logAuditEvent(supabase, {
       orgId,

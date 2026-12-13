@@ -32,7 +32,7 @@ export default function UnmarkedLessonsDialog({ open, onOpenChange, lessons = []
               </span>
               <span className="font-semibold">{formatCurrency(-lesson.amount)}</span>
               <Link
-                to={`/calendar?date=${lesson.date}`}
+                to={`/calendar?date=${lesson.date}&lesson=${lesson.lesson_instance_id}`}
                 className="rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs text-indigo-800 hover:bg-indigo-100"
               >
                 סימון ביומן

@@ -1,16 +1,9 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
-import { ensureSystemAdmin, normalizeString, parseRequestBody, readEnv, respond } from '../_shared/org-bff.js';
+import { ensureSystemAdmin, normalizeString, readEnv, respond } from '../_shared/org-bff.js';
 import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
-import { logAuditEvent } from '../_shared/audit-log.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
-import {
-  buildLessonClosureResyncAuditEvent,
-  LESSON_CLOSURE_RESYNC_TOOL,
-  normalizeLessonClosureResyncRequest,
-  runLessonClosureResyncBatch,
-} from '../_shared/lesson-closure-maintenance.js';
 
 function isUuidLike(value) {
   const normalized = normalizeString(value);
@@ -26,73 +19,9 @@ function parseClaimIds(rawValue) {
     .filter(Boolean)));
 }
 
-// Write tools (POST). Each call processes one page so it stays well inside the Functions timeout;
-// the console keeps calling with `next_cursor` until it is null.
-async function runMaintenanceTool(context, req, supabase, admin) {
-  const body = parseRequestBody(req);
-  const tool = normalizeString(body?.tool).toLowerCase();
-  if (tool !== LESSON_CLOSURE_RESYNC_TOOL) {
-    return respond(context, 400, { message: 'unsupported_admin_tool' });
-  }
-
-  const { request, error: requestError } = normalizeLessonClosureResyncRequest(body);
-  if (requestError) {
-    return respond(context, 400, { message: requestError });
-  }
-
-  try {
-    const result = await runLessonClosureResyncBatch(supabase, request, {
-      actorUserId: admin?.userId || null,
-      onLessonError: (lessonInstanceId, lessonError) => {
-        context.log?.warn?.('system-admin-admin-tools: lesson closure re-sync failed for a lesson', {
-          lessonInstanceId,
-          message: lessonError?.message,
-        });
-      },
-    });
-
-    // The page's lessons are already written at this point, so a failed audit write must not turn the
-    // response into an error (the console would stop and hide real progress); report it instead.
-    const auditEvent = buildLessonClosureResyncAuditEvent({ admin, request, result });
-    let auditLogged = null;
-    if (auditEvent) {
-      try {
-        auditLogged = Boolean(await logAuditEvent(supabase, auditEvent));
-      } catch (auditError) {
-        auditLogged = false;
-        context.log?.error?.('system-admin-admin-tools: failed to audit lesson closure re-sync', {
-          message: auditError?.message,
-          changedCount: auditEvent.details.changed_lesson_instance_ids.length,
-        });
-      }
-    }
-
-    return respond(context, 200, { ...result, audit_logged: auditLogged, ran_at: new Date().toISOString() });
-  } catch (error) {
-    context.log?.error?.('system-admin-admin-tools: lesson closure re-sync failed', {
-      message: error?.message,
-      mode: request.mode,
-      orgId: request.orgId,
-      cursor: request.cursor,
-    });
-    return respondTrackedError(context, req, supabase, {
-      status: 500,
-      message: 'failed_to_run_admin_tool',
-      userId: admin?.userId,
-      error,
-      metadata: {
-        tool: LESSON_CLOSURE_RESYNC_TOOL,
-        mode: request.mode,
-        org_id: request.orgId,
-        cursor: request.cursor,
-      },
-    });
-  }
-}
-
 export default async function systemAdminAdminTools(context, req) {
   const method = String(req.method || 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'POST') {
+  if (method !== 'GET') {
     return respond(context, 405, { message: 'method_not_allowed' });
   }
 
@@ -115,10 +44,6 @@ export default async function systemAdminAdminTools(context, req) {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (err) {
     return respondWithTracking(context, req, supabase, err.statusCode || 403, { message: err.message || 'forbidden' }, { error: err });
-  }
-
-  if (method === 'POST') {
-    return runMaintenanceTool(context, req, supabase, admin);
   }
 
   const tool = normalizeString(req?.query?.tool).toLowerCase() || 'hmo_claim_readiness';

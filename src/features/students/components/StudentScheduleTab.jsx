@@ -117,18 +117,6 @@ function getParticipantStatusConfig(status) {
   }
 }
 
-function getClosedReasonLabel(reason) {
-  const map = {
-    student_request: 'בקשת תלמיד',
-    clinic_closure: 'סגירת מרפאה',
-    instructor_unavailable: 'מדריך לא זמין',
-    doctor_note: 'אישור רופא',
-    no_show: 'אי הגעה',
-    other: 'אחר',
-  };
-  return map[reason] || reason || null;
-}
-
 /**
  * Schedule tab: lesson templates, upcoming instances, and lesson history.
  *
@@ -436,9 +424,8 @@ export default function StudentScheduleTab({ studentId }) {
                       const partStatusCfg = participant
                         ? getParticipantStatusConfig(participant.participant_status)
                         : null;
-                      const closedReason = getClosedReasonLabel(displayInstance.closed_reason);
                       const participantNote = participant?.metadata?.notes || null;
-                      const reasonOrNote = participantNote || closedReason;
+                      const reasonOrNote = participantNote;
                       return (
                         <TableRow key={inst.id}>
                           <TableCell className="font-medium text-sm">{formatDate(displayInstance.datetime_start)}</TableCell>

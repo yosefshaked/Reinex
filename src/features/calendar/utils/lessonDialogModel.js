@@ -403,49 +403,6 @@ export function deriveDisplayWorkflowDecisions(participant, billingPolicy) {
   };
 }
 
-export function getWorkflowReasonLabel(reason) {
-  if (reason === 'attendance_unresolved') return 'יש משתתפים שטרם קיבלו סטטוס סופי.';
-  if (reason === 'student_billing_unresolved') return 'יש חיוב שעדיין לא הושלם.';
-  if (reason === 'hmo_claim_unresolved') return 'יש תביעת גורם מממן שעדיין לא הושלמה.';
-  if (reason === 'missing_instance') return 'פרטי השיעור אינם זמינים.';
-  return reason || 'קיים שלב פתוח בתהליך הסגירה.';
-}
-
-export function parseIsoDateSafe(value) {
-  if (typeof value !== 'string' || !value.trim()) return 0;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-export function resolveLatestWorkflowState(preferredState, fallbackState) {
-  const hasPreferred = preferredState && typeof preferredState === 'object';
-  const hasFallback = fallbackState && typeof fallbackState === 'object';
-
-  if (!hasPreferred && !hasFallback) {
-    return {};
-  }
-  if (!hasPreferred) {
-    return fallbackState;
-  }
-  if (!hasFallback) {
-    return preferredState;
-  }
-
-  const preferredTs = parseIsoDateSafe(preferredState.evaluated_at);
-  const fallbackTs = parseIsoDateSafe(fallbackState.evaluated_at);
-  return fallbackTs > preferredTs ? fallbackState : preferredState;
-}
-
-export function resolveClosureStepState(summary, key, isClosed) {
-  if (summary && typeof summary[key] === 'boolean') {
-    return summary[key];
-  }
-  if (isClosed === true) {
-    return true;
-  }
-  return null;
-}
-
 export function formatAgorotPreview(value) {
   const amount = Number(value || 0);
   return new Intl.NumberFormat('he-IL', {
@@ -483,7 +440,7 @@ export function getOpenActionToneClass(tone) {
 export function getOpenActionTab(actionId) {
   if (actionId === 'attendance') return 'participants';
   if (actionId === 'reminders') return 'participants';
-  if (['documentation', 'billing', 'hmo', 'closure'].includes(actionId)) return 'workflow';
+  if (actionId === 'documentation') return 'workflow';
   if (actionId === 'exception') return 'overview';
   return 'overview';
 }

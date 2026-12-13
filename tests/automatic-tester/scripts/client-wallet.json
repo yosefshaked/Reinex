@@ -2,14 +2,15 @@
   "meta": {
     "id": "client-wallet",
     "name": "Client wallet — balance, payment, cancel, not charging",
-    "description": "The wallet tab (stage 7 S6) on the student page: a past attended lesson at the service price (₪100) makes the balance −₪100; recording a ₪100 payment brings it to ₪0; cancelling the payment keeps the line, marks it cancelled and brings the balance back; \"לא לחייב על השיעור\" marks the lesson as an absence with a reason through the calendar attendance route, so the lesson shows ₪0 with its explanation and the balance is ₪0. The Financials \"חיובי לקוחות\" tab lists the student.",
+    "description": "The wallet tab (stage 7 S6) on the student page: a past attended lesson at the service price (₪100) makes the balance −₪100; recording a ₪100 payment brings it to ₪0; cancelling the payment keeps the line, marks it cancelled and brings the balance back; \"לא לחייב על השיעור\" marks the lesson as an absence with a reason through the calendar attendance route, so the lesson shows ₪0 with its explanation and the balance is ₪0. The Financials \"חיובי לקוחות\" tab lists the student. The lesson then opens in the calendar from the wallet line and stays editable: lessons have no closed state since S6, so \"סימון כנוכח/ת\" is offered for the absence.",
     "version": "1.0.0",
     "last_validated_at": "2026-12-13T23:59:00Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
         "/students/:id/:tab?",
-        "/financials"
+        "/financials",
+        "/calendar"
       ],
       "api_endpoints": [
         "GET /api/services",
@@ -402,6 +403,43 @@
           "selector": "[data-testid='wallet-line'][data-line-kind='lesson']",
           "value": "ללא חיוב (מחלה)",
           "description": "The lesson explains why it is free"
+        },
+        {
+          "id": "open-lesson-menu-again",
+          "action": "click",
+          "selector": "[data-testid='wallet-line'][data-line-kind='lesson'] button[aria-label='פעולות']",
+          "first": true,
+          "description": "Open the lesson line's menu"
+        },
+        {
+          "id": "open-in-calendar",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('פתיחת השיעור ביומן')",
+          "description": "Open the lesson in the calendar"
+        },
+        {
+          "id": "wait-lesson-dialog",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-participant-row]",
+          "description": "The lesson dialog opens on the lesson"
+        },
+        {
+          "id": "open-row-menu",
+          "action": "click",
+          "selector": "[role='dialog'] [data-participant-row] button[aria-label='פעולות נוספות']:not([disabled])",
+          "first": true,
+          "description": "The participant's actions"
+        },
+        {
+          "id": "assert-still-editable",
+          "action": "waitForSelector",
+          "selector": "[role='menuitem']:has-text('סימון כנוכח/ת')",
+          "description": "The settled lesson can still be marked: there is no closure"
+        },
+        {
+          "id": "close-menu",
+          "action": "pressKey",
+          "key": "Escape"
         }
       ]
     },

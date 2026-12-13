@@ -47,8 +47,6 @@ import {
   resolveMutationError,
   readMissingLessonRate,
   getParticipantStatusLabel,
-  getWorkflowReasonLabel,
-  resolveLatestWorkflowState,
   getPreviewImpactClass,
   buildConflictLines,
   hasAttendanceMarkChanged,
@@ -1184,15 +1182,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   );
   const selectedEditServiceHasValidDuration = selectedEditServiceDurationMinutes > 0;
   const isReportable = displayInstance?.status === 'scheduled';
-  const isOperationallyOpen = !instance?.is_locked && !displayInstance?.is_closed;
-  const displayWorkflowState = displayInstance?.metadata?.workflow_state && typeof displayInstance.metadata.workflow_state === 'object'
-    ? displayInstance.metadata.workflow_state
-    : null;
-  const rawWorkflowState = instance?.metadata?.workflow_state && typeof instance.metadata.workflow_state === 'object'
-    ? instance.metadata.workflow_state
-    : null;
-  const workflowState = resolveLatestWorkflowState(displayWorkflowState, rawWorkflowState);
-  const workflowReasonsOpen = Array.isArray(workflowState.reasons_open) ? workflowState.reasons_open : [];
+  // A lesson has no closed state (stage 7 decision 8): only a finance lock stops edits.
+  const isOperationallyOpen = !instance?.is_locked;
   const lockRows = [
     ...(Array.isArray(instance?.locks?.instance) ? instance.locks.instance : []),
     ...(Array.isArray(instance?.locks?.participants) ? instance.locks.participants : []),
@@ -1346,10 +1337,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   if (!instance || !displayInstance) return null;
 
   const LOCK_SOURCE_LABELS = { claim_batch: 'אצוות תביעות', manual_compliance_lock: 'נעילת ציות ידנית' };
-  const REMAINING_LABELS = {
-    student_billing_unresolved: 'חיוב לקוחות',
-    hmo_claim_unresolved: 'תביעת גורם מממן',
-  };
   const isLessonLocked = Boolean(instance.is_locked || hardBlockedByPaidClaim);
   const canOpenCorrection = canManageAll && !hardBlockedByPaidClaim && Boolean(instance.is_locked || instance.latest_correction);
   const isCancelled = isCancellationStatus(displayInstance.status);
@@ -1444,12 +1431,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       .filter((participant) => !reportsByParticipant?.[participant.id])
       .map((participant) => getParticipantDisplayName(participant, 'לקוח/ה'))
     : [];
-  const remainingItems = [
-    ...workflowReasonsOpen
-      .filter((reason) => REMAINING_LABELS[reason])
-      .map((reason) => ({ label: REMAINING_LABELS[reason], detail: getWorkflowReasonLabel(reason) })),
-    ...(missingReportNames.length ? [{ label: 'דיווחי מפגש', detail: 'חסר דיווח מפגש עבור: ' + missingReportNames.join(', ') }] : []),
-  ];
   let footNote = null;
   if (isLessonLocked) {
     footNote = { tone: 'muted', Icon: Lock, text: 'שינויים בשיעור נעול נעשים דרך תיקון בלבד.' };
@@ -1461,15 +1442,13 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       Icon: AlertTriangle,
       text: scheduledParticipantsCount === 1 ? 'משתתף/ת אחד/ת טרם סומן/ה' : scheduledParticipantsCount + ' משתתפים טרם סומנו',
     };
-  } else if (remainingItems.length) {
+  } else if (missingReportNames.length) {
     footNote = {
       tone: 'muted',
       Icon: Clock,
-      text: 'נותר לסגירה: ' + remainingItems.map((item) => item.label).join(' · '),
-      tooltip: remainingItems.map((item) => item.label + ': ' + item.detail).join('\n'),
+      text: 'חסר דיווח מפגש',
+      tooltip: 'חסר דיווח מפגש עבור: ' + missingReportNames.join(', '),
     };
-  } else if (displayInstance.is_closed) {
-    footNote = { tone: 'ok', Icon: Check, text: 'השיעור סגור — אין משימות פתוחות.' };
   } else if (displayInstance.status === 'completed') {
     footNote = { tone: 'ok', Icon: Check, text: 'השיעור הושלם.' };
   }

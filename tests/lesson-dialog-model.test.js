@@ -30,11 +30,8 @@ import {
   isCancellationStatus,
   isResolvedParticipantStatus,
   normalizeInstanceStatus,
-  parseIsoDateSafe,
   pickMissingRateForSelection,
   readMissingLessonRate,
-  resolveClosureStepState,
-  resolveLatestWorkflowState,
   resolveMutationError,
   shortId,
   shouldShowGraceWaiver,
@@ -749,63 +746,6 @@ describe('lessonDialogModel: deriveDisplayWorkflowDecisions', () => {
 });
 
 // ---------------------------------------------------------------------------
-// resolveLatestWorkflowState / resolveClosureStepState / parseIsoDateSafe
-// ---------------------------------------------------------------------------
-describe('lessonDialogModel: resolveLatestWorkflowState / resolveClosureStepState', () => {
-  it('parseIsoDateSafe returns epoch ms, or 0 for unparseable input', () => {
-    assert.equal(parseIsoDateSafe('2026-09-14T10:00:00.000Z'), Date.UTC(2026, 8, 14, 10));
-    assert.equal(parseIsoDateSafe('garbage'), 0);
-    assert.equal(parseIsoDateSafe('   '), 0);
-    assert.equal(parseIsoDateSafe(1700000000000), 0);
-    assert.equal(parseIsoDateSafe(null), 0);
-  });
-
-  it('picks the state with the newer evaluated_at', () => {
-    const older = { evaluated_at: '2026-09-14T10:00:00.000Z', tag: 'older' };
-    const newer = { evaluated_at: '2026-09-14T11:00:00.000Z', tag: 'newer' };
-    assert.equal(resolveLatestWorkflowState(older, newer), newer);
-    assert.equal(resolveLatestWorkflowState(newer, older), newer);
-  });
-
-  it('prefers the preferred state on ties and when both timestamps are missing', () => {
-    const a = { evaluated_at: '2026-09-14T10:00:00.000Z', tag: 'a' };
-    const b = { evaluated_at: '2026-09-14T10:00:00.000Z', tag: 'b' };
-    assert.equal(resolveLatestWorkflowState(a, b), a);
-    const c = { tag: 'c' };
-    const d = { tag: 'd' };
-    assert.equal(resolveLatestWorkflowState(c, d), c);
-  });
-
-  it('treats an unparseable evaluated_at as the oldest possible', () => {
-    const invalid = { evaluated_at: 'not-a-date', tag: 'invalid' };
-    const valid = { evaluated_at: '2020-01-01T00:00:00.000Z', tag: 'valid' };
-    assert.equal(resolveLatestWorkflowState(invalid, valid), valid);
-  });
-
-  it('returns whichever side exists, or {} when neither does', () => {
-    const only = { evaluated_at: '2026-09-14T10:00:00.000Z' };
-    assert.equal(resolveLatestWorkflowState(only, null), only);
-    assert.equal(resolveLatestWorkflowState(undefined, only), only);
-    assert.equal(resolveLatestWorkflowState('string', only), only);
-    assert.deepEqual(resolveLatestWorkflowState(null, undefined), {});
-  });
-
-  it('resolveClosureStepState: an explicit boolean in the summary wins, even false over isClosed', () => {
-    assert.equal(resolveClosureStepState({ billing: true }, 'billing', false), true);
-    assert.equal(resolveClosureStepState({ billing: false }, 'billing', true), false);
-  });
-
-  it('resolveClosureStepState: falls back to true when closed, otherwise null', () => {
-    assert.equal(resolveClosureStepState({}, 'billing', true), true);
-    assert.equal(resolveClosureStepState(null, 'billing', true), true);
-    assert.equal(resolveClosureStepState({ billing: 'yes' }, 'billing', false), null);
-    assert.equal(resolveClosureStepState(null, 'billing', false), null);
-    assert.equal(resolveClosureStepState(undefined, 'billing', undefined), null);
-    assert.equal(resolveClosureStepState({}, 'billing', 'true'), null, 'isClosed must be strictly true');
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Preview impacts / open actions / small formatters
 // ---------------------------------------------------------------------------
 describe('lessonDialogModel: groupPreviewImpacts / getOpenActionTab / formatters', () => {
@@ -857,9 +797,9 @@ describe('lessonDialogModel: groupPreviewImpacts / getOpenActionTab / formatters
       attendance: 'participants',
       reminders: 'participants',
       documentation: 'workflow',
-      billing: 'workflow',
-      hmo: 'workflow',
-      closure: 'workflow',
+      // The billing, HMO and closure actions were removed with lesson closure (stage 7 S6).
+      billing: 'overview',
+      closure: 'overview',
       exception: 'overview',
       anything_else: 'overview',
     };

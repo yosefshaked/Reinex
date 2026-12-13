@@ -2,7 +2,7 @@
 
 ## Resume here
 - **Stage:** S0 to S5 are done (S5 on 2026-12-13). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S6, the rest. The wallet screens are done (2026-12-13); next, remove the old snapshot readers (`fetchBillingSnapshot`, the ledger snapshots, `api/consumption-entries`), then lesson closure and the `lesson_charge` and `metadata.workflow` writes.
+- **Next subtask:** S6, the last item: stop writing the student-side `lesson_charge` rows and the `student_billing` / `hmo_claim` workflow decisions (the wallet screens, the snapshot removal and lesson closure are done, 2026-12-13).
 - **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0013 have run on the local tester database and on the isolated stack.
 - **Failing tests:** none. `npm run test:billing-scale` passes on a local stack since the S6 screens (2026-12-13); it needs a database, so it stays out of `test:finance-calendar`.
 - **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration`, `npm run test:money-history-integration`, `npm run test:charge-waiver-integration`, `npm run test:hmo-track-prices-integration` and `npm run test:billing-facts-integration`.
@@ -181,7 +181,7 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [x] Student and client billing pages: the live wallet balance, the "₪X from lessons not marked" highlight with its drill-down, and an explained line per correction. `api/billing` `view=wallet` and `view=clients` (rule 80); one component, `ClientWalletWorkspace`, on both pages; the Financials tab "חיובי לקוחות". Proven by `tests/client-wallet.test.js`, `tests/wallet-statement.test.js`, `npm run test:billing-scale` (both cases pass on 2026-12-13) and the tester scenario `client-wallet`.
 - [ ] Payments, refunds, voids and manual adjustments stay in `ledger_transactions`, protected against duplicates. The wallet is keyed by the client profile.
 - [x] A lesson line's "לא לחייב על השיעור" marks an absence or an advance cancellation with a reason (the waiver, through the calendar attendance route, so its side effects run). A payment line's "ביטול התשלום" writes a linked reversal and the line stays, marked cancelled. Proven by the tester scenario `client-wallet`.
-- [ ] Lesson closure is removed; the lesson dialog gets its decisions from the server.
+- [x] Lesson closure is removed (2026-12-13): nothing evaluates or stores it, the closure re-sync admin tool is gone, the calendar drops its "חיוב פתוח", "תביעת גורם מממן" and "בדיקת סגירה" actions, and a settled lesson stays editable. The columns are dropped by the S8 migration. Proven by the tester scenario `client-wallet` (the settled lesson still offers "סימון כנוכח/ת") and `tests/lesson-dialog-model.test.js`. The lesson dialog's charge line already comes from the server preview.
 - [ ] Writing `lesson_charge` rows and the `metadata.workflow` billing decisions (`student_billing`, `hmo_claim`) stops; `instructor_compensation` is the pay choice and stays.
 - [x] A waived absence asks no instructor pay choice, in the calendar's absence form and in "לא לחייב": it pays nothing (payroll PD4, PD20), so the choice had no effect. Proven by `tests/lesson-dialog-model.test.js`.
 

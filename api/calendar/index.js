@@ -31,7 +31,6 @@ import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-pri
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { syncLessonClosureState } from '../_shared/calendar-workflow.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
 import {
   extractScheduleSlotFromIso,
@@ -1137,7 +1136,6 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
       actorUserId: userId,
       reasonCode: 'lesson_updated',
     });
-    await syncLessonClosureState(client, instance.id, userId);
   } catch (syncError) {
     context.log?.error?.('calendar/instances failed to sync financial artifacts after create', {
       message: syncError?.message,
@@ -1195,7 +1193,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     return respondWithLockedMutation(context, {
       instanceId: body.id,
       instanceLocks: mutationState.instanceLocks,
-      closed: mutationState.instance?.is_closed || false,
     });
   }
 
@@ -1444,10 +1441,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     });
   }
 
-  if (body.closed_reason !== undefined) {
-    return respond(context, 422, { message: 'instance_closed_reason_not_supported' });
-  }
-
   // Build update object (only update provided fields)
   const updateData = {};
   
@@ -1549,7 +1542,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         return respond(context, 404, { message: 'instance_not_found' });
       }
 
-      if (cancellationResult.outcome === 'locked' || cancellationResult.outcome === 'closed') {
+      if (cancellationResult.outcome === 'locked') {
         const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, orgId, {
           instanceId: body.id,
         });
@@ -1567,7 +1560,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         return respondWithLockedMutation(context, {
           instanceId: body.id,
           instanceLocks: refreshedState.instanceLocks,
-          closed: refreshedState.instance?.is_closed || cancellationResult.outcome === 'closed',
         });
       }
 
@@ -1637,7 +1629,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         return respond(context, 404, { message: 'instance_not_found' });
       }
 
-      if (completionResult.outcome === 'locked' || completionResult.outcome === 'closed') {
+      if (completionResult.outcome === 'locked') {
         const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, orgId, {
           instanceId: body.id,
         });
@@ -1655,7 +1647,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         return respondWithLockedMutation(context, {
           instanceId: body.id,
           instanceLocks: refreshedState.instanceLocks,
-          closed: refreshedState.instance?.is_closed || completionResult.outcome === 'closed',
         });
       }
 
@@ -1873,7 +1864,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
       actorUserId: userId,
       reasonCode: 'lesson_updated',
     });
-    await syncLessonClosureState(client, body.id, userId);
     billingWarnings = (billingResult?.participantResults || [])
       .filter((row) => row.status === 'blocked')
       .map((row) => ({

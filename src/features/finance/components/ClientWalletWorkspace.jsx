@@ -284,7 +284,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
                             ) : null}
                             {actions.includes('open_in_calendar') ? (
                               <DropdownMenuItem asChild>
-                                <Link to={`/calendar?date=${line.date}`}>פתיחת השיעור ביומן</Link>
+                                <Link to={`/calendar?date=${line.date}&lesson=${line.lesson_instance_id}`}>פתיחת השיעור ביומן</Link>
                               </DropdownMenuItem>
                             ) : null}
                             {actions.includes('cancel_payment') ? (

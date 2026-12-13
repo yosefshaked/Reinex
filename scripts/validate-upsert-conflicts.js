@@ -272,11 +272,6 @@ function collectTenantTables(sqlText) {
 
 // Reads in api/_shared that are deliberately not filtered by the request's org, with the reason.
 const UNSCOPED_SHARED_READS_ALLOWED = new Map([
-  // Looked up by id from callers that already read that lesson in the request's org; every read
-  // below it (participants, locks, charges, claim batches) is scoped to the lesson's own org_id.
-  ['api/_shared/calendar-workflow.js:lesson_instances', 'closure state of a lesson the caller already read in its org'],
-  // System-admin maintenance over every organisation (optionally narrowed to one).
-  ['api/_shared/lesson-closure-maintenance.js:lesson_instances', 'system-admin cross-org maintenance batch'],
   // Public invite links: the row is found by its secret token and carries its own org_id.
   ['api/_shared/form-routing.js:active_routing', 'control-plane routing looked up by an unguessable token'],
 ]);

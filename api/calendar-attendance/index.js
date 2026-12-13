@@ -34,7 +34,7 @@ import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-a
 import { AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 import { createDashboardTask } from '../_shared/dashboard-tasks.js';
 import { listDashboardTasks, resolveDashboardTask } from '../_shared/dashboard-tasks.js';
-import { mergeParticipantWorkflowMetadata, syncLessonClosureState } from '../_shared/calendar-workflow.js';
+import { mergeParticipantWorkflowMetadata } from '../_shared/calendar-workflow.js';
 import {
   normalizeWorkflowDecision,
   resolveExplicitInstructorCompensationDecision,
@@ -368,7 +368,6 @@ async function handleUpdateReminder(context, body, dbContext, userId) {
       participantId: body.participant_id,
       instanceLocks: mutationState.instanceLocks,
       participantLocks: mutationState.participantLocks,
-      closed: mutationState.instance?.is_closed || false,
     });
   }
 
@@ -931,7 +930,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
       participantId: body.participant_id,
       instanceLocks: mutationState.instanceLocks,
       participantLocks: mutationState.participantLocks,
-      closed: mutationState.instance?.is_closed || false,
     });
   }
 
@@ -1553,15 +1551,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
         participantId: body.participant_id,
       });
     }
-  }
-
-  try {
-    await syncLessonClosureState(client, body.instance_id, userId);
-  } catch (closureError) {
-    context.log?.warn?.('calendar/attendance failed to sync lesson closure state', {
-      message: closureError?.message,
-      instanceId: body.instance_id,
-    });
   }
 
   return respond(context, 200, {

@@ -8,16 +8,6 @@ function asArray(value) {
   return Array.isArray(value) ? value : [];
 }
 
-function getWorkflowState(instance) {
-  return instance?.metadata?.workflow_state && typeof instance.metadata.workflow_state === 'object'
-    ? instance.metadata.workflow_state
-    : null;
-}
-
-function getWorkflowReasons(instance) {
-  return asArray(getWorkflowState(instance)?.reasons_open).map((reason) => String(reason || '').trim()).filter(Boolean);
-}
-
 function hasScheduledParticipants(instance) {
   return asArray(instance?.participants).some((participant) => (
     String(participant?.participant_status || '').trim().toLowerCase() === 'scheduled'
@@ -29,13 +19,6 @@ function hasReminderPending(instance) {
     participant?.reminder_sent === true
     && participant?.reminder_seen !== true
     && String(participant?.participant_status || '').trim().toLowerCase() === 'scheduled'
-  ));
-}
-
-function hasResolvedAttendance(instance) {
-  const participants = asArray(instance?.participants);
-  return participants.length > 0 && participants.every((participant) => (
-    RESOLVED_PARTICIPANT_STATUSES.has(String(participant?.participant_status || '').trim().toLowerCase())
   ));
 }
 
@@ -53,7 +36,6 @@ export function getLessonOpenActions(instance, now = new Date()) {
   }
 
   const actions = [];
-  const workflowReasons = getWorkflowReasons(instance);
   const status = String(instance?.status || '').trim().toLowerCase();
   const hasException = Boolean(instance?.metadata?.scheduling_override);
   const needsDocumentation = status === 'completed' && instance?.documentation_status === 'undocumented';
@@ -86,38 +68,11 @@ export function getLessonOpenActions(instance, now = new Date()) {
     });
   }
 
-  if (workflowReasons.includes('student_billing_unresolved')) {
-    actions.push({
-      id: 'billing',
-      label: 'חיוב פתוח',
-      description: 'יש חיוב תלמידים שעדיין לא נסגר.',
-      tone: 'warn',
-    });
-  }
-
-  if (workflowReasons.includes('hmo_claim_unresolved')) {
-    actions.push({
-      id: 'hmo',
-      label: 'תביעת גורם מממן',
-      description: 'יש תביעת גורם מממן שעדיין דורשת טיפול.',
-      tone: 'warn',
-    });
-  }
-
   if (hasException) {
     actions.push({
       id: 'exception',
       label: 'חריגה חד-פעמית',
       description: instance.metadata.scheduling_override?.reason || 'השיעור נשמר מחוץ לכללי השיבוץ הרגילים.',
-      tone: 'default',
-    });
-  }
-
-  if (actions.length === 0 && hasResolvedAttendance(instance) && instance?.is_closed !== true) {
-    actions.push({
-      id: 'closure',
-      label: 'בדיקת סגירה',
-      description: 'הנוכחות הוכרעה, אך השיעור עדיין פתוח תפעולית.',
       tone: 'default',
     });
   }
@@ -202,8 +157,6 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     hasScheduledParticipants(instance) && (String(instance?.status || '').trim().toLowerCase() === 'completed' || isPastOrStarted(instance, now))
   ));
   const reminderPending = visibleInstances.filter(hasReminderPending);
-  const billingOpen = visibleInstances.filter((instance) => getWorkflowReasons(instance).includes('student_billing_unresolved'));
-  const hmoOpen = visibleInstances.filter((instance) => getWorkflowReasons(instance).includes('hmo_claim_unresolved'));
   const scopedAvailabilityInstructors = visibleInstructors.length > 0
     ? visibleInstructors
     : allInstructors.filter((instructor) => {
@@ -262,14 +215,6 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
       count: reminderPending.length,
       items: reminderPending.map((instance) => ({ id: instance.id, instance })),
       tone: 'default',
-    },
-    {
-      id: 'finance',
-      label: 'חיוב / שכר / גורם מממן',
-      description: 'שיעורים עם חסימות סגירה פיננסיות או תביעות פתוחות.',
-      count: new Set([...billingOpen, ...hmoOpen].map((instance) => instance.id)).size,
-      items: [...new Map([...billingOpen, ...hmoOpen].map((instance) => [instance.id, { id: instance.id, instance }])).values()],
-      tone: 'warn',
     },
     {
       id: 'availability',
@@ -358,8 +303,6 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     undocumentedCompleted,
     attendanceOpen,
     reminderPending,
-    billingOpen,
-    hmoOpen,
     attentionLessons,
     availabilityIssues,
     attentionQueues,

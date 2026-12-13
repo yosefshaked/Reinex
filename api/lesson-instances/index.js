@@ -27,7 +27,6 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
-import { syncLessonClosureState } from '../_shared/calendar-workflow.js';
 import { localDateRangeUtc } from '../_shared/local-time.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
 import {
@@ -88,9 +87,6 @@ function buildInstanceSelect(options = {}) {
     'service_id',
     'status',
     'documentation_status',
-    'is_closed',
-    'closed_by',
-    'closed_at',
     'created_source',
     'created_at',
     'updated_at',
@@ -612,9 +608,6 @@ export default async function lessonInstances(context, req) {
         service_id,
         status,
         documentation_status,
-        is_closed,
-        closed_by,
-        closed_at,
         created_source,
         created_at,
         updated_at,
@@ -838,7 +831,6 @@ export default async function lessonInstances(context, req) {
       return respondWithLockedMutation(context, {
         instanceId: lessonInstanceId,
         instanceLocks: mutationState.instanceLocks,
-        closed: mutationState.instance?.is_closed || false,
       });
     }
 
@@ -946,7 +938,7 @@ export default async function lessonInstances(context, req) {
             return respond(context, 404, { message: 'lesson_instance_not_found' });
           }
 
-          if (cancellationResult.outcome === 'locked' || cancellationResult.outcome === 'closed') {
+          if (cancellationResult.outcome === 'locked') {
             const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(supabase, orgId, {
               instanceId: lessonInstanceId,
             });
@@ -963,7 +955,6 @@ export default async function lessonInstances(context, req) {
             return respondWithLockedMutation(context, {
               instanceId: lessonInstanceId,
               instanceLocks: refreshedState.instanceLocks,
-              closed: refreshedState.instance?.is_closed || cancellationResult.outcome === 'closed',
             });
           }
 
@@ -1032,7 +1023,7 @@ export default async function lessonInstances(context, req) {
             return respond(context, 404, { message: 'lesson_instance_not_found' });
           }
 
-          if (completionResult.outcome === 'locked' || completionResult.outcome === 'closed') {
+          if (completionResult.outcome === 'locked') {
             const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(supabase, orgId, {
               instanceId: lessonInstanceId,
             });
@@ -1049,7 +1040,6 @@ export default async function lessonInstances(context, req) {
             return respondWithLockedMutation(context, {
               instanceId: lessonInstanceId,
               instanceLocks: refreshedState.instanceLocks,
-              closed: refreshedState.instance?.is_closed || completionResult.outcome === 'closed',
             });
           }
 
@@ -1154,7 +1144,7 @@ export default async function lessonInstances(context, req) {
       };
     }
 
-    // Sync the charges and the closure state when the status changes
+    // Sync the charges when the status changes
     if (nextStatus) {
       try {
         await billingService.syncLessonInstanceCharges({
@@ -1162,7 +1152,6 @@ export default async function lessonInstances(context, req) {
           actorUserId: userId,
           reasonCode: 'lesson_updated',
         });
-        await syncLessonClosureState(supabase, lessonInstanceId, userId);
       } catch (syncError) {
         context.log?.error?.('lesson-instances failed to sync financial artifacts', {
           message: syncError?.message,
@@ -1303,7 +1292,6 @@ export default async function lessonInstances(context, req) {
         return respondWithLockedMutation(context, {
           instanceId,
           instanceLocks: addMutationState.instanceLocks,
-          closed: addMutationState.instance?.is_closed || false,
         });
       }
       if (addMutationState.instance.status !== 'scheduled') {
@@ -1402,15 +1390,6 @@ export default async function lessonInstances(context, req) {
         });
       } catch (auditError) {
         context.log?.warn?.('lesson-instances failed to write audit (add-participant)', { message: auditError?.message });
-      }
-
-      try {
-        await syncLessonClosureState(supabase, instanceId, userId);
-      } catch (closureError) {
-        context.log?.warn?.('lesson-instances failed to sync lesson closure after add-participant', {
-          message: closureError?.message,
-          lessonInstanceId: instanceId,
-        });
       }
 
       const { data: addedRefreshed, error: addedRefreshError } = await withOrgScope(supabase, 'lesson_instances', orgId)
@@ -1601,7 +1580,6 @@ export default async function lessonInstances(context, req) {
             actorUserId: userId,
             reasonCode: 'lesson_updated',
           });
-          await syncLessonClosureState(client, instId, userId);
         } catch (syncError) {
           context.log?.error?.('lesson-instances bulk-cancel failed to sync lesson workflow', {
             message: syncError?.message,
@@ -1616,7 +1594,7 @@ export default async function lessonInstances(context, req) {
         continue;
       }
 
-      if (['locked', 'closed', 'participant_status_conflict', 'no_target_participants', 'not_found'].includes(cancellationResult.outcome)) {
+      if (['locked', 'participant_status_conflict', 'no_target_participants', 'not_found'].includes(cancellationResult.outcome)) {
         skippedInstances.push({
           instance_id: instId,
           reason: cancellationResult.outcome,
