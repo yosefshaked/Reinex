@@ -1,8 +1,8 @@
 /**
  * Student billing at real sizes, against a local Supabase stack with Kong's regular URL limit.
- * Stage 7 (docs/plans/finance/student-billing-live.md), S0.2. On today's code both tests fail:
- * the student billing page sends every participant id in the request URL, and the Financials
- * overview reads only the 200 most recent students.
+ * Stage 7 (docs/plans/finance/student-billing-live.md), S0.2: the old pages failed both (every
+ * participant id in the request URL; only the 200 most recent students). Since S6 the wallet and
+ * the "חיובי לקוחות" overview read their facts through one RPC, with no id list.
  *
  * The billing handler runs in this process; no Functions host is needed. The test seeds a new org
  * on each run and refuses any Supabase URL that is not on this machine.
@@ -143,14 +143,16 @@ describe('student billing at real sizes', () => {
   });
 
   it(`opens the billing page of a student with ${LESSONS_FOR_ONE_STUDENT} lessons`, async () => {
-    const result = await getBilling(oneStudentOrg, { student_id: oneStudent.studentId });
+    const result = await getBilling(oneStudentOrg, { view: 'wallet', student_id: oneStudent.studentId });
     assert.equal(result.status, 200, `status ${result.status}: ${JSON.stringify(result.body)} ${result.errors.join(' | ')}`);
-    assert.equal(result.body?.lesson_history?.length, LESSONS_FOR_ONE_STUDENT);
+    assert.equal(result.body?.lines?.filter((line) => line.kind === 'lesson').length, LESSONS_FOR_ONE_STUDENT);
+    assert.equal(result.body?.wallet?.balance, -LESSONS_FOR_ONE_STUDENT * 15000);
   });
 
-  it(`lists all ${STUDENTS_IN_OVERVIEW} students in the Financials overview`, async () => {
-    const result = await getBilling(overviewOrg, { start_date: '2026-11-01', end_date: '2026-11-30' });
+  it(`lists all ${STUDENTS_IN_OVERVIEW} clients in the Financials overview`, async () => {
+    const result = await getBilling(overviewOrg, { view: 'clients', month: '2026-11' });
     assert.equal(result.status, 200, `status ${result.status}: ${result.errors.join(' | ')}`);
-    assert.equal(result.body?.student_summaries?.length, STUDENTS_IN_OVERVIEW);
+    assert.equal(result.body?.clients?.length, STUDENTS_IN_OVERVIEW);
+    assert.equal(result.body?.totals?.charged_in_month, STUDENTS_IN_OVERVIEW * 15000);
   });
 });

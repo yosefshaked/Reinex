@@ -7186,7 +7186,8 @@ $function$;
 -- never sends a list of ids. The lessons in the period, plus every lesson of the same student and
 -- service inside the dates of an HMO authorization that covers one of them (the slots are counted
 -- over all of them), the authorizations, the lines already submitted to the fund, the personal
--- price versions of the clients involved, and the clients' money events (all time). Read only.
+-- price versions of the clients involved, the clients' money events (all time), and the names the
+-- wallet screens show (service, instructor, HMO and client; stage 7 S6). Read only.
 -- =================================================================
 
 CREATE OR REPLACE FUNCTION public.billing_charge_facts(
@@ -7209,7 +7210,11 @@ AS $function$
       COALESCE(lp.client_profile_id, s.client_profile_id) AS client_profile_id,
       lp.participant_status,
       lp.charge_waived_at,
+      lp.charge_waiver_reason,
       li.id AS lesson_instance_id,
+      li.instructor_employee_id,
+      svc.name AS service_name,
+      NULLIF(btrim(concat_ws(' ', emp.first_name, emp.last_name)), '') AS instructor_name,
       li.datetime_start,
       li.duration_minutes,
       li.status AS instance_status,
@@ -7222,6 +7227,12 @@ AS $function$
     LEFT JOIN public.students AS s
       ON s.id = lp.student_id
      AND s.org_id = p_org_id
+    LEFT JOIN public."Services" AS svc
+      ON svc.id = li.service_id
+     AND svc.org_id = p_org_id
+    LEFT JOIN public."Employees" AS emp
+      ON emp.id = li.instructor_employee_id
+     AND emp.org_id = p_org_id
     WHERE lp.org_id = p_org_id
   ),
   in_period AS (
@@ -7232,11 +7243,14 @@ AS $function$
       AND (p_to IS NULL OR f.lesson_date <= p_to)
   ),
   auths AS (
-    SELECT a.*, t.default_post_coverage_policy AS track_post_coverage_policy
+    SELECT a.*, t.default_post_coverage_policy AS track_post_coverage_policy, hp.name AS hmo_provider_name
     FROM public.hmo_authorizations AS a
     LEFT JOIN public.hmo_provider_tracks AS t
       ON t.id = a.provider_track_id
      AND t.org_id = p_org_id
+    LEFT JOIN public.hmo_providers AS hp
+      ON hp.id = a.provider_id
+     AND hp.org_id = p_org_id
     WHERE a.org_id = p_org_id
       AND EXISTS (
         SELECT 1 FROM in_period AS ip
@@ -7322,6 +7336,32 @@ AS $function$
             AND original.source_type = 'lesson_charge'
         )
         AND (p_client_profile_id IS NULL OR COALESCE(la.client_profile_id, st.client_profile_id) = p_client_profile_id)
+    ), '[]'::jsonb),
+    -- The names the wallet shows: the client asked for, or every client with a lesson in the period
+    -- or a ledger account.
+    'clients', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', cp.id,
+        'first_name', cp.first_name,
+        'middle_name', cp.middle_name,
+        'last_name', cp.last_name,
+        'student_id', (SELECT st2.id FROM public.students AS st2 WHERE st2.org_id = p_org_id AND st2.client_profile_id = cp.id ORDER BY st2.created_at LIMIT 1)
+      ) ORDER BY cp.last_name, cp.first_name, cp.id)
+      FROM public.client_profiles AS cp
+      WHERE cp.org_id = p_org_id
+        AND (
+          (p_client_profile_id IS NOT NULL AND cp.id = p_client_profile_id)
+          OR (p_client_profile_id IS NULL AND (
+            cp.id IN (SELECT ip.client_profile_id FROM in_period AS ip)
+            OR EXISTS (
+              SELECT 1 FROM public.ledger_accounts AS la2
+              LEFT JOIN public.students AS st3 ON st3.id = la2.student_id AND st3.org_id = p_org_id
+              WHERE la2.org_id = p_org_id
+                AND la2.account_type IN ('student', 'client_profile')
+                AND COALESCE(la2.client_profile_id, st3.client_profile_id) = cp.id
+            )
+          ))
+        )
     ), '[]'::jsonb)
   );
 $function$;

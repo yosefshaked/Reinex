@@ -16,6 +16,7 @@ import { before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import { computeClientWallets, computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
+import { fetchClientWallet, fetchClientsOverview } from '../../api/_shared/student-billing.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -226,5 +227,21 @@ describe('live charges from billing_charge_facts (local stack)', () => {
     assert.equal(wallet.unmarked_amount, 15000);
     assert.equal(wallet.payments_total, 50000);
     assert.equal(wallet.balance, 50000 - 2000 - 48000);
+
+    // The wallet screen: the student page reads the same wallet through its client profile.
+    const screen = await fetchClientWallet(admin, { orgId, studentId: seed.private.id, now: NOW });
+    assert.equal(screen.wallet.balance, wallet.balance);
+    assert.equal(screen.wallet.unmarked_count, 1);
+    assert.equal(screen.client.id, clientProfileId);
+    const cancelledLine = screen.lines.find((line) => line.id === cancelled.id);
+    assert.equal(cancelledLine.cancelled_on, '2027-01-20');
+    assert.ok(!screen.lines.some((line) => line.id === oldCharge.id), 'the old lesson charge is not a line');
+    assert.ok(screen.lines.some((line) => line.kind === 'lesson' && line.service_name), 'a lesson line names its service');
+
+    const overview = await fetchClientsOverview(admin, { orgId, month: '2027-01', now: NOW });
+    const row = overview.clients.find((item) => item.client_profile_id === clientProfileId);
+    assert.equal(row.balance, wallet.balance);
+    assert.equal(row.paid_in_month, 50000);
+    assert.equal(row.unmarked_count, 1);
   });
 });

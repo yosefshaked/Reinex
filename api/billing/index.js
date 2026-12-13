@@ -1,5 +1,5 @@
 /* eslint-env node */
-import { todayKey as orgTodayKey } from '../_shared/local-time.js';
+import { currentMonthKey as orgCurrentMonthKey, isMonthKey, todayKey as orgTodayKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -16,6 +16,8 @@ import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import {
   fetchBillingSnapshot,
+  fetchClientWallet,
+  fetchClientsOverview,
 } from '../_shared/student-billing.js';
 import { resolveDashboardTask } from '../_shared/dashboard-tasks.js';
 import { attachErrorTracking, respondTracked, respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
@@ -667,6 +669,29 @@ export default async function (context, req) {
     const hmoProviderId = normalizeString(req?.query?.hmo_provider_id || req?.query?.hmoProviderId);
     let startDate = normalizeDateKey(req?.query?.start_date);
     let endDate = normalizeDateKey(req?.query?.end_date);
+
+    if (view === 'wallet') {
+      if (!studentId && !clientProfileId) return respond(context, 400, { message: 'missing_client' });
+      try {
+        const wallet = await fetchClientWallet(supabase, { orgId, studentId, clientProfileId });
+        if (!wallet) return respond(context, 404, { message: 'client_not_found' });
+        return respond(context, 200, wallet);
+      } catch (walletError) {
+        context.log?.error?.('billing/wallet failed', { message: walletError?.message, code: walletError?.code });
+        return respondTracked(context, 500, { message: 'billing_wallet_failed' }, undefined, { error: walletError });
+      }
+    }
+
+    if (view === 'clients') {
+      const month = normalizeString(req?.query?.month);
+      if (month && !isMonthKey(month)) return respond(context, 400, { message: 'invalid_month' });
+      try {
+        return respond(context, 200, await fetchClientsOverview(supabase, { orgId, month: month || orgCurrentMonthKey() }));
+      } catch (overviewError) {
+        context.log?.error?.('billing/clients failed', { message: overviewError?.message, code: overviewError?.code });
+        return respondTracked(context, 500, { message: 'billing_clients_failed' }, undefined, { error: overviewError });
+      }
+    }
 
     if (view === 'hmo_claims') {
       try {

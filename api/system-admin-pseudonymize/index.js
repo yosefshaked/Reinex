@@ -12,7 +12,7 @@ import {
   UUID_PATTERN,
   normalizeString,
 } from '../_shared/org-bff.js';
-import { fetchBillingSnapshot } from '../_shared/student-billing.js';
+import { fetchClientWallet } from '../_shared/student-billing.js';
 import { withEmbeddedStatusToday } from '../_shared/client-status.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
 
@@ -211,17 +211,19 @@ export default async function systemAdminPseudonymize(context, req) {
 
   let snapshot;
   try {
-    snapshot = await fetchBillingSnapshot(supabase, { orgId: org_id, studentId: student_id });
+    snapshot = await fetchClientWallet(supabase, { orgId: org_id, studentId: student_id });
   } catch (err) {
     context.log?.error?.('system-admin-pseudonymize: billing snapshot failed', {
       message: err?.message,
     });
     return respondTrackedError(context, req, supabase, { status: 500, message: 'billing_check_failed', error: err });
   }
-  if (snapshot?.summary?.balance !== 0) {
+  // The wallet of all time (stage 7 S6); a student with no client profile has nothing to settle.
+  const balance = snapshot?.wallet?.balance ?? 0;
+  if (balance !== 0) {
     return respond(context, 409, {
       message: 'outstanding_balance',
-      balance: snapshot?.summary?.balance,
+      balance,
     });
   }
 

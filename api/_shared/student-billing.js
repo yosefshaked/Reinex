@@ -6,6 +6,8 @@ import { localDateKey, todayKey } from './local-time.js';
 import { loadServicePriceRows, servicePriceOnDate } from './service-prices.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { loadHmoAuthorizations, resolveLessonCoverageDecision } from './hmo.js';
+import { computeClientWallets, computeLiveCharges, loadBillingFacts } from './billing-facts.js';
+import { buildClientStatement, buildClientsOverview } from './client-wallet.js';
 
 export const BILLING_BREAKDOWN_VERSION = 4;
 export const INTAKE_FINANCE_NOTICE_TTL_DAYS = 30;
@@ -412,4 +414,56 @@ export async function fetchBillingSnapshot(tenantClient, {
     },
     student_summaries: studentSummaries,
   };
+}
+
+/** The client profile of a student, or null. */
+async function resolveStudentClientProfileId(tenantClient, orgId, studentId) {
+  const { data, error } = await withOrgScope(tenantClient, 'students', orgId)
+    .select('client_profile_id')
+    .eq('id', studentId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.client_profile_id || null;
+}
+
+/**
+ * The wallet of one client (stage 7 S6): the statement of all time and its balance. A student is
+ * read through its client profile; the student page also gets the intake finance notice.
+ * Returns null when the student or the client is not found.
+ */
+export async function fetchClientWallet(tenantClient, { orgId = '', studentId = '', clientProfileId = '', now = new Date() } = {}) {
+  const normalizedStudentId = normalizeString(studentId);
+  const resolvedClientProfileId = normalizeString(clientProfileId)
+    || (normalizedStudentId ? await resolveStudentClientProfileId(tenantClient, orgId, normalizedStudentId) : null);
+  if (!resolvedClientProfileId) return null;
+
+  const facts = await loadBillingFacts(tenantClient, orgId, { clientProfileId: resolvedClientProfileId });
+  if (!facts.clients.some((row) => row.id === resolvedClientProfileId)) return null;
+  const { charges } = computeLiveCharges(facts, { now });
+  const wallets = computeClientWallets(facts, charges);
+  const statement = buildClientStatement({
+    facts,
+    charges,
+    wallet: wallets.get(resolvedClientProfileId),
+    clientProfileId: resolvedClientProfileId,
+  });
+  if (!normalizedStudentId) return statement;
+
+  const authorizations = await loadHmoAuthorizations(tenantClient, { orgId, studentId: normalizedStudentId, activeOnly: true });
+  return {
+    ...statement,
+    intake_finance_notice: await loadStudentIntakeFinanceNotice(tenantClient, {
+      orgId,
+      studentId: normalizedStudentId,
+      snapshot: { student: { client_profile_id: resolvedClientProfileId }, authorizations },
+    }),
+  };
+}
+
+/** The "חיובי לקוחות" overview of the organisation for one month ('YYYY-MM'). */
+export async function fetchClientsOverview(tenantClient, { orgId = '', month = '', now = new Date() } = {}) {
+  const facts = await loadBillingFacts(tenantClient, orgId);
+  const { charges } = computeLiveCharges(facts, { now });
+  const wallets = computeClientWallets(facts, charges);
+  return buildClientsOverview({ facts, charges, wallets, month: normalizeString(month) || null });
 }
