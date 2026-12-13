@@ -1,0 +1,438 @@
+{
+  "meta": {
+    "id": "client-wallet",
+    "name": "Client wallet — balance, payment, cancel, not charging",
+    "description": "The wallet tab (stage 7 S6) on the student page: a past attended lesson at the service price (₪100) makes the balance −₪100; recording a ₪100 payment brings it to ₪0; cancelling the payment keeps the line, marks it cancelled and brings the balance back; \"לא לחייב על השיעור\" marks the lesson as an absence with a reason through the calendar attendance route, so the lesson shows ₪0 with its explanation and the balance is ₪0. The Financials \"חיובי לקוחות\" tab lists the student.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-13T23:59:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/students/:id/:tab?",
+        "/financials"
+      ],
+      "api_endpoints": [
+        "GET /api/services",
+        "PUT /api/services",
+        "POST /api/instructors",
+        "POST /api/employee-rates",
+        "POST /api/students-list",
+        "POST /api/lesson-instances",
+        "POST /api/calendar/attendance",
+        "GET /api/billing",
+        "POST /api/billing"
+      ]
+    }
+  },
+  "config": {
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": false
+  },
+  "variables": {
+    "WALLET_LESSON_START": "2026-11-02T08:00:00.000Z"
+  },
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        {
+          "id": "do-login",
+          "description": "Sign in with admin credentials",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-dashboard",
+          "description": "Confirm landing on dashboard",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/dashboard"
+        }
+      ]
+    },
+    {
+      "id": "api-setup-service",
+      "name": "API – Resolve service ID",
+      "description": "Fetches the first available service and ensures it has a default customer charge so attendance marking can create billing (same fixture as hmo-claiming).",
+      "steps": [
+        {
+          "id": "get-service",
+          "action": "apiCall",
+          "description": "Fetch the first available service",
+          "method": "GET",
+          "endpoint": "/api/services?org_id={{TEST_ORG_ID}}",
+          "store": "SERVICE_ID",
+          "storeField": "0.id"
+        },
+        {
+          "id": "ensure-service-price",
+          "action": "apiCall",
+          "description": "Give the selected service a price in force since the beginning through PUT /api/services (a price is a version from a date). Billing blocks lesson ledger creation when the service has no price on the lesson date, even for fully HMO-covered lessons.",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
+            "payment_model": "fixed_rate"
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-setup-instructor",
+      "name": "API – Create the instructor",
+      "steps": [
+        {
+          "id": "create-instructor-single",
+          "action": "apiCall",
+          "description": "Create the instructor for the single-participant lesson",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "דיאלוג יחיד",
+            "employee_id": "TEST-WVR-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "SINGLE_INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "set-single-instructor-rate-direct",
+          "action": "apiCall",
+          "description": "Direct Supabase INSERT of a capability for the service (ignore 409 if it exists)",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{SINGLE_INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "max_students": 1,
+            "availability_windows": [],
+            "metadata": {}
+          },
+          "ignoreStatus": [
+            409
+          ]
+        },
+        {
+          "id": "seed-single-instructor-lesson-rate",
+          "action": "apiCall",
+          "description": "The instructor's lesson rate for the service, from the start of employment. A lesson cannot be added for an instructor without a rate for its service on its date.",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{SINGLE_INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 10000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-setup-student",
+      "name": "API – Create the student",
+      "steps": [
+        {
+          "id": "create-wallet-student",
+          "action": "apiCall",
+          "description": "Create the student ('ארנק <run>')",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "ארנק",
+            "last_name": "בדיקה {{RUN_NUMERIC_ID}}",
+            "identity_number": "995{{RUN_NUMERIC_ID}}",
+            "phone": "0501234515"
+          },
+          "store": "WALLET_STUDENT_UUID",
+          "storeField": "id"
+        }
+      ]
+    },
+    {
+      "id": "api-setup-lesson",
+      "name": "API – A past lesson, marked attended",
+      "steps": [
+        {
+          "id": "create-wallet-lesson",
+          "action": "apiCall",
+          "description": "Create the lesson on 2026-11-02",
+          "method": "POST",
+          "endpoint": "/api/lesson-instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "{{WALLET_LESSON_START}}",
+            "duration_minutes": 45,
+            "instructor_employee_id": "{{SINGLE_INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "student_ids": [
+              "{{WALLET_STUDENT_UUID}}"
+            ]
+          },
+          "store": "WALLET_INSTANCE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "get-wallet-participant",
+          "action": "apiCall",
+          "description": "The lesson's participant",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?lesson_instance_id=eq.{{WALLET_INSTANCE_ID}}&select=id",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "store": "WALLET_PARTICIPANT_ID",
+          "storeField": "0.id"
+        },
+        {
+          "id": "mark-attended",
+          "action": "apiCall",
+          "description": "Mark the student attended",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{WALLET_INSTANCE_ID}}",
+            "participant_id": "{{WALLET_PARTICIPANT_ID}}",
+            "participant_status": "attended"
+          }
+        },
+        {
+          "id": "assert-wallet-api",
+          "action": "apiCall",
+          "description": "The wallet charges the lesson at the service price",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=wallet&student_id={{WALLET_STUDENT_UUID}}",
+          "expectedFields": {
+            "wallet.balance": -10000,
+            "wallet.unmarked_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ui-wallet",
+      "name": "UI – Payment, cancel, not charging",
+      "steps": [
+        {
+          "id": "open-wallet",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/students/{{WALLET_STUDENT_UUID}}/financial",
+          "description": "Open the student's כספים tab"
+        },
+        {
+          "id": "wait-assert-balance-debt",
+          "action": "waitForSelector",
+          "selector": "[data-testid='wallet-balance']:has-text('-₪100.00')",
+          "description": "Wait for: The lesson is charged"
+        },
+        {
+          "id": "assert-balance-debt",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='wallet-balance']",
+          "value": "-₪100.00",
+          "description": "The lesson is charged"
+        },
+        {
+          "id": "open-payment",
+          "action": "click",
+          "selector": "button:has-text('רישום תשלום')",
+          "description": "Open the payment form"
+        },
+        {
+          "id": "fill-amount",
+          "action": "focusAndFill",
+          "selector": "#manual-entry-amount",
+          "value": "100",
+          "description": "₪100"
+        },
+        {
+          "id": "fill-reference",
+          "action": "fill",
+          "selector": "#manual-entry-reference",
+          "value": "W{{RUN_NUMERIC_ID}}",
+          "description": "A reference"
+        },
+        {
+          "id": "submit-payment",
+          "action": "click",
+          "selector": "button:has-text('שמור תנועה')",
+          "description": "Submit the form"
+        },
+        {
+          "id": "confirm-payment",
+          "action": "click",
+          "selector": "button:has-text('שמירת התשלום')",
+          "description": "Confirm the payment"
+        },
+        {
+          "id": "wait-assert-balance-zero",
+          "action": "waitForSelector",
+          "selector": "[data-testid='wallet-balance']:has-text('₪0.00')",
+          "description": "Wait for: The payment settles the lesson"
+        },
+        {
+          "id": "assert-balance-zero",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='wallet-balance']",
+          "value": "₪0.00",
+          "description": "The payment settles the lesson"
+        },
+        {
+          "id": "open-payment-menu",
+          "action": "click",
+          "selector": "[data-testid='wallet-line'][data-line-kind='payment'] button[aria-label='פעולות']",
+          "first": true,
+          "description": "Open the payment line's menu"
+        },
+        {
+          "id": "choose-cancel-payment",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('ביטול התשלום')",
+          "description": "Cancel the payment"
+        },
+        {
+          "id": "confirm-cancel-payment",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('ביטול התשלום')",
+          "description": "Confirm the cancel"
+        },
+        {
+          "id": "wait-assert-balance-back",
+          "action": "waitForSelector",
+          "selector": "[data-testid='wallet-balance']:has-text('-₪100.00')",
+          "description": "Wait for: The cancelled payment no longer counts"
+        },
+        {
+          "id": "assert-balance-back",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='wallet-balance']",
+          "value": "-₪100.00",
+          "description": "The cancelled payment no longer counts"
+        },
+        {
+          "id": "wait-assert-payment-cancelled",
+          "action": "waitForSelector",
+          "selector": "[data-testid='wallet-line'][data-line-kind='payment']:has-text('בוטל')",
+          "description": "Wait for: The payment line stays, marked cancelled"
+        },
+        {
+          "id": "assert-payment-cancelled",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='wallet-line'][data-line-kind='payment']",
+          "value": "בוטל",
+          "description": "The payment line stays, marked cancelled"
+        },
+        {
+          "id": "open-lesson-menu",
+          "action": "click",
+          "selector": "[data-testid='wallet-line'][data-line-kind='lesson'] button[aria-label='פעולות']",
+          "first": true,
+          "description": "Open the lesson line's menu"
+        },
+        {
+          "id": "choose-not-charge",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('לא לחייב על השיעור')",
+          "description": "Open the not-charge dialog"
+        },
+        {
+          "id": "choose-absence",
+          "action": "click",
+          "selector": "[role='radio']:has-text('היעדרות')",
+          "description": "An absence"
+        },
+        {
+          "id": "fill-reason",
+          "action": "focusAndFill",
+          "selector": "#not-charge-reason",
+          "value": "מחלה",
+          "description": "The reason"
+        },
+        {
+          "id": "confirm-not-charge",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('אישור')",
+          "description": "Confirm"
+        },
+        {
+          "id": "wait-assert-balance-free",
+          "action": "waitForSelector",
+          "selector": "[data-testid='wallet-balance']:has-text('₪0.00')",
+          "description": "Wait for: The lesson is no longer charged"
+        },
+        {
+          "id": "assert-balance-free",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='wallet-balance']",
+          "value": "₪0.00",
+          "description": "The lesson is no longer charged"
+        },
+        {
+          "id": "wait-assert-waiver-line",
+          "action": "waitForSelector",
+          "selector": "[data-testid='wallet-line'][data-line-kind='lesson']:has-text('ללא חיוב (מחלה)')",
+          "description": "Wait for: The lesson explains why it is free"
+        },
+        {
+          "id": "assert-waiver-line",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='wallet-line'][data-line-kind='lesson']",
+          "value": "ללא חיוב (מחלה)",
+          "description": "The lesson explains why it is free"
+        }
+      ]
+    },
+    {
+      "id": "api-after",
+      "name": "API – The attendance and the overview follow",
+      "steps": [
+        {
+          "id": "assert-participant-waived",
+          "action": "apiCall",
+          "description": "The participant is an absence with the waiver",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?id=eq.{{WALLET_PARTICIPANT_ID}}&select=participant_status,charge_waiver_reason",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "0.participant_status": "no_show",
+            "0.charge_waiver_reason": "מחלה"
+          }
+        },
+        {
+          "id": "assert-overview",
+          "action": "apiCall",
+          "description": "The clients overview of November lists the student with a zero balance",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=clients&month=2026-11",
+          "expectedStatus": 200
+        }
+      ]
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import SuspendStudentDialog from '@/features/students/components/SuspendStudentDialog.jsx';
 import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
+import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
 
 function getInitials(student) {
@@ -92,6 +93,7 @@ export default function StudentHeader({
           session,
           params: {
             org_id: activeOrgId,
+            view: 'wallet',
             student_id: student.id,
           },
         }),
@@ -104,7 +106,7 @@ export default function StudentHeader({
         }),
       ]);
 
-      const balanceAgorot = coerceAgorot(billingPayload?.summary?.balance);
+      const balanceAgorot = coerceAgorot(billingPayload?.wallet?.balance);
       const activeTemplates = Array.isArray(lessonTemplates)
         ? lessonTemplates.filter((template) => template?.is_active !== false)
         : [];
@@ -122,6 +124,13 @@ export default function StudentHeader({
 
   useEffect(() => {
     void loadSummary();
+  }, [loadSummary]);
+
+  // The balance changes on the wallet tab: reload it with the wallet.
+  useEffect(() => {
+    const reload = () => { void loadSummary(); };
+    window.addEventListener(WALLET_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(WALLET_CHANGED_EVENT, reload);
   }, [loadSummary]);
 
   useEffect(() => {

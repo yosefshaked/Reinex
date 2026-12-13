@@ -62,6 +62,8 @@ export default function ManualEntryForm({
   availableServices = [],
   showCreditCalculator = false,
   draftStorageKey = '',
+  // The button that opened the form decides its kind ('payment' or 'adjustment'); none keeps the draft's.
+  initialMode = '',
   onSubmit,
   onCancel,
 }) {
@@ -77,10 +79,11 @@ export default function ManualEntryForm({
     }
 
     const draft = readSheetDraft(draftStorageKey);
-    setForm(normalizeDraft(draft));
+    const restored = normalizeDraft(draft);
+    setForm(initialMode === 'payment' || initialMode === 'adjustment' ? { ...restored, mode: initialMode } : restored);
     setErrors(buildInitialErrors());
     setDraftReady(true);
-  }, [draftStorageKey, open]);
+  }, [draftStorageKey, initialMode, open]);
 
   useEffect(() => {
     if (lastResetVersionRef.current === resetVersion) {
@@ -193,8 +196,9 @@ export default function ManualEntryForm({
         </div>
 
         <div className="space-y-2">
-          <Label>סכום</Label>
+          <Label htmlFor="manual-entry-amount">סכום</Label>
           <CurrencyInput
+            id="manual-entry-amount"
             value={form.amount}
             onChange={(value) => updateField('amount', value)}
             disabled={saving}
@@ -206,8 +210,9 @@ export default function ManualEntryForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <Label>תאריך</Label>
+            <Label htmlFor="manual-entry-date">תאריך</Label>
             <Input
+              id="manual-entry-date"
               type="date"
               value={form.effectiveAt}
               onChange={(event) => updateField('effectiveAt', event.target.value)}
@@ -215,8 +220,9 @@ export default function ManualEntryForm({
             />
           </div>
           <div className="space-y-2">
-            <Label>אסמכתא</Label>
+            <Label htmlFor="manual-entry-reference">אסמכתא</Label>
             <Input
+              id="manual-entry-reference"
               value={form.externalReference}
               onChange={(event) => updateField('externalReference', event.target.value)}
               disabled={saving}
@@ -225,11 +231,12 @@ export default function ManualEntryForm({
         </div>
 
         <div className="space-y-2">
-          <Label>
+          <Label htmlFor="manual-entry-notes">
             הערות
             {form.mode === 'adjustment' ? <span className="ms-1 text-red-600">*</span> : null}
           </Label>
           <Input
+            id="manual-entry-notes"
             value={form.notes}
             onChange={(event) => updateField('notes', event.target.value)}
             placeholder={form.mode === 'adjustment' ? 'חובה לציין סיבה לחיוב ידני' : ''}
@@ -238,7 +245,7 @@ export default function ManualEntryForm({
           {errors.notes ? (
             <p className="text-xs text-red-600">{errors.notes}</p>
           ) : form.mode === 'adjustment' ? (
-            <p className="text-xs text-slate-500">הסבר לחיוב חובה, כי הלדר הוא מסמך קבוע.</p>
+            <p className="text-xs text-slate-500">הסבר להתאמה הוא חובה, כדי שיהיה ברור בארנק למה היתרה השתנתה.</p>
           ) : null}
         </div>
       </div>

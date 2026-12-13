@@ -2,9 +2,9 @@
 
 ## Resume here
 - **Stage:** S0 to S5 are done (S5 on 2026-12-13). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S6. Switch billing to the wallet: the pages read `loadBillingFacts` and `computeLiveCharges` (rule 80, "Loading the live charges").
+- **Next subtask:** S6, the rest. The wallet screens are done (2026-12-13); next, remove the old snapshot readers (`fetchBillingSnapshot`, the ledger snapshots, `api/consumption-entries`), then lesson closure and the `lesson_charge` and `metadata.workflow` writes.
 - **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0013 have run on the local tester database and on the isolated stack.
-- **Failing tests, kept out of `test:finance-calendar` until the stage that makes them pass adds them:** `npm run test:billing-scale` against a local stack (S6: the billing page and the Financials overview still read the old way; both cases fail, as expected, on 2026-12-13).
+- **Failing tests:** none. `npm run test:billing-scale` passes on a local stack since the S6 screens (2026-12-13); it needs a database, so it stays out of `test:finance-calendar`.
 - **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration`, `npm run test:money-history-integration`, `npm run test:charge-waiver-integration`, `npm run test:hmo-track-prices-integration` and `npm run test:billing-facts-integration`.
 - **Blockers:** none.
 - **Before building S7,** the owner approves a mockup of the HMO pipeline.
@@ -178,9 +178,9 @@ Each subtask is one commit, and the tests run before the next one starts.
 - **Mockup approved (owner, 2026-12-13)** with these changes: the Finance tab is "חיובי לקוחות" (clients include students); its total is "יתרות לגבייה" and says how much of it comes from unmarked lessons, which it includes; the student page and the client page share one wallet component; the product's Hebrew avoids gendered forms ("היעדרות", not "לא הגיעה"). The co-payment comes from the HMO track and can be ₪0 (for example, Clalit charges one and Meuhedet pays in full by commitment), which the engine already supports. Mockup: the "Reinex — Wallet and HMO pipeline mockups" canvas.
 - [x] The wallet on the server: `billing_charge_facts` also returns the clients' money events, and `computeClientWallets` (rule 80, "Loading the live charges") gives one balance per client profile against the live charges of all time. Proven by `tests/billing-facts.test.js` and `tests/integration/billing-facts.test.js` (a payment, a cancelled payment and an adjustment; the old lesson charge rows are ignored).
 - **Order of removal (PM, 2026-12-13):** S6 stops writing the student-side `lesson_charge` rows. The fund-side claim rows on `hmo_provider` accounts stay until S7, because every `hmo_invoice_batch_items` line points to one (`ledger_transaction_id` is NOT NULL) and the claims tab runs on them until the S7 pipeline replaces it; S7 removes them with the batches.
-- [ ] Student and client billing pages: the live wallet balance, the "₪X from lessons not marked" highlight with its drill-down, and an explained line per correction.
+- [x] Student and client billing pages: the live wallet balance, the "₪X from lessons not marked" highlight with its drill-down, and an explained line per correction. `api/billing` `view=wallet` and `view=clients` (rule 80); one component, `ClientWalletWorkspace`, on both pages; the Financials tab "חיובי לקוחות". Proven by `tests/client-wallet.test.js`, `tests/wallet-statement.test.js`, `npm run test:billing-scale` (both cases pass on 2026-12-13) and the tester scenario `client-wallet`.
 - [ ] Payments, refunds, voids and manual adjustments stay in `ledger_transactions`, protected against duplicates. The wallet is keyed by the client profile.
-- [ ] A lesson line's "לא לחייב על השיעור" asks whether the lesson took place: a status correction or a waiver with a reason. A payment line's "cancel payment" writes a linked reversal.
+- [x] A lesson line's "לא לחייב על השיעור" marks an absence or an advance cancellation with a reason (the waiver, through the calendar attendance route, so its side effects run). A payment line's "ביטול התשלום" writes a linked reversal and the line stays, marked cancelled. Proven by the tester scenario `client-wallet`.
 - [ ] Lesson closure is removed; the lesson dialog gets its decisions from the server.
 - [ ] Writing `lesson_charge` rows and `metadata.workflow` billing decisions stops.
 

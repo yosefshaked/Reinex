@@ -19,7 +19,7 @@
 These files are an entry point, not a boundary: follow imports, callers (grep the symbol), dependencies, cross-domain effects and tests as far as the change needs.
 - [`../../src/pages/FinancialsPage.jsx`](../../src/pages/FinancialsPage.jsx)
 - [`../../src/features/students/components/StudentBillingWorkspace.jsx`](../../src/features/students/components/StudentBillingWorkspace.jsx)
-- [`../../src/features/clients/components/ClientBillingWorkspace.jsx`](../../src/features/clients/components/ClientBillingWorkspace.jsx)
+- [`../../src/features/finance/components/ClientWalletWorkspace.jsx`](../../src/features/finance/components/ClientWalletWorkspace.jsx)
 - [`../../src/features/students/components/HmoAuthorizationManager.jsx`](../../src/features/students/components/HmoAuthorizationManager.jsx)
 - [`../../api/billing/index.js`](../../api/billing/index.js)
 - [`../../api/consumption-entries/index.js`](../../api/consumption-entries/index.js)
@@ -51,7 +51,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - Currency helpers (frontend): [`../../src/lib/currency.js`](../../src/lib/currency.js) — `formatCurrency`, `toShekel`, `toAgorot`, `coerceAgorot`
 - Currency helpers (backend): [`../../api/_shared/currency.js`](../../api/_shared/currency.js) — `coerceAgorot`, `toShekel`, `assertAgorot`, `assertAgorotNullable`, `FINANCE_LIMITS`, `BILLING_THRESHOLDS`
 - HMO claims UI feedback helper: [`../../src/features/finance/lib/hmo-claim-feedback.js`](../../src/features/finance/lib/hmo-claim-feedback.js) — maps HMO claim/payment errors to user-facing next-step guidance
-- Shared ledger table surface: [`../../src/features/finance/components/LedgerEntriesTable.jsx`](../../src/features/finance/components/LedgerEntriesTable.jsx) — use this for profile billing ledgers instead of rebuilding per-row cards or ad-hoc table markup.
+- The client wallet: [`../../src/features/finance/components/ClientWalletWorkspace.jsx`](../../src/features/finance/components/ClientWalletWorkspace.jsx) is the one wallet screen, on the student page and on the one-time customer page; its labels and grouping are in [`../../src/features/finance/lib/wallet-statement.js`](../../src/features/finance/lib/wallet-statement.js). A change to a balance sends `WALLET_CHANGED_EVENT` on window, so a header that shows the balance reloads it. The HMO provider ledger still uses [`../../src/features/finance/components/LedgerEntriesTable.jsx`](../../src/features/finance/components/LedgerEntriesTable.jsx) until S7 replaces it.
 - Shared manual-ledger-entry UI: [`../../src/features/finance/components/ManualEntryForm.jsx`](../../src/features/finance/components/ManualEntryForm.jsx) — use this inside Sheets for student/client manual transactions, while keeping the actual billing mutation, confirmation dialog, and post-save refetch contract in the owning workspace.
 - Shared ledger presentation helper: [`../../src/features/finance/utils/ledgerPresentation.js`](../../src/features/finance/utils/ledgerPresentation.js) — normalize ledger note text for user-facing Hebrew labels (for example reversal notes) before rendering in billing tables.
 - Session-scoped Sheet draft storage: [`../../src/features/finance/utils/sheetDraftStorage.js`](../../src/features/finance/utils/sheetDraftStorage.js) — use `sessionStorage` for finance side-panel drafts that should survive accidental close/reopen within the current browser session, but clear them after a successful save.

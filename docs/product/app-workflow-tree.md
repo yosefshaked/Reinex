@@ -181,7 +181,7 @@ Student Detail `/students/:id/:tab?`
 ├── Tab: מסמכים (Documents)
 │   └── Uploaded files per student
 ├── Tab: כספים (Financial)
-│   └── Charges, payments, balance
+│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "התאמה ידנית" (admins), and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason) or "פתיחה ביומן"; a payment or adjustment line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
 └── Tab: טפסים (Forms)
     └── Submitted intake forms for this student
 ```
@@ -219,7 +219,7 @@ One-Time Customers
     ├── Tab: היסטוריה (History)
     │   └── Past sessions / interactions
     └── Tab: כספים (Financial)
-        └── Charges and payment history
+        └── The client wallet, the same component as the student page's כספים tab
 ```
 
 ---
@@ -265,10 +265,10 @@ Financials
 │   ├── Per-instructor payroll summary
 │   ├── Month selector
 │   └── Export payroll report
-├── Tab: חיובי תלמידים (Student Billing)
-│   ├── Per-student charges table
-│   ├── Manual charge / credit entry
-│   └── Payment status tracking
+├── Tab: חיובי לקוחות (Client charges)
+│   ├── Totals for the month: "יתרות לגבייה" (with "כולל ₪X מ-N שיעורים שלא סומנו", a button that filters to them), charged and paid in the month
+│   ├── Search, and the filters all / with a balance due / with unmarked lessons
+│   └── Client row (click) → the student's or one-time customer's כספים tab
 └── Tab: תביעות גורם ממן (HMO Claims)
     ├── HMO-eligible sessions awaiting claim
     ├── Claim submission status

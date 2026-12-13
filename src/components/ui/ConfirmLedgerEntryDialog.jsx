@@ -26,8 +26,9 @@ function formatDisplayDate(value) {
 }
 
 /**
- * Confirmation dialog shown before any manual ledger entry is committed.
- * The ledger is append-only — every confirmed entry is permanent.
+ * The confirmation before a payment or a manual adjustment is saved to the client's wallet.
+ * A saved row is never deleted: cancelling it writes a linked reversal, and the row stays marked
+ * as cancelled.
  *
  * @param {{
  *   open: boolean,
@@ -66,12 +67,9 @@ export default function ConfirmLedgerEntryDialog({
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>אישור רישום בלדר — לא ניתן לבטל</AlertDialogTitle>
+          <AlertDialogTitle>{isDebit ? 'אישור התאמה ידנית' : 'אישור רישום תשלום'}</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-3 text-start">
-              <p className="text-sm text-muted-foreground">
-                פעולה זו תירשם לצמיתות בלדר החיוב. לתיקון טעות תידרש פעולת היפוך נפרדת.
-              </p>
 
               <div className="rounded-xl border border-border bg-slate-50 p-4 space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -81,7 +79,7 @@ export default function ConfirmLedgerEntryDialog({
                       ? 'border-red-200 bg-red-50 text-red-800'
                       : 'border-emerald-200 bg-emerald-50 text-emerald-800'}
                   >
-                    {isDebit ? 'חיוב / התאמה ידנית' : 'זיכוי / תשלום'}
+                    {isDebit ? 'התאמה ידנית' : 'תשלום'}
                   </Badge>
                   <span className={`text-xl font-bold ${isDebit ? 'text-red-700' : 'text-emerald-700'}`}>
                     {isDebit ? '-' : '+'}{formatCurrency(entry.amount)}
@@ -90,7 +88,7 @@ export default function ConfirmLedgerEntryDialog({
 
                 {entry.accountName ? (
                   <div className="text-sm text-zinc-700">
-                    <span className="text-muted-foreground">חשבון: </span>
+                    <span className="text-muted-foreground">לקוח: </span>
                     {entry.accountName}
                   </div>
                 ) : null}
@@ -110,8 +108,10 @@ export default function ConfirmLedgerEntryDialog({
                 ) : null}
               </div>
 
-              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-                ⚠️ הלדר הוא מסמך ראשוני בלבד. כל תנועה שתירשם פה לא תימחק לעולם — ניתן רק לבצע היפוך.
+              <p className="text-xs text-muted-foreground">
+                {isDebit
+                  ? 'לתיקון טעות: ״ביטול ההתאמה״ בתפריט השורה. השורה נשארת ברשימה, מסומנת כמבוטלת.'
+                  : 'לתיקון טעות: ״ביטול התשלום״ בתפריט השורה. השורה נשארת ברשימה, מסומנת כמבוטלת.'}
               </p>
             </div>
           </AlertDialogDescription>
@@ -126,7 +126,7 @@ export default function ConfirmLedgerEntryDialog({
             disabled={saving}
           >
             {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-            {isDebit ? 'כן, רשום התאמה ידנית' : 'כן, רשום תשלום'}
+            {isDebit ? 'שמירת ההתאמה' : 'שמירת התשלום'}
           </Button>
           <Button
             type="button"

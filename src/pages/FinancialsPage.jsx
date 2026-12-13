@@ -1,5 +1,5 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, Send, Settings2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronRight, Loader2, Send, Settings2 } from 'lucide-react';
 import PageLayout from '@/components/ui/PageLayout.jsx';
 import Card from '@/components/ui/CustomCard.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -35,9 +35,8 @@ import {
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { useStudents } from '@/hooks/useOrgData.js';
 import { useBillingPolicies } from '@/features/finance/hooks/useBillingPolicies.js';
-import StudentBillingWorkspace from '@/features/students/components/StudentBillingWorkspace.jsx';
+import ClientsChargesOverview from '@/features/finance/components/ClientsChargesOverview.jsx';
 import BillingSettingsWorkspace from '@/features/finance/components/BillingSettingsWorkspace.jsx';
 import HmoProviderBillingWorkspace from '@/features/finance/components/HmoProviderBillingWorkspace.jsx';
 import { isAdminOrOffice, isAdminRole, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
@@ -224,12 +223,6 @@ function buildBatchPaymentForm() {
   };
 }
 
-function buildStudentName(student) {
-  const explicitName = typeof student?.full_name === 'string' ? student.full_name.trim() : '';
-  if (explicitName) return explicitName;
-  return [student?.first_name, student?.middle_name, student?.last_name].filter(Boolean).join(' ').trim() || 'תלמיד';
-}
-
 function BatchMetaTags({ externalReference = '', externalLink = '', notes = '' }) {
   const hasExternalReference = Boolean(String(externalReference || '').trim());
   const hasExternalLink = Boolean(String(externalLink || '').trim());
@@ -279,11 +272,8 @@ export default function FinancialsPage() {
   const [loadingBilling, setLoadingBilling] = useState(false);
   const [loadingClaims, setLoadingClaims] = useState(false);
   const [payroll, setPayroll] = useState(null);
-  const [billingSnapshot, setBillingSnapshot] = useState(null);
+  const [clientsOverview, setClientsOverview] = useState(null);
   const [claimsReadModel, setClaimsReadModel] = useState(null);
-  const [studentSearch, setStudentSearch] = useState('');
-  const deferredStudentSearch = useDeferredValue(studentSearch);
-  const [selectedStudentId, setSelectedStudentId] = useState('');
   // Dated settings: read and saved as versions from a date (dated-settings.js on the server).
   const billingPolicies = useBillingPolicies({
     session,
@@ -299,7 +289,6 @@ export default function FinancialsPage() {
   const [submitClaimBatchForm, setSubmitClaimBatchForm] = useState(() => buildClaimSubmitForm());
 
   const [isBillingPolicyOpen, setIsBillingPolicyOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [providerBillingSheetId, setProviderBillingSheetId] = useState('');
   const [cancelBatchConfirmDialog, setCancelBatchConfirmDialog] = useState(null);
   const [expandedProviderGroups, setExpandedProviderGroups] = useState(() => new Set());
@@ -312,12 +301,6 @@ export default function FinancialsPage() {
 
   const canMutateClaims = canMutateBillingPolicy;
 
-  const { students } = useStudents({
-    enabled: Boolean(activeOrgId && canViewFinancials),
-    orgId: activeOrgId,
-    session,
-    search: deferredStudentSearch,
-  });
 
   const loadPayroll = useCallback(async () => {
     if (!activeOrgId || !canViewFinancials) {
@@ -343,7 +326,7 @@ export default function FinancialsPage() {
 
   const loadBillingOverview = useCallback(async () => {
     if (!activeOrgId || !canViewFinancials) {
-      setBillingSnapshot(null);
+      setClientsOverview(null);
       return;
     }
 
@@ -351,17 +334,17 @@ export default function FinancialsPage() {
     try {
       const payload = await authenticatedFetch('billing', {
         session,
-        params: { org_id: activeOrgId, start_date: monthStart, end_date: monthEnd },
+        params: { org_id: activeOrgId, view: 'clients', month: monthStart.slice(0, 7) },
       });
-      setBillingSnapshot(payload || null);
+      setClientsOverview(payload || null);
     } catch (error) {
       console.error('Failed to load billing overview', error);
       toast.error(error?.message || 'טעינת נתוני החיובים נכשלה.');
-      setBillingSnapshot(null);
+      setClientsOverview(null);
     } finally {
       setLoadingBilling(false);
     }
-  }, [activeOrgId, canViewFinancials, monthEnd, monthStart, session]);
+  }, [activeOrgId, canViewFinancials, monthStart, session]);
 
   const loadHmoClaimsOverview = useCallback(async () => {
     if (!activeOrgId || !canViewFinancials) {
@@ -485,48 +468,6 @@ export default function FinancialsPage() {
     }
     setProviderPolicyForms(next);
   }, [claimsReadModel]);
-
-  const studentOptions = useMemo(() => {
-    const normalizedSearch = deferredStudentSearch.trim().toLowerCase();
-    const map = new Map();
-
-    const addStudent = (candidate) => {
-      const id = candidate?.id || candidate?.student_id || '';
-      if (!id) return;
-      const existing = map.get(id) || {};
-      const merged = {
-        ...existing,
-        ...candidate,
-        id,
-      };
-      merged.full_name = buildStudentName(merged);
-      map.set(id, merged);
-    };
-
-    for (const row of students || []) {
-      addStudent(row);
-    }
-
-    for (const row of billingSnapshot?.student_summaries || []) {
-      addStudent({ ...(row.student || {}), id: row.student_id || row?.student?.id, summary: row });
-    }
-
-    return Array.from(map.values())
-      .filter((row) => !normalizedSearch || row.full_name.toLowerCase().includes(normalizedSearch))
-      .sort((left, right) => left.full_name.localeCompare(right.full_name, 'he'));
-  }, [billingSnapshot, deferredStudentSearch, students]);
-
-  useEffect(() => {
-    if (selectedStudentId && studentOptions.some((student) => student.id === selectedStudentId)) {
-      return;
-    }
-    setSelectedStudentId(studentOptions[0]?.id || '');
-  }, [selectedStudentId, studentOptions]);
-
-  const selectedStudent = useMemo(
-    () => studentOptions.find((student) => student.id === selectedStudentId) || null,
-    [selectedStudentId, studentOptions],
-  );
 
   function toggleClaimSelection(ledgerTransactionId, checked) {
     const normalizedId = String(ledgerTransactionId || '');
@@ -756,7 +697,7 @@ export default function FinancialsPage() {
 
   if (!canViewFinancials) {
     return (
-      <PageLayout title="כספים" description="שכר עובדים וחיובי תלמידים">
+      <PageLayout title="כספים" description="שכר עובדים וחיובי לקוחות">
         <Card className="rounded-2xl border border-border bg-surface p-lg shadow-sm">
           <h2 className="text-lg font-semibold text-zinc-900">אין הרשאה למסך הכספים</h2>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -768,7 +709,7 @@ export default function FinancialsPage() {
   }
 
   return (
-    <PageLayout title="כספים" description="שכר עובדים וחיובי תלמידים">
+    <PageLayout title="כספים" description="שכר עובדים וחיובי לקוחות">
       <Dialog
         open={Boolean(submitClaimBatchDialog)}
         onOpenChange={(open) => {
@@ -962,7 +903,7 @@ export default function FinancialsPage() {
       <Tabs defaultValue="payroll" className="space-y-4">
         <TabsList className="h-auto rounded-2xl bg-slate-100 p-1">
           <TabsTrigger value="payroll" className="rounded-xl px-4 py-2">שכר</TabsTrigger>
-          <TabsTrigger value="billing" className="rounded-xl px-4 py-2">חיובי תלמידים</TabsTrigger>
+          <TabsTrigger value="billing" className="rounded-xl px-4 py-2">חיובי לקוחות</TabsTrigger>
           <TabsTrigger value="claims" className="rounded-xl px-4 py-2">תביעות גורם מממן</TabsTrigger>
         </TabsList>
 
@@ -980,118 +921,7 @@ export default function FinancialsPage() {
         </TabsContent>
 
         <TabsContent value="billing" className="space-y-4">
-          <div className={`grid gap-4 ${sidebarCollapsed ? '' : 'xl:grid-cols-[340px_minmax(0,1fr)]'}`}>
-            {sidebarCollapsed ? (
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 shrink-0"
-                  onClick={() => setSidebarCollapsed(false)}
-                  title="הצג רשימת תלמידים"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                {selectedStudent ? (
-                  <span className="text-sm font-medium text-zinc-700">{selectedStudent.full_name}</span>
-                ) : null}
-              </div>
-            ) : (
-              <Card className="rounded-2xl border border-border bg-surface p-lg shadow-sm">
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <h3 className="text-lg font-semibold text-zinc-900">בחירת תלמיד</h3>
-                      <p className="text-sm text-muted-foreground">רשימת העבודה בנויה ישירות מסיכומי הלדר.</p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 shrink-0"
-                      onClick={() => setSidebarCollapsed(true)}
-                      title="הסתר רשימת תלמידים"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-
-                  <Input
-                    value={studentSearch}
-                    onChange={(event) => setStudentSearch(event.target.value)}
-                    placeholder="חיפוש לפי שם תלמיד"
-                  />
-
-                  <div className="space-y-3">
-                    {studentOptions.map((row) => {
-                      const summary = row.summary || {};
-                      const isSelected = row.id === selectedStudentId;
-                      return (
-                        <button
-                          key={row.id}
-                          type="button"
-                          onClick={() => setSelectedStudentId(row.id)}
-                          className={`w-full rounded-xl border p-4 text-start transition ${
-                            isSelected
-                              ? 'border-zinc-900 bg-zinc-900 text-white'
-                              : 'border-border bg-slate-50 hover:border-zinc-400'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="text-sm font-semibold">{row.full_name}</div>
-                            <div className={`rounded-full px-2 py-0.5 text-xs ${isSelected ? 'bg-white/15 text-white' : 'bg-slate-200 text-slate-700'}`}>
-                              {formatCurrency(summary.balance)}
-                            </div>
-                          </div>
-                          <div className={`mt-2 text-xs ${isSelected ? 'text-white/80' : 'text-muted-foreground'}`}>
-                            חיובי תלמיד {formatCurrency(summary.lesson_charge_total)} • חיוב מול גורם מממן {formatCurrency(summary.hmo_charge_total)}
-                          </div>
-                          <div className={`mt-1 text-xs ${isSelected ? 'text-white/70' : 'text-muted-foreground'}`}>
-                            {Array.isArray(summary.authorizations) && summary.authorizations.length > 0
-                              ? `${summary.authorizations.length} אישורי גורם מממן פעילים`
-                              : 'ללא אישור גורם מממן פעיל'}
-                          </div>
-                        </button>
-                      );
-                    })}
-
-                    {!loadingBilling && studentOptions.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-border bg-slate-50 p-6 text-center text-sm text-muted-foreground">
-                        אין תלמידים להצגה עבור החיפוש הנוכחי.
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              </Card>
-            )}
-
-            <div className="space-y-4">
-              {selectedStudentId ? (
-                <StudentBillingWorkspace
-                  studentId={selectedStudentId}
-                  student={selectedStudent}
-                  onDataChanged={loadBillingOverview}
-                />
-              ) : (
-                <Card className="rounded-2xl border border-border bg-surface p-lg shadow-sm">
-                  {loadingBilling ? (
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      טוען נתוני חיוב...
-                    </div>
-                  ) : (
-                    <>
-                      <h3 className="text-lg font-semibold text-zinc-900">בחר תלמיד לעבודה</h3>
-                      <p className="mt-2 text-sm text-muted-foreground">
-                        מסך זה עובר ללדר מרכזי בלבד. כל יתרה, תשלום וחיוב משוקפים מהלדר ולא ממטמון נפרד.
-                      </p>
-                    </>
-                  )}
-                </Card>
-              )}
-            </div>
-          </div>
+          <ClientsChargesOverview overview={clientsOverview} loading={loadingBilling} />
         </TabsContent>
 
         <TabsContent value="claims" className="space-y-4">

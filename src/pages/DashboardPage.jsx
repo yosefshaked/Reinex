@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react"
+import { currentMonthKey } from '@/lib/local-time.js'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, Loader2, UsersRound } from 'lucide-react'
 
@@ -254,25 +255,15 @@ export default function DashboardPage() {
     }
 
     let isMounted = true
-    const now = new Date()
-    const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
-    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
-    const monthEnd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
 
     async function fetchBillingOverview() {
       try {
         const payload = await authenticatedFetch('billing', {
-          params: { org_id: activeOrgId, start_date: monthStart, end_date: monthEnd },
+          params: { org_id: activeOrgId, view: 'clients', month: currentMonthKey() },
           session,
         })
         if (!isMounted) return
-        const summaries = Array.isArray(payload?.student_summaries) ? payload.student_summaries : []
-        setBillingOverview({
-          studentCount: summaries.length,
-          lessonChargeTotal: summaries.reduce((sum, row) => sum + Number(row?.lesson_charge_total || 0), 0),
-          hmoChargeTotal: summaries.reduce((sum, row) => sum + Number(row?.hmo_charge_total || 0), 0),
-          activeAuthorizationCount: summaries.reduce((sum, row) => sum + (Array.isArray(row?.authorizations) ? row.authorizations.length : 0), 0),
-        })
+        setBillingOverview(payload?.totals || null)
       } catch {
         // Non-critical — dashboard billing summary is best-effort
         if (isMounted) setBillingOverview(null)
@@ -443,22 +434,18 @@ export default function DashboardPage() {
       <Card className="rounded-2xl border border-border bg-surface p-lg shadow-sm">
         <h2 className="text-base font-semibold text-neutral-900">סיכום חיובים — החודש הנוכחי</h2>
         <p className="mt-1 text-sm text-neutral-600">מבט מהיר על פעילות הכספים של החודש.</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="text-xs text-slate-600">תלמידים במעקב</div>
-            <div className="mt-1 text-2xl font-bold text-zinc-900">{billingOverview.studentCount}</div>
+            <div className="text-xs text-slate-600">יתרות לגבייה</div>
+            <div className="mt-1 text-2xl font-bold text-zinc-900">{formatCurrency(billingOverview.receivable)}</div>
           </div>
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-            <div className="text-xs text-emerald-700">חיובי שיעורים בחודש</div>
-            <div className="mt-1 text-2xl font-bold text-emerald-950">{formatCurrency(billingOverview.lessonChargeTotal)}</div>
+            <div className="text-xs text-emerald-700">חויב החודש</div>
+            <div className="mt-1 text-2xl font-bold text-emerald-950">{formatCurrency(billingOverview.charged_in_month)}</div>
           </div>
           <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
-            <div className="text-xs text-indigo-700">חיוב מול גורם מממן בחודש</div>
-            <div className="mt-1 text-2xl font-bold text-indigo-950">{formatCurrency(billingOverview.hmoChargeTotal)}</div>
-          </div>
-          <div className="rounded-xl border border-violet-200 bg-violet-50 p-4">
-            <div className="text-xs text-violet-700">אישורי גורם מממן פעילים</div>
-            <div className="mt-1 text-2xl font-bold text-violet-950">{billingOverview.activeAuthorizationCount}</div>
+            <div className="text-xs text-indigo-700">שולם החודש</div>
+            <div className="mt-1 text-2xl font-bold text-indigo-950">{formatCurrency(billingOverview.paid_in_month)}</div>
           </div>
         </div>
       </Card>

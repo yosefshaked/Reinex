@@ -272,6 +272,13 @@ export function buildLeaveLines(leave = [], { withAmount = true } = {}) {
 
 const HEBREW_MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 
+/** "2027-01" → "ינואר 2027". */
+export function formatMonthKey(monthKey) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(monthKey || ''));
+  const name = match ? HEBREW_MONTHS[Number(match[2]) - 1] : null;
+  return name ? `${name} ${match[1]}` : '';
+}
+
 /** "2026-08", "2026-10" → "אוגוסט–אוקטובר 2026"; across a year end "נובמבר 2025–ינואר 2026". */
 export function formatMonthRange(startMonth, endMonth) {
   const start = /^(\d{4})-(\d{2})$/.exec(String(startMonth || ''));

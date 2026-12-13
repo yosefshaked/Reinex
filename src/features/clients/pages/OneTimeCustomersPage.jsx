@@ -12,7 +12,7 @@ import { useClientProfiles } from '@/hooks/useOrgData.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import CreateClientProfileDialog from '@/features/clients/components/CreateClientProfileDialog.jsx';
-import ClientBillingWorkspace from '@/features/clients/components/ClientBillingWorkspace.jsx';
+import ClientWalletWorkspace from '@/features/finance/components/ClientWalletWorkspace.jsx';
 import DetailTabsShell from '@/components/ui/DetailTabsShell.jsx';
 import OneTimeCustomerHeader from '@/features/clients/components/OneTimeCustomerHeader.jsx';
 import OneTimeCustomerOverviewTab from '@/features/clients/components/OneTimeCustomerOverviewTab.jsx';
@@ -102,7 +102,7 @@ export default function OneTimeCustomersPage() {
       {
         key: 'financial',
         label: 'כספים',
-        content: <ClientBillingWorkspace clientProfile={detailProfile} />,
+        content: <ClientWalletWorkspace clientProfileId={detailProfile?.id || ''} />,
       },
       {
         key: 'forms',
