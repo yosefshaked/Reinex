@@ -47,6 +47,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 
 ## Known patterns / do not reinvent
 - **The product speaks Hebrew.** Every text the product writes and shows or reads out to a user is in Hebrew. This covers admin screens, public forms, error and confirmation messages, loading and empty states, placeholders, tooltips, and accessibility labels such as `aria-label`. **Why:** the users work in Hebrew, and a mixed or English message is a message they cannot act on.
+  - **Gender-neutral wording.** Write the Hebrew without gendered verb and adjective forms: a neutral noun or construction ("היעדרות", "ביטול מראש") rather than "לא הגיעה" or "התלמידה משלמת". **Why:** the owner's decision (2026-12-13): the text should fit every user and every student.
   - **Kept as they are:** what the user typed, trade names, and technical identifiers meant to be passed on by the user, such as a support code.
   - **English is allowed** only for technical diagnostics meant explicitly for developers. The rest of the UI stays in Hebrew in developer mode too.
   - **API codes stay stable English** (`snake_case`). How a failed call is shown is the next rule.
