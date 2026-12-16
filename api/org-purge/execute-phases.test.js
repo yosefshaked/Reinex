@@ -1,21 +1,25 @@
 /* eslint-env node */
 /**
- * The org purge's storage cleanup: the import uploads in R2 (imports/{orgId}/) are removed with
- * the import tables, and a storage failure never stops the DB purge.
+ * The org purge's storage cleanup (owner decision 2026-12-16: no orphaned files): the org's files
+ * in managed storage (R2) go first, and a failure stops the purge before any row is deleted.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { executePhases } from './execute-phases.js';
 import { DELETABLE_ENTRIES } from './purge-manifest.js';
-import { deleteOrgImportFiles } from './storage-handler.js';
+import { deleteOrgManagedFiles } from './storage-handler.js';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
+const PREFIXES = [`managed/${ORG}/`, `imports/${ORG}/`];
 
-function fakeClient(log) {
+function fakeClient(log, { documents = [], documentsError = null } = {}) {
   return {
     from(table) {
       return {
+        select() {
+          return { eq: async () => ({ data: documentsError ? null : documents, error: documentsError }) };
+        },
         delete() {
           return { eq: async () => { log.push(`delete:${table}`); return { count: 0, error: null }; } };
         },
@@ -27,49 +31,74 @@ function fakeClient(log) {
   };
 }
 
-test('deleteOrgImportFiles removes the org prefix only', async () => {
+function fakeDriver({ files = {}, failOn = null, keep = null } = {}) {
   const calls = [];
-  const result = await deleteOrgImportFiles(ORG, {}, {
-    getDriver: (mode) => {
-      assert.equal(mode, 'managed');
-      return { deletePrefix: async (prefix) => { calls.push(prefix); return 3; } };
+  return {
+    calls,
+    async deletePrefix(prefix) {
+      calls.push(`deletePrefix:${prefix}`);
+      if (prefix === failOn) throw new Error('r2 down');
+      const count = files[prefix] || 0;
+      if (prefix !== keep) files[prefix] = 0;
+      return count;
     },
+    async listByPrefix(prefix) {
+      return Array.from({ length: files[prefix] || 0 }, (_, index) => ({ key: `${prefix}${index}` }));
+    },
+  };
+}
+
+test('the managed files: both prefixes of the org are removed and checked empty', async () => {
+  const driver = fakeDriver({ files: { [PREFIXES[0]]: 4, [PREFIXES[1]]: 2 } });
+  const result = await deleteOrgManagedFiles(fakeClient([], {
+    documents: [{ storage_provider: 'managed' }, { storage_provider: 'byos' }],
+  }), ORG, {}, { getDriver: (mode) => { assert.equal(mode, 'managed'); return driver; } });
+  assert.deepEqual(driver.calls, PREFIXES.map((prefix) => `deletePrefix:${prefix}`));
+  assert.deepEqual(result, {
+    prefixes: [{ prefix: PREFIXES[0], deleted: 4 }, { prefix: PREFIXES[1], deleted: 2 }],
+    deleted: 6, byosFilesKept: 1, skipped: false, error: null,
   });
-  assert.deepEqual(calls, [`imports/${ORG}/`]);
-  assert.deepEqual(result, { prefix: `imports/${ORG}/`, deleted: 3, skipped: false, error: null });
 });
 
-test('deleteOrgImportFiles reports a failure instead of throwing', async () => {
-  const result = await deleteOrgImportFiles(ORG, {}, {
-    getDriver: () => ({ deletePrefix: async () => { throw new Error('r2 down'); } }),
+test('the managed files: a failure, or a file left behind, is an error', async () => {
+  const failed = await deleteOrgManagedFiles(fakeClient([]), ORG, {}, { getDriver: () => fakeDriver({ failOn: PREFIXES[1] }) });
+  assert.match(failed.error, /r2 down/);
+  const left = await deleteOrgManagedFiles(fakeClient([]), ORG, {}, {
+    getDriver: () => fakeDriver({ files: { [PREFIXES[0]]: 3 }, keep: PREFIXES[0] }),
   });
-  assert.equal(result.error, 'r2 down');
-  assert.equal(result.deleted, 0);
+  assert.match(left.error, /^files_remaining: 3/);
+  const unreadable = await deleteOrgManagedFiles(fakeClient([], { documentsError: { message: 'boom' } }), ORG, {}, {
+    getDriver: () => fakeDriver(),
+  });
+  assert.match(unreadable.error, /^documents_read_failed/);
 });
 
-test('deleteOrgImportFiles skips when managed storage is not configured', async () => {
-  const result = await deleteOrgImportFiles(ORG, {}, {
-    getDriver: () => { throw new Error('Managed storage requires R2 environment variables (SYSTEM_R2_*)'); },
-  });
-  assert.equal(result.skipped, true);
-  assert.equal(result.error, null);
+test('the managed files: no managed storage is skipped, unless a document is stored there', async () => {
+  const noDriver = () => { throw new Error('Managed storage requires R2 environment variables (SYSTEM_R2_*)'); };
+  const empty = await deleteOrgManagedFiles(fakeClient([], { documents: [{ storage_provider: 'byos' }] }), ORG, {}, { getDriver: noDriver });
+  assert.equal(empty.skipped, true);
+  assert.equal(empty.error, null);
+  const stored = await deleteOrgManagedFiles(fakeClient([], { documents: [{ storage_provider: 'managed' }] }), ORG, {}, { getDriver: noDriver });
+  assert.match(stored.error, /^managed_storage_unavailable/);
 });
 
-test('the purge removes the import uploads right before the import tables, and goes on when it fails', async () => {
+test('the purge removes the files first, then every table, then the tombstone', async () => {
   const log = [];
   const result = await executePhases(fakeClient(log), ORG, 'חווה', {}, {
-    deleteStorageFiles: async () => ({ attempted: 0, deleted: 0, failed: 0, failedPaths: [] }),
-    deleteImportFiles: async (orgId) => {
-      log.push(`r2:imports/${orgId}/`);
-      return { prefix: `imports/${orgId}/`, deleted: 0, skipped: false, error: 'r2 down' };
-    },
+    deleteManagedFiles: async () => { log.push('storage'); return { prefixes: [], deleted: 0, byosFilesKept: 0, skipped: false, error: null }; },
   });
-  const r2 = log.indexOf(`r2:imports/${ORG}/`);
-  assert.ok(r2 >= 0);
-  assert.equal(log[r2 + 1], 'delete:import_commit_ledger');
-  assert.ok(log.includes('delete:import_workspaces'), 'the DB purge went on');
-  assert.equal(log.at(-1), 'tombstone:organizations');
+  assert.equal(log[0], 'storage');
   assert.equal(log.filter((line) => line.startsWith('delete:')).length, DELETABLE_ENTRIES.length);
-  assert.equal(result.importFiles.error, 'r2 down');
-  assert.deepEqual(result.phaseErrors, []);
+  assert.equal(log.at(-1), 'tombstone:organizations');
+  assert.equal(result.aborted, false);
+});
+
+test('a storage failure stops the purge before any row is deleted', async () => {
+  const log = [];
+  const result = await executePhases(fakeClient(log), ORG, 'חווה', {}, {
+    deleteManagedFiles: async () => ({ prefixes: [], deleted: 0, byosFilesKept: 0, skipped: false, error: 'r2 down' }),
+  });
+  assert.equal(result.aborted, true);
+  assert.equal(result.tombstonedOrg, null);
+  assert.deepEqual(log, [], 'no delete and no tombstone');
 });

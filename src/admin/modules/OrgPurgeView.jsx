@@ -477,7 +477,7 @@ function DoneStep({ result, onReset }) {
           <p className="text-sm font-bold text-emerald-800">Purge complete</p>
           <p className="mt-1 text-xs text-emerald-700">
             {deletedTotal.toLocaleString()} rows deleted across all phases.
-            {storage ? ` Storage: ${storage.deleted ?? 0} files deleted, ${storage.failed ?? 0} failed.` : ''}
+            {storage ? ` Storage: ${storage.deleted ?? 0} files deleted${storage.byos_files_kept ? `, ${storage.byos_files_kept} in the org's own storage kept` : ''}.` : ''}
           </p>
           {phaseErrors.length > 0 ? (
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">

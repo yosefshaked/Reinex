@@ -35,7 +35,7 @@ A dynamic approach that reads `pg_constraint` at runtime to build the deletion o
 
 1. **FK graph ≠ logical data ownership.** Many FKs point to `auth.users` or cross-reference within the org, not upward to `organizations`. A pure FK graph produces wrong ordering.
 2. **Mixed cascade behaviour.** Some tables have `ON DELETE CASCADE`, some `ON DELETE RESTRICT`, some no constraint. Treating them uniformly causes silent data loss or constraint violations.
-3. **Storage artifacts are invisible to pg_catalog.** `public."Documents"` rows hold `path` values in Supabase Storage that must be removed separately before the DB row is deleted.
+3. **Storage artifacts are invisible to pg_catalog.** The org's files in managed storage (R2: documents and import uploads) must be removed separately, before any DB row is deleted (Section 8).
 4. **Retention tables must not be hard-deleted.** `audit_log`, `impersonation_sessions`, and `email_log` have legal/compliance retention requirements.
 5. **Large-transaction risk.** A single DELETE on `organizations` + cascades inside one transaction can time out or cause replication lag on large orgs.
 
@@ -143,7 +143,7 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 
 | # | Table | FK dependencies | Strategy | Notes |
 |---|-------|-----------------|----------|-------|
-| 8.1 | `public."Documents"` | `org_id → organizations(id)` | `storage_then_delete` | **List all `path` values for `org_id` first. Delete from Supabase Storage bucket. Then DELETE rows.** The `path` column holds the storage object path. If storage deletion fails for a file, log the failure and continue — orphaned storage files are cleaned by a reconciliation job; they must not block DB purge. See Section 8 for full handler spec. |
+| 8.1 | `public."Documents"` | `org_id → organizations(id)` | `storage_then_delete` | Their files in managed storage (`managed/{orgId}/`) were deleted before phase 1; a storage failure stops the purge there (Section 8). Then DELETE rows. |
 
 #### Phase 9 — Org settings and dashboard tasks
 
@@ -153,7 +153,7 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 | 9.2 | `public."Settings"` | `org_id → organizations(id)` | Standalone. |
 | 9.3 | `public.ledger_accounts` | `org_id → organizations(id)` | v2 ledger chart-of-accounts. Ledger transactions already deleted. |
 | 9.4 | `public."SettingsHistory"` | `org_id → organizations(id)` | Standalone. |
-| 9.5 | `public.import_commit_ledger` | `workspace_id → import_workspaces(id)`, `candidate_id → import_candidates(id)` (CASCADE) | The import staging tables cascade from the organization, which is only tombstoned, so they are deleted explicitly. **First the org's uploaded import files are removed from managed storage (R2), the prefix `imports/{orgId}/` (`deleteOrgImportFiles` in `api/org-purge/storage-handler.js`); a failure is reported under `import_files.error` and never stops the DB purge.** |
+| 9.5 | `public.import_commit_ledger` | `workspace_id → import_workspaces(id)`, `candidate_id → import_candidates(id)` (CASCADE) | The import staging tables cascade from the organization, which is only tombstoned, so they are deleted explicitly. Their uploaded files (`imports/{orgId}/`) were deleted before phase 1 (Section 8). |
 | 9.6 | `public.import_candidates` | `workspace_id → import_workspaces(id)` (CASCADE) | |
 | 9.7 | `public.import_rows` | `workspace_id → import_workspaces(id)` (CASCADE) | |
 | 9.8 | `public.import_workspaces` | `org_id → organizations(id) ON DELETE CASCADE` | Its uploaded source files were removed at 9.5. |
@@ -445,13 +445,13 @@ Admin UI                           /api/org-purge/prepare          /api/org-purg
    │                                                                          │── verify challenge not expired (15 min TTL)
    │                                                                          │── verify org_name_confirm matches org.name
    │                                                                          │── acquire pg_advisory_lock(org_id_as_bigint)
+   │                                                                          │── delete the org's managed-storage files; on failure 502, no row deleted
    │                                                                          │── run phases 1–13 sequentially (hard deletes)
-   │                                                                          │── delete Storage files (phase 8)
    │                                                                          │── phase 14: delete active_routing, invitations, memberships
    │                                                                          │── phase 14.4: tombstone UPDATE on organizations row
    │                                                                          │── write audit_log entry (org_id = tombstone UUID)
    │                                                                          │── release advisory lock
-   │◀──── 200 { deleted_counts, tombstoned_org, storage_errors, duration_ms } ─│
+   │◀──── 200 { deleted_counts, tombstoned_org, storage, duration_ms } ────────│
 ```
 
 ### Advisory lock strategy
@@ -614,16 +614,10 @@ This prevents two concurrent execute calls for the same org.
     "tombstone_slug": "purged-<uuid>"
   },
   "storage": {
-    "files_attempted": 74,
-    "files_deleted": 74,
-    "files_failed": 0,
-    "failed_paths": []
-  },
-  "import_files": {
-    "prefix": "imports/<uuid>/",
-    "deleted": 3,
-    "skipped": false,
-    "error": null
+    "prefixes": [{ "prefix": "managed/<uuid>/", "deleted": 74 }, { "prefix": "imports/<uuid>/", "deleted": 3 }],
+    "deleted": 77,
+    "byos_files_kept": 0,   // documents in the org's own storage: the customer's, not deleted
+    "skipped": false        // true: managed storage is not configured and holds nothing of the org
   },
   "audit_log_event_id": "uuid"
 }
@@ -638,6 +632,14 @@ This prevents two concurrent execute calls for the same org.
 }
 ```
 
+#### Response 502 — the storage cleanup failed
+
+```jsonc
+{ "error": "ORG_PURGE_STORAGE_FAILED", "error_id": "..." }
+```
+
+No row was deleted (files already removed stay removed). The details (prefix, count, error) are in the support event under `error_id`. The plan is consumed: fix storage, then run prepare again.
+
 #### Response 409 — advisory lock held (concurrent execute)
 
 ```jsonc
@@ -649,44 +651,22 @@ This prevents two concurrent execute calls for the same org.
 
 ---
 
-## 8. External Artifact Handler (Supabase Storage)
+## 8. External Artifact Handler (managed storage)
 
-`public."Documents"` stores file metadata. The actual files live in Supabase Storage under paths recorded in the `path` column.
+The org's files live in managed storage (R2), under two prefixes:
 
-### Handler algorithm (Phase 8)
+| Prefix | What | Written by |
+|---|---|---|
+| `managed/{orgId}/` | the documents (`Documents.path`, `storage_provider = 'managed'`) | `api/documents` |
+| `imports/{orgId}/` | the files uploaded to import workspaces | `api/import-workspaces-upload-url` |
 
-```js
-// 1. Collect all storage paths for the org
-const { data: docs } = await client
-  .from('Documents')
-  .select('id, path')
-  .eq('org_id', orgId);
+`deleteOrgManagedFiles` in [`api/org-purge/storage-handler.js`](../../api/org-purge/storage-handler.js) runs **before any phase**: it deletes each prefix (`deletePrefix`), then lists it again and fails if anything is left (a bulk delete can drop single objects without throwing).
 
-const paths = docs.map(d => d.path).filter(Boolean);
+**Failure policy (owner decision 2026-12-16: no orphaned files):** any failure (the documents cannot be read, managed storage is not configured while a document is stored there, a delete throws, a file is left) stops the purge before any row is deleted, and execute answers 502 `ORG_PURGE_STORAGE_FAILED`. Deleting a prefix again is harmless, so the purge runs again once storage works.
 
-// 2. Delete from Storage bucket (bucket name from env: STORAGE_DOCUMENTS_BUCKET)
-// Supabase Storage supports batch remove up to 1000 objects per call.
-const bucketName = env.STORAGE_DOCUMENTS_BUCKET ?? 'documents';
-const BATCH_SIZE = 1000;
-const failedPaths = [];
-for (let i = 0; i < paths.length; i += BATCH_SIZE) {
-  const batch = paths.slice(i, i + BATCH_SIZE);
-  const { error } = await client.storage.from(bucketName).remove(batch);
-  if (error) {
-    // Log failure but do NOT abort. Storage cleanup failure must not block DB purge.
-    failedPaths.push(...batch);
-    console.error('[org-nuke] storage delete error', error.message, batch.slice(0, 3));
-  }
-}
-
-// 3. Delete the DB rows regardless of storage outcome
-await client
-  .from('Documents')
-  .delete()
-  .eq('org_id', orgId);
-```
-
-**Storage failure policy:** Failed storage paths are recorded in the execute response under `storage.failed_paths`. A background reconciliation job (not in scope for v1) sweeps for orphaned storage paths by diffing Storage bucket listing against active `Documents` rows. Failed paths accumulate there naturally. The import uploads in R2 are removed by prefix at step 9.5; when that fails, `import_files.error` (also in the audit entry) says so and the prefix is removed by hand. `skipped` means managed storage is not configured, so nothing was uploaded.
+Not deleted:
+- documents in the org's own storage (BYOS, `storage_provider = 'byos'`): they belong to the customer, as in `api/storage-cleanup-expired`; the count is `storage.byos_files_kept`;
+- the backups (`backups/{orgId}/`): the purge requires a recent one (check C7).
 
 ---
 
@@ -763,7 +743,7 @@ The `plan_id` and `row_counts` from prepare are stored **in memory / process-loc
 | `SUPABASE_URL` | Standard Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key (bypasses RLS) |
 | `ORG_PURGE_CHALLENGE_SECRET` | HMAC secret for challenge token. Must be ≥32 characters. Generate with `openssl rand -hex 32`. |
-| `STORAGE_DOCUMENTS_BUCKET` | Supabase Storage bucket name for Documents. Defaults to `'documents'` if unset. |
+| `SYSTEM_R2_ENDPOINT`, `SYSTEM_R2_ACCESS_KEY`, `SYSTEM_R2_SECRET_KEY`, `SYSTEM_R2_BUCKET_NAME` | Managed storage (R2), where the org's files are deleted (Section 8). |
 
 ---
 
@@ -776,7 +756,7 @@ The `plan_id` and `row_counts` from prepare are stored **in memory / process-loc
 | `api/org-purge/purge-manifest.js` | Exports `PURGE_MANIFEST` array (ordered phase/table records) and `PLATFORM_TABLES` set. |
 | `api/org-purge/drift-check.js` | Exports `runDriftChecks(client, orgId, options)` → `{ passed, errors, warnings }`. |
 | `api/org-purge/execute-phases.js` | Exports `executePhases(client, orgId, manifest)` → `{ deletedCounts, errors }`. |
-| `api/org-purge/storage-handler.js` | Exports `deleteOrgStorageFiles(client, orgId, env)` → `{ attempted, deleted, failed, failedPaths }`. |
+| `api/org-purge/storage-handler.js` | Exports `deleteOrgManagedFiles(client, orgId, env)` → `{ prefixes, deleted, byosFilesKept, skipped, error }` (Section 8). |
 | `api/org-purge/challenge.js` | Exports `generateChallenge`, `verifyChallenge`. |
 | `src/admin/modules/OrgPurgeView.jsx` | Admin UI at `/system-admin/org-purge`: two-step form (prepare → review counts → confirm org name → execute). |
 | `api/org-purge/purge-manifest.test.js` | Static coverage test: every `org_id` table in `database/setup-sql.js` must be in the manifest or the platform list. |

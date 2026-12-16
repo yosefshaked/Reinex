@@ -13,9 +13,9 @@
  *   6. Re-resolve the live org name and check org_name_confirm matches (human gate).
  *   7. Acquire a pg_advisory_lock keyed on org_id to prevent concurrent executes.
  *   8. Re-run drift checks to catch schema changes in the last 15 minutes.
- *   9. Execute phases 1–14 sequentially:
+ *   9. Delete the org's files in managed storage (R2) first; on failure stop with 502 and delete
+ *      no row (owner decision 2026-12-16: no orphaned files). Then execute phases 1–14:
  *        Phase 1–13 + 14.1–14.3: hard DELETE per manifest entry.
- *        Phase 8.1: delete Supabase Storage files before DB rows.
  *        Phase 14.4: tombstone UPDATE on organizations row.
  *  10. Write the permanent audit_log entry (org_id = tombstone UUID — FK is valid).
  *  11. Release the advisory lock.
@@ -217,8 +217,18 @@ export default async function executePurge(context, req) {
     // 8. Execute all 14 phases (phases 1–13 hard delete, 8 storage-aware, 14 tombstone).
     context.log?.info?.('[org-purge/execute] starting phase runner', { orgId, planId, adminId: admin.userId });
 
-    const { deletedCounts, tombstonedOrg, phaseErrors, storage, importFiles } =
+    const { aborted, deletedCounts, tombstonedOrg, phaseErrors, storage } =
       await executePhases(client, orgId, orgName, env);
+
+    if (aborted) {
+      // No row was deleted: the org stays as it was, except for the files already removed. Run
+      // prepare again once storage works. The details go to the support event.
+      return respondWithTracking(context, req, client, 502, { error: 'ORG_PURGE_STORAGE_FAILED' }, {
+        error: new Error(storage.error),
+        orgId,
+        metadata: { action: 'org_purge_storage', prefixes: storage.prefixes, deleted: storage.deleted },
+      });
+    }
 
     // 9. Write the permanent audit_log entry.
     //    org_id = tombstone UUID (the row still exists, FK is valid).
@@ -239,11 +249,10 @@ export default async function executePurge(context, req) {
           tombstone_slug:       tombstonedOrg.tombstoneSlug,
           manifest_version:     MANIFEST_VERSION,
           deleted_counts:       deletedCounts,
-          storage_attempted:    storage.attempted,
+          storage_prefixes:     storage.prefixes,
           storage_deleted:      storage.deleted,
-          storage_failed:       storage.failed,
-          storage_failed_paths: storage.failedPaths,
-          import_files:         importFiles,
+          storage_byos_kept:    storage.byosFilesKept,
+          storage_skipped:      storage.skipped,
           phase_errors:         phaseErrors,
           before_state: {
             original_org_name: orgName,
@@ -263,8 +272,7 @@ export default async function executePurge(context, req) {
     context.log?.info?.('[org-purge/execute] completed', {
       orgId, orgName, durationMs, planId, adminId: admin.userId,
       phaseErrorCount: phaseErrors.length,
-      storageFailures: storage.failed,
-      importFilesError: importFiles.error,
+      storageDeleted: storage.deleted,
     });
 
     return respond(context, 200, {
@@ -279,17 +287,12 @@ export default async function executePurge(context, req) {
         original_name:  tombstonedOrg.originalName,
         tombstone_name: tombstonedOrg.tombstoneName,
         tombstone_slug: tombstonedOrg.tombstoneSlug,
-      },      storage: {
-        files_attempted: storage.attempted,
-        files_deleted:   storage.deleted,
-        files_failed:    storage.failed,
-        failed_paths:    storage.failedPaths,
       },
-      import_files: {
-        prefix:  importFiles.prefix,
-        deleted: importFiles.deleted,
-        skipped: importFiles.skipped,
-        error:   importFiles.error,
+      storage: {
+        prefixes:        storage.prefixes,
+        deleted:         storage.deleted,
+        byos_files_kept: storage.byosFilesKept,
+        skipped:         storage.skipped,
       },
       phase_errors:      phaseErrors,
       audit_log_event_id: auditLogEventId,
