@@ -36,7 +36,7 @@ test('form WhatsApp messages append the organization signature at the bottom', (
 
   assert.match(message, /^שלום,/);
   assert.match(message, /שם הטופס למילוי: טופס קבלה/);
-  assert.match(message, /\n\nנשלח מטעם חוות בדיקה$/);
+  assert.match(message, /\n\nבברכה, חוות בדיקה$/);
 });
 
 test('waiting-list WhatsApp invite uses the shared service-specific wording and signature', () => {
@@ -50,7 +50,7 @@ test('waiting-list WhatsApp invite uses the shared service-specific wording and 
 
   assert.match(message, /שלום ישראל,/);
   assert.match(message, /טופס ההצטרפות לרשימת ההמתנה/);
-  assert.match(message, /נשלח מטעם חוות בדיקה$/);
+  assert.match(message, /\n\nבברכה, חוות בדיקה$/);
 });
 
 test('instructor day WhatsApp message groups consecutive lessons by service and lets breaks split groups', () => {

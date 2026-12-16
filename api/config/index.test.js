@@ -26,8 +26,9 @@ describe('/api/config', () => {
     assert.equal(context.res?.status, 200);
     const payload = JSON.parse(context.res.body);
     assert.equal(payload.source, 'api');
-    assert.equal(payload.supabase_url, 'https://example-control.supabase.co');
-    assert.equal(payload.anon_key, 'anon-key-123');
+    // The camelCase keys src/runtime/config.js reads (sanitizeConfig).
+    assert.equal(payload.supabaseUrl, 'https://example-control.supabase.co');
+    assert.equal(payload.supabaseAnonKey, 'anon-key-123');
     assert.equal(context.res.headers['X-Config-Scope'], 'app');
   });
 

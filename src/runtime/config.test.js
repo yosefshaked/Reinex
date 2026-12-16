@@ -2,6 +2,22 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadRuntimeConfig } from './config.js';
 
+function jsonResponse(body, { status = 200 } = {}) {
+  const text = JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get(name) {
+        return name.toLowerCase() === 'content-type' ? 'application/json' : null;
+      },
+    },
+    async text() {
+      return text;
+    },
+  };
+}
+
 describe('loadRuntimeConfig', () => {
   let originalFetch;
 
@@ -13,39 +29,33 @@ describe('loadRuntimeConfig', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('requests org keys from the dedicated API with bearer token', async () => {
+  // One database for every organisation: the app reads its one public config from /api/config,
+  // with no token and no organisation.
+  it('reads the app config from /api/config, with no token and no organisation', async () => {
     const calls = [];
     globalThis.fetch = async (url, options) => {
       calls.push({ url, options });
-      return {
-        ok: true,
-        status: 200,
-        headers: {
-          get(name) {
-            return name.toLowerCase() === 'content-type' ? 'application/json' : null;
-          },
-        },
-        async json() {
-          return {
-            supabaseUrl: 'https://example-org.supabase.co',
-            supabaseAnonKey: 'anon-key-123',
-          };
-        },
-      };
+      return jsonResponse({
+        source: 'api',
+        supabaseUrl: 'https://example.supabase.co',
+        supabaseAnonKey: 'anon-key-123',
+        posthogKey: 'ph-key',
+      });
     };
 
-    const result = await loadRuntimeConfig({ accessToken: 'token-123', orgId: 'org-456', force: true });
+    const result = await loadRuntimeConfig({ force: true });
 
     assert.equal(calls.length, 1);
-    const request = calls[0];
-    assert.equal(request.url, '/api/org/org-456/keys');
-    assert.equal(request.options.method, 'GET');
-    assert.equal(request.options.headers.authorization, 'Bearer token-123');
-    assert.equal(request.options.headers.Authorization, 'Bearer token-123');
-    assert.equal(request.options.headers['x-supabase-authorization'], 'Bearer token-123');
-    assert.equal(request.options.headers['X-Supabase-Authorization'], 'Bearer token-123');
-    assert.equal('x-org-id' in request.options.headers, false);
-    assert.equal(result.supabaseUrl, 'https://example-org.supabase.co');
+    assert.equal(calls[0].url, '/api/config');
+    assert.equal(calls[0].options.method, 'GET');
+    assert.deepEqual(calls[0].options.headers, { Accept: 'application/json' });
+    assert.equal(result.supabaseUrl, 'https://example.supabase.co');
     assert.equal(result.supabaseAnonKey, 'anon-key-123');
+    assert.equal(result.posthogKey, 'ph-key');
+  });
+
+  it('refuses a config without the Supabase keys', async () => {
+    globalThis.fetch = async () => jsonResponse({ source: 'api', supabaseUrl: 'https://example.supabase.co' });
+    await assert.rejects(() => loadRuntimeConfig({ force: true }), /supabaseUrl/);
   });
 });
