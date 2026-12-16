@@ -22,8 +22,22 @@ import {
   loadHmoTrackMap,
 } from '../_shared/hmo.js';
 import { coerceAgorot } from '../_shared/currency.js';
+import { loadBillingFacts, summarizeAuthorizationUsage } from '../_shared/billing-facts.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+
+/** Used and reserved lessons per authorization of the student, from the live charges (billing-facts.js). */
+async function loadAuthorizationLessonCounts(supabase, orgId, studentId, authorizations) {
+  if (authorizations.length === 0) return new Map();
+  const { data: student, error } = await withOrgScope(supabase, 'students', orgId)
+    .select('client_profile_id')
+    .eq('id', studentId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!student?.client_profile_id) return new Map();
+  const facts = await loadBillingFacts(supabase, orgId, { clientProfileId: student.client_profile_id });
+  return summarizeAuthorizationUsage(facts, { authorizations });
+}
 
 function normalizeStatus(value) {
   const normalized = normalizeString(value).toLowerCase();
@@ -100,10 +114,7 @@ export default async function (context, req) {
         activeOnly,
       });
       const authorizationLessonCounts = studentId
-        ? await billingService.getStudentAuthorizationLessonCounts({
-          studentId,
-          authorizations,
-        })
+        ? await loadAuthorizationLessonCounts(supabase, orgId, studentId, authorizations)
         : new Map();
       return respond(context, 200, {
         authorizations: authorizations.map((authorization) => ({

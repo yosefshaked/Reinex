@@ -100,11 +100,11 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
   `reserved_lessons` (`מתוכננים`),
   `available_lessons_to_book` (`זמינים לקביעת תור`).
 - Student balance top-ups are credit-ledger operations, not package creation. If the UI offers a "lessons × service price" calculator, it must use the service's price today (`default_customer_charge_amount` from `GET /api/services`) only as a user convenience and still submit a normal `append_manual_credit` ledger action.
-- For HMO authorizations:
-  attended covered lessons consume entitlement,
-  future scheduled covered lessons reserve entitlement,
-  HMO `no_show` never consumes entitlement even if the org bills the lesson privately,
-  claim submission/payment status must never change entitlement counts.
+- For HMO authorizations (`lesson_counts` of `GET /api/hmo-authorizations?student_id=`, computed live by `summarizeAuthorizationUsage` in `api/_shared/billing-facts.js` over the student's facts of all time):
+  a lesson consumes a slot when the engine gives it one (covered: a submitted line, then attended, then a past unmarked lesson, by date),
+  a scheduled lesson that has not ended reserves a slot inside the authorization's dates, in date order, while slots remain,
+  HMO `no_show` and cancellations never consume a slot, even if the org bills the lesson privately,
+  a payment from the fund never changes the counts. Proof: `tests/billing-facts.test.js` and the `authorization-counts-live` step of the `hmo-claiming` tester scenario.
 - Student billing lesson history may expose `hmo_authorization_usage` per row. Treat it as a read-model explanation only: `consumed` means the lesson counts against the authorization, `planned` means it reserves future capacity, and `not_counted` means the lesson has authorization context but does not affect the HMO lesson buckets.
 - HMO invoice batches are workflow metadata only. Balance changes happen only when explicit ledger credits or debits are appended.
 - HMO claim lifecycle v2 uses `hmo_invoice_batches` / `hmo_invoice_batch_items` as the operational submission model. New batches are created as `draft`, submitted via `BillingLedgerService.submitHmoInvoiceBatch(...)`, and payments must be recorded against submitted batches via `recordHmoInvoiceBatchPayment(...)`.

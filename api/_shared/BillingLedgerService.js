@@ -5,7 +5,6 @@ import { coerceAgorot } from './currency.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { loadHmoAuthorizations, resolveLessonCoverageDecision } from './hmo.js';
 import { createDashboardTask, resolveDashboardTask } from './dashboard-tasks.js';
-import { buildLessonCountBuckets, resolveEntitlementUsageDelta } from './commitment-behavior.js';
 import { endOfLocalDayUtc, localDateKey, startOfLocalDayUtc, todayKey } from './local-time.js';
 import { selectInChunks } from './query-chunks.js';
 import { loadServicePriceRows, servicePriceOnDate } from './service-prices.js';
@@ -153,19 +152,6 @@ function signedAmount(direction, amount) {
     : -coerceAgorot(amount);
 }
 
-function groupBy(rows, keyResolver) {
-  const grouped = new Map();
-  for (const row of Array.isArray(rows) ? rows : []) {
-    const key = keyResolver(row);
-    if (!key) continue;
-    if (!grouped.has(key)) {
-      grouped.set(key, []);
-    }
-    grouped.get(key).push(row);
-  }
-  return grouped;
-}
-
 function extractActiveLessonChargeRows(rows = []) {
   const reversedIds = new Set((Array.isArray(rows) ? rows : [])
     .filter((entry) => normalizeString(entry?.source_type) === 'reversal' && entry?.reverses_transaction_id)
@@ -175,18 +161,6 @@ function extractActiveLessonChargeRows(rows = []) {
     normalizeString(row?.source_type) === 'lesson_charge'
     && !reversedIds.has(row.id)
   ));
-}
-
-function isFutureScheduledParticipant(participant, nowIso) {
-  const participantStatus = normalizeString(participant?.participant_status).toLowerCase();
-  if (participantStatus !== 'scheduled') {
-    return false;
-  }
-  const lessonStart = normalizeString(participant?.lesson_instance?.datetime_start);
-  if (!lessonStart) {
-    return false;
-  }
-  return lessonStart > nowIso;
 }
 
 function buildLedgerEntrySignature(row) {
@@ -2793,161 +2767,6 @@ export default class BillingLedgerService {
 
     const balance = (data || []).reduce((sum, row) => sum + signedAmount(row.direction, row.amount), 0);
     return { balance };
-  }
-
-  async getStudentAuthorizationLessonCounts({
-    studentId,
-    authorizations = null,
-    participants = null,
-    lessonLedgerRows = null,
-    referenceNow = null,
-  }) {
-    const normalizedStudentId = normalizeString(studentId);
-    if (!normalizedStudentId) {
-      return new Map();
-    }
-
-    const resolvedAuthorizations = Array.isArray(authorizations)
-      ? authorizations
-      : await loadHmoAuthorizations(this.tenantClient, { orgId: this.orgId, studentId: normalizedStudentId });
-    if (resolvedAuthorizations.length === 0) {
-      return new Map();
-    }
-
-    const relevantServiceIds = Array.from(new Set(resolvedAuthorizations
-      .map((authorization) => normalizeString(authorization?.service_id))
-      .filter(Boolean)));
-
-    const resolvedParticipants = Array.isArray(participants)
-      ? participants
-      : await (async () => {
-        const { data, error } = await this.tenantClient
-          .from('lesson_participants')
-          .select(`
-            id,
-            participant_status,
-            client_profile_id,
-            student_id,
-            lesson_instance:lesson_instances!inner(
-              id,
-              datetime_start,
-              service_id,
-              status
-            )
-          `)
-          .eq('org_id', this.orgId)
-          .eq('student_id', normalizedStudentId)
-          .order('lesson_instance(datetime_start)', { ascending: true })
-          .limit(1000);
-
-        if (error) {
-          throw error;
-        }
-        return (data || []).filter((row) => relevantServiceIds.includes(normalizeString(row?.lesson_instance?.service_id)));
-      })();
-
-    const participantIds = resolvedParticipants.map((row) => normalizeString(row?.id)).filter(Boolean);
-    const resolvedLessonLedgerRows = Array.isArray(lessonLedgerRows)
-      ? lessonLedgerRows
-      : await (async () => {
-        if (participantIds.length === 0) {
-          return [];
-        }
-        const { data, error } = await this.tenantClient
-          .from('ledger_transactions')
-          .select('*')
-          .eq('org_id', this.orgId)
-          .in('lesson_participant_id', participantIds)
-          .in('source_type', ['lesson_charge', 'reversal'])
-          .limit(Math.max(4000, participantIds.length * 4));
-
-        if (error) {
-          throw error;
-        }
-        return data || [];
-      })();
-
-    const lessonRowsByParticipant = groupBy(resolvedLessonLedgerRows, (row) => normalizeString(row?.lesson_participant_id));
-    const usageOffsetsByAuthorizationId = new Map();
-    const nowIso = toIsoOrNow(referenceNow, this.clock);
-    const countsByAuthorization = new Map(resolvedAuthorizations.map((authorization) => [
-      authorization.id,
-      { consumed_lessons: 0, reserved_lessons: 0, total_authorized_lessons: Math.max(0, Number(authorization?.authorized_lessons || 0)) },
-    ]));
-
-    for (const participant of resolvedParticipants) {
-      const participantId = normalizeString(participant?.id);
-      const serviceId = normalizeString(participant?.lesson_instance?.service_id);
-      if (!participantId || !serviceId) {
-        continue;
-      }
-
-      const activeChargeRows = extractActiveLessonChargeRows(lessonRowsByParticipant.get(participantId) || []);
-      const activeCoveredAuthorizationIds = Array.from(new Set(activeChargeRows
-        .filter((row) => normalizeString(row?.hmo_provider_id) && normalizeString(row?.hmo_authorization_id))
-        .map((row) => normalizeString(row?.hmo_authorization_id))
-        .filter((authorizationId) => countsByAuthorization.has(authorizationId))));
-
-      if (activeCoveredAuthorizationIds.length > 0) {
-        for (const authorizationId of activeCoveredAuthorizationIds) {
-          const currentCounts = countsByAuthorization.get(authorizationId);
-          if (!currentCounts) continue;
-          const delta = resolveEntitlementUsageDelta({
-            entitlementType: 'hmo',
-            participantStatus: participant?.participant_status,
-            isFutureLesson: false,
-            isBillable: false,
-            coverageStatus: 'covered',
-          });
-          currentCounts.consumed_lessons += delta.consumed_lessons;
-          currentCounts.reserved_lessons += delta.reserved_lessons;
-        }
-        continue;
-      }
-
-      if (!isFutureScheduledParticipant(participant, nowIso)) {
-        continue;
-      }
-
-      const coverageDecision = await resolveLessonCoverageDecision(this.tenantClient, {
-        orgId: this.orgId,
-        studentId: normalizedStudentId,
-        serviceId,
-        lessonDate: participant?.lesson_instance?.datetime_start,
-        lessonParticipantId: participantId,
-        usageOffsetsByAuthorizationId,
-      });
-      const authorizationId = normalizeString(coverageDecision?.authorization_id);
-      if (!authorizationId || !countsByAuthorization.has(authorizationId)) {
-        continue;
-      }
-
-      const currentCounts = countsByAuthorization.get(authorizationId);
-      const delta = resolveEntitlementUsageDelta({
-        entitlementType: 'hmo',
-        participantStatus: participant?.participant_status,
-        isFutureLesson: true,
-        isBillable: false,
-        coverageStatus: coverageDecision?.status,
-      });
-      currentCounts.consumed_lessons += delta.consumed_lessons;
-      currentCounts.reserved_lessons += delta.reserved_lessons;
-      if (delta.reserved_lessons > 0) {
-        usageOffsetsByAuthorizationId.set(
-          authorizationId,
-          Number(usageOffsetsByAuthorizationId.get(authorizationId) || 0) + delta.reserved_lessons,
-        );
-      }
-    }
-
-    return new Map(Array.from(countsByAuthorization.entries()).map(([authorizationId, counts]) => [
-      authorizationId,
-      buildLessonCountBuckets({
-        totalAuthorizedLessons: counts.total_authorized_lessons,
-        consumedLessons: counts.consumed_lessons,
-        reservedLessons: counts.reserved_lessons,
-      }),
-    ]));
   }
 
   async getHmoProviderReceivablesSnapshot({

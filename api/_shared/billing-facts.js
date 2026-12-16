@@ -12,7 +12,8 @@ import { assignHmoCoverage, computeWallet, resolveParticipantCharge, summarizeCh
 import { loadFinancePolicies } from './employee-finance.js';
 import { normalizeAuthorizationRow } from './hmo.js';
 import { listTrackPriceVersions, loadTrackPriceRows } from './hmo-track-prices.js';
-import { isDateKey, resolveOrgTimeZone, todayKey } from './local-time.js';
+import { buildLessonCountBuckets } from './commitment-behavior.js';
+import { isDateKey, localDateKey, resolveOrgTimeZone, todayKey } from './local-time.js';
 import { normalizeString } from './org-bff.js';
 import { loadServicePriceRows } from './service-prices.js';
 
@@ -109,6 +110,59 @@ export function computeLiveCharges(facts, { now = new Date() } = {}) {
       now,
     }));
   return { charges, months: summarizeChargesByMonth(charges) };
+}
+
+function lessonEnd(row) {
+  const start = new Date(row?.datetime_start).getTime();
+  return Number.isNaN(start) ? NaN : start + (Number(row?.duration_minutes) || 0) * 60000;
+}
+
+function coversOn(authorization, row, dateKey) {
+  if (normalizeString(authorization?.status).toLowerCase() !== 'active') return false;
+  if (normalizeString(authorization?.student_id) !== normalizeString(row?.student_id)) return false;
+  if (normalizeString(authorization?.service_id) !== normalizeString(row?.service_id)) return false;
+  const from = normalizeString(authorization?.valid_from);
+  const to = normalizeString(authorization?.expires_at);
+  return (!from || dateKey >= from) && (!to || dateKey <= to);
+}
+
+/**
+ * How many lessons each HMO authorization has used and has reserved, from the live engine:
+ * a used lesson is one the engine gives a slot (computeLiveCharges, `coverage_status` covered); a
+ * reserved one is a scheduled lesson that has not ended, inside the authorization's dates, taken in
+ * date order while slots remain. `authorizations` are the rows to report (their
+ * `authorized_lessons` is the total); `facts` must hold every lesson of the student (no period).
+ * Returns a Map of authorization id to buildLessonCountBuckets.
+ */
+export function summarizeAuthorizationUsage(facts, { authorizations = [], now = new Date() } = {}) {
+  const usage = new Map((authorizations || []).map((row) => [normalizeString(row.id), {
+    total: Math.max(0, Math.round(Number(row?.authorized_lessons) || 0)),
+    consumed: 0,
+    reserved: 0,
+  }]));
+  // Every lesson counts here, also one outside the facts' period: a slot is taken whenever it is.
+  const allRows = { ...facts, participants: (facts?.participants || []).map((row) => ({ ...row, in_period: true })) };
+  const { charges } = computeLiveCharges(allRows, { now });
+  for (const charge of charges) {
+    const entry = usage.get(normalizeString(charge.hmo_authorization_id));
+    if (entry && charge.coverage_status === 'covered') entry.consumed += 1;
+  }
+  const nowMs = now.getTime();
+  const upcoming = (facts?.participants || [])
+    .filter((row) => row.participant_status === 'scheduled' && row.instance_status !== 'cancelled' && lessonEnd(row) > nowMs)
+    .sort((left, right) => `${left.datetime_start}`.localeCompare(`${right.datetime_start}`));
+  for (const row of upcoming) {
+    const dateKey = localDateKey(row.datetime_start);
+    const matching = (authorizations || []).filter((authorization) => coversOn(authorization, row, dateKey));
+    if (matching.length !== 1) continue;
+    const entry = usage.get(normalizeString(matching[0].id));
+    if (entry && entry.consumed + entry.reserved < entry.total) entry.reserved += 1;
+  }
+  return new Map([...usage].map(([id, entry]) => [id, buildLessonCountBuckets({
+    totalAuthorizedLessons: entry.total,
+    consumedLessons: entry.consumed,
+    reservedLessons: entry.reserved,
+  })]));
 }
 
 // A charge waiver is only for an absence: a participant moved to any other status loses it.

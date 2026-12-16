@@ -369,6 +369,18 @@
           "action": "sleep",
           "ms": 2000,
           "description": "Allow both billing ledger entries to sync before opening the UI"
+        },
+        {
+          "id": "authorization-counts-live",
+          "action": "apiCall",
+          "description": "The authorization's used lessons come from the live charges: the two attended lessons take two of its ten slots",
+          "method": "GET",
+          "endpoint": "/api/hmo-authorizations?org_id={{TEST_ORG_ID}}&student_id={{HMO_STUDENT_UUID}}",
+          "expectedFields": {
+            "authorizations.0.lesson_counts.consumed_lessons": 2,
+            "authorizations.0.lesson_counts.reserved_lessons": 0,
+            "authorizations.0.lesson_counts.available_lessons_to_book": 8
+          }
         }
       ]
     },

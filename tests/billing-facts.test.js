@@ -137,3 +137,32 @@ test('projectLessonCharges: a correction of the whole lesson, by the live engine
   assert.equal(projection.get('b').after.counted, true);
   assert.equal(projection.get('b').after.amount, 25000);
 });
+
+test('authorization usage: the slots the engine gives are used; scheduled lessons ahead are reserved while slots remain', async () => {
+  const { summarizeAuthorizationUsage } = await import('../api/_shared/billing-facts.js');
+  const scheduled = (id, start) => ({ ...row(id, start, { status: 'scheduled' }), instance_status: 'scheduled' });
+  const authorization = { ...facts.authorizations[0], authorized_lessons: 4 };
+  const usageFacts = {
+    ...facts,
+    authorizations: [authorization],
+    participants: [
+      row('nov', '2026-11-10T08:00:00Z', { inPeriod: false }),
+      row('dec', '2026-12-10T08:00:00Z', { status: 'no_show' }),
+      row('jan', '2027-01-10T08:00:00Z'),
+      scheduled('jun-1', '2027-06-08T08:00:00Z'),
+      scheduled('jun-2', '2027-06-15T08:00:00Z'),
+      scheduled('jun-3', '2027-06-22T08:00:00Z'),
+      // After the authorization's dates: never reserved.
+      scheduled('sep', '2027-09-07T08:00:00Z'),
+    ],
+  };
+  const usage = summarizeAuthorizationUsage(usageFacts, { authorizations: [authorization], now: NOW });
+  // nov and jan take slots (the no-show never does); two slots remain for three lessons ahead.
+  assert.deepEqual(usage.get('auth-1'), {
+    total_authorized_lessons: 4, consumed_lessons: 2, reserved_lessons: 2, available_lessons_to_book: 0, remaining_lessons: 0,
+  });
+
+  // An authorization with no lesson yet shows its whole quota.
+  const fresh = { ...authorization, id: 'auth-2', service_id: 'svc-2' };
+  assert.equal(summarizeAuthorizationUsage(usageFacts, { authorizations: [fresh], now: NOW }).get('auth-2').available_lessons_to_book, 4);
+});
