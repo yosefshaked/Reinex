@@ -353,11 +353,23 @@ describe('the HMO pipeline month (local stack)', () => {
     const blocked = await resubmitHmoLine(admin, { orgId, providerId: seed.provider.id, month: '2027-01', submissionId: first.submission.id, now: NOW });
     assert.deepEqual(blocked, { status: 'not_allowed', reasons: ['quota_used'] });
     // The RPC checks the quota itself too, whatever the API checked before.
-    const { data: direct, error } = await admin.rpc('resubmit_insurance_submission', {
-      p_org_id: orgId, p_submission_id: first.submission.id, p_actor_user_id: null,
-    });
-    assert.ifError(error);
-    assert.equal(direct.outcome, 'quota_used');
+    const direct = async (authorizationId) => {
+      const { data, error } = await admin.rpc('resubmit_insurance_submission', {
+        p_org_id: orgId, p_submission_id: first.submission.id, p_authorization_id: authorizationId, p_actor_user_id: null,
+      });
+      assert.ifError(error);
+      return data.outcome;
+    };
+    assert.equal(await direct(first.hmo_authorization_id), 'quota_used');
+    assert.equal(await direct(crypto.randomUUID()), 'authorization_inactive', 'only an active authorization of the same fund, student and service');
+
+    // A quota the fund raised opens the line on the next load, against the same authorization.
+    const { data: auth } = await admin.from('hmo_authorizations').select('authorized_lessons').eq('id', first.hmo_authorization_id).single();
+    await admin.from('hmo_authorizations').update({ authorized_lessons: auth.authorized_lessons + 1 }).eq('id', first.hmo_authorization_id);
+    const raised = (await view()).lines.find((line) => line.lesson_participant_id === seed.first.id);
+    assert.deepEqual(raised.reasons, []);
+    assert.equal(raised.rejection.resubmit_authorization_id, first.hmo_authorization_id);
+    await admin.from('hmo_authorizations').update({ authorized_lessons: auth.authorized_lessons }).eq('id', first.hmo_authorization_id);
 
     month = await view();
     const third = month.lines.find((line) => line.lesson_participant_id === seed.third.id);

@@ -74,24 +74,36 @@ function anomalyOf({ charge, submission }) {
   return null;
 }
 
-/** Why a rejected line cannot be submitted again now; empty when it can. */
-function resubmitReasons({ charge, authorization, client, provider, activeCountByAuthorization }) {
+/**
+ * Whether a rejected line can be submitted again now, and against which authorization: the fund's
+ * one active authorization of the student and service whose dates hold the lesson, as it is today.
+ * It is computed again on every load, so a quota the fund raised, or a new authorization that
+ * replaced the old one, opens the line. `reasons` is empty when it can be submitted.
+ */
+function resubmitDecision({ charge, providerAuthorizations, client, provider, activeCountByAuthorization }) {
   const reasons = [];
   if (charge.status !== ATTENDED) reasons.push('not_attended');
-  if (!authorization) {
-    reasons.push('authorization_inactive');
-    return reasons;
-  }
   const date = charge.lesson_date;
-  if (text(authorization.status) !== 'active') reasons.push('authorization_inactive');
-  else if (text(authorization.valid_from) && date < text(authorization.valid_from)) reasons.push('not_yet_valid');
-  else if (text(authorization.expires_at) && date > text(authorization.expires_at)) reasons.push('expired');
-  const slots = Math.max(0, Math.round(Number(authorization.authorized_lessons) || 0));
-  if ((activeCountByAuthorization.get(text(authorization.id)) || 0) >= slots) reasons.push('quota_used');
-  const requiresReference = Boolean(provider?.requires_authorization_reference || authorization?.provider_requires_authorization_reference);
-  if (requiresReference && !text(authorization.authorization_reference)) reasons.push('missing_authorization_reference');
+  const active = providerAuthorizations.filter((row) => text(row.status) === 'active');
+  const covering = active.filter((row) => (
+    !(text(row.valid_from) && date < text(row.valid_from)) && !(text(row.expires_at) && date > text(row.expires_at))
+  ));
+  let authorization = null;
+  if (covering.length > 1) {
+    reasons.push('authorization_conflict');
+  } else if (covering.length === 0) {
+    if (active.some((row) => text(row.valid_from) && date < text(row.valid_from))) reasons.push('not_yet_valid');
+    else if (active.some((row) => text(row.expires_at) && date > text(row.expires_at))) reasons.push('expired');
+    else reasons.push('authorization_inactive');
+  } else {
+    [authorization] = covering;
+    const slots = Math.max(0, Math.round(Number(authorization.authorized_lessons) || 0));
+    if ((activeCountByAuthorization.get(text(authorization.id)) || 0) >= slots) reasons.push('quota_used');
+    const requiresReference = Boolean(provider?.requires_authorization_reference || authorization?.provider_requires_authorization_reference);
+    if (requiresReference && !text(authorization.authorization_reference)) reasons.push('missing_authorization_reference');
+  }
   if (!text(client?.identity_number)) reasons.push('missing_identity_number');
-  return reasons;
+  return { reasons, authorization };
 }
 
 /**
@@ -146,15 +158,18 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
     let stage;
     let reasons = [];
     let anomaly = null;
+    let resubmitAuthorization = null;
     if (submission) {
       stage = 'submitted';
       anomaly = anomalyOf({ charge, submission });
     } else if (rejection) {
       stage = text(rejection.resolution) === 'closed' ? 'closed' : 'rejected';
       if (stage === 'rejected') {
-        reasons = resubmitReasons({
-          charge, authorization: submittedAuthorization, client: clientById.get(text(charge.client_profile_id)), provider, activeCountByAuthorization,
+        const decision = resubmitDecision({
+          charge, providerAuthorizations, client: clientById.get(text(charge.client_profile_id)), provider, activeCountByAuthorization,
         });
+        reasons = decision.reasons;
+        resubmitAuthorization = decision.authorization;
       }
     } else if (charge.unmarked) {
       stage = 'unmarked';
@@ -201,6 +216,8 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
           client_charge: text(rejection.client_charge) === 'full' ? 'full' : 'copay',
           resolution: text(rejection.resolution) || null,
           resolution_note: text(rejection.resolution_note) || null,
+          // The authorization a new submission would go against; null when it cannot be submitted.
+          resubmit_authorization_id: resubmitAuthorization && reasons.length === 0 ? resubmitAuthorization.id || null : null,
         }
         : null,
     });
@@ -389,10 +406,13 @@ export async function resubmitHmoLine(client, { orgId, providerId, month, submis
   const line = view.lines.find((candidate) => candidate.rejection?.id === id);
   if (!line) return { status: 'not_found' };
   if (line.stage !== 'rejected') return { status: 'not_allowed', reasons: ['not_open'] };
-  if (line.reasons.length > 0) return { status: 'not_allowed', reasons: line.reasons };
+  if (line.reasons.length > 0 || !line.rejection.resubmit_authorization_id) {
+    return { status: 'not_allowed', reasons: line.reasons.length > 0 ? line.reasons : ['authorization_inactive'] };
+  }
   const { data, error } = await client.rpc('resubmit_insurance_submission', {
     p_org_id: orgId,
     p_submission_id: id,
+    p_authorization_id: line.rejection.resubmit_authorization_id,
     p_actor_user_id: actorUserId || null,
   });
   if (error) throw error;

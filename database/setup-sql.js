@@ -7289,17 +7289,20 @@ $function$;
 
 -- =================================================================
 -- Submitting a rejected HMO line again (stage 7 S7, owner decisions 2026-12-16;
--- api/_shared/hmo-pipeline.js). The API checks first that the line can be submitted now; under the
--- same per-organisation lock as the marks, this checks that the rejected row is still open, that the
--- participant has no active row and that the authorization has a free slot, then writes the new
--- active row and resolves the rejection as 'resubmitted' in one transaction. Outcomes: 'resubmitted'
--- (with submission_id), 'not_open', 'already_active', 'quota_used'. Trusts p_org_id and
--- p_actor_user_id: server only.
+-- api/_shared/hmo-pipeline.js). The API checks first that the line can be submitted now and picks
+-- the authorization (p_authorization_id): the fund's one active authorization that covers the lesson
+-- today, which may be a newer one than the rejected row's. Under the same per-organisation lock as
+-- the marks, this checks that the rejected row is still open, that the participant has no active
+-- row, that the authorization is active and of the same fund, student and service, and that it has
+-- a free slot, then writes the new active row and resolves the rejection as 'resubmitted' in one
+-- transaction. Outcomes: 'resubmitted' (with submission_id), 'not_open', 'already_active',
+-- 'authorization_inactive', 'quota_used'. Trusts p_org_id and p_actor_user_id: server only.
 -- =================================================================
 
 CREATE OR REPLACE FUNCTION public.resubmit_insurance_submission(
   p_org_id uuid,
   p_submission_id uuid,
+  p_authorization_id uuid,
   p_actor_user_id uuid
 )
 RETURNS jsonb
@@ -7332,19 +7335,27 @@ BEGIN
     RETURN jsonb_build_object('outcome', 'already_active');
   END IF;
 
-  SELECT a.authorized_lessons INTO v_slots
-  FROM public.hmo_authorizations AS a
-  WHERE a.id = v_rejected.hmo_authorization_id AND a.org_id = p_org_id;
+  SELECT target.authorized_lessons INTO v_slots
+  FROM public.hmo_authorizations AS target
+  JOIN public.hmo_authorizations AS original
+    ON original.id = v_rejected.hmo_authorization_id AND original.org_id = p_org_id
+  WHERE target.id = p_authorization_id AND target.org_id = p_org_id AND target.status = 'active'
+    AND target.provider_id = original.provider_id
+    AND target.student_id = original.student_id
+    AND target.service_id = original.service_id;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'authorization_inactive');
+  END IF;
   SELECT count(*) INTO v_used
   FROM public.insurance_submissions
-  WHERE org_id = p_org_id AND hmo_authorization_id = v_rejected.hmo_authorization_id
+  WHERE org_id = p_org_id AND hmo_authorization_id = p_authorization_id
     AND voided_at IS NULL AND rejected_at IS NULL;
   IF COALESCE(v_slots, 0) <= v_used THEN
     RETURN jsonb_build_object('outcome', 'quota_used');
   END IF;
 
   INSERT INTO public.insurance_submissions (org_id, lesson_participant_id, hmo_authorization_id, created_by)
-  VALUES (p_org_id, v_rejected.lesson_participant_id, v_rejected.hmo_authorization_id, p_actor_user_id)
+  VALUES (p_org_id, v_rejected.lesson_participant_id, p_authorization_id, p_actor_user_id)
   RETURNING id INTO v_new_id;
 
   UPDATE public.insurance_submissions
@@ -7608,8 +7619,8 @@ REVOKE ALL ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text)
 GRANT EXECUTE ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) TO service_role;
 REVOKE ALL ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

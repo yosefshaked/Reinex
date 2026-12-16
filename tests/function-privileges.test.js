@@ -47,7 +47,7 @@ test('the managed SECURITY INVOKER functions are the students roster, the client
     'billing_charge_facts(uuid,uuid,date,date,text)',
     'list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer)',
     'mark_insurance_submissions(uuid,jsonb,uuid)',
-    'resubmit_insurance_submission(uuid,uuid,uuid)',
+    'resubmit_insurance_submission(uuid,uuid,uuid,uuid)',
     'set_client_profile_status(uuid,uuid,text,date,date,text,uuid)',
   ]);
   assert.deepEqual(grantsOf('mark_insurance_submissions'), ['service_role']);

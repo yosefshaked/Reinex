@@ -87,7 +87,7 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     reason: 'api/_shared/hmo-pipeline.js (marking HMO lines submitted, stage 7 S7) after ensureMembership, the admin/office check and the readiness check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
   {
-    signature: 'public.resubmit_insurance_submission(uuid, uuid, uuid)',
+    signature: 'public.resubmit_insurance_submission(uuid, uuid, uuid, uuid)',
     grants: ['service_role'],
     reason: 'api/_shared/hmo-pipeline.js (submitting a rejected HMO line again, stage 7 S7) after ensureMembership, the admin/office check and the month check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
   },

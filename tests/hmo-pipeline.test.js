@@ -169,7 +169,7 @@ test('a rejected line leaves the expected amount, frees its slot and charges the
   assert.equal(rejected.client_amount, 4500);
   assert.deepEqual(rejected.rejection, {
     id: 'sub-a', submitted_at: '2027-02-02T08:00:00Z', rejected_at: '2027-03-01T08:00:00Z', reason: 'חסר אישור',
-    client_charge: 'copay', resolution: null, resolution_note: null,
+    client_charge: 'copay', resolution: null, resolution_note: null, resubmit_authorization_id: 'auth-1',
   });
   assert.deepEqual(rejected.reasons, [], 'it can be submitted again: the slot of the rejection is free');
   assert.deepEqual(result.totals.rejected, { count: 1, amount: 28000 });
@@ -196,6 +196,42 @@ test('a rejected line whose slot was taken by a new submission cannot be submitt
   const rejected = result.lines.find((line) => line.lesson_participant_id === 'a');
   assert.equal(rejected.stage, 'rejected');
   assert.deepEqual(rejected.reasons, ['quota_used']);
+  assert.equal(rejected.rejection.resubmit_authorization_id, null);
+});
+
+test('a quota the fund raised opens a rejected line again, on the next load', () => {
+  const result = month(facts({
+    participants: [lesson('a', '2027-01-05'), lesson('b', '2027-01-12'), lesson('c', '2027-01-19')],
+    authorizations: [authorization({ authorized_lessons: 3 })],
+    submissions: [submission('sub-a', 'a', REJECTED), submission('sub-b', 'b'), submission('sub-c', 'c')],
+  }));
+  const rejected = result.lines.find((line) => line.lesson_participant_id === 'a');
+  assert.deepEqual(rejected.reasons, []);
+  assert.equal(rejected.rejection.resubmit_authorization_id, 'auth-1');
+});
+
+test('a new authorization that replaced the rejected one is the one a resubmission goes against', () => {
+  const result = month(facts({
+    participants: [lesson('a', '2027-01-05')],
+    authorizations: [
+      authorization({ status: 'inactive', authorized_lessons: 1 }),
+      authorization({ id: 'auth-2', authorization_reference: '99102', authorized_lessons: 5 }),
+    ],
+    submissions: [submission('sub-a', 'a', REJECTED)],
+  }));
+  assert.equal(result.lines[0].stage, 'rejected');
+  assert.deepEqual(result.lines[0].reasons, []);
+  assert.equal(result.lines[0].rejection.resubmit_authorization_id, 'auth-2');
+});
+
+test('two active authorizations on the lesson date: a conflict, nothing to submit against', () => {
+  const result = month(facts({
+    participants: [lesson('a', '2027-01-05')],
+    authorizations: [authorization(), authorization({ id: 'auth-2', authorized_lessons: 5 })],
+    submissions: [submission('sub-a', 'a', REJECTED)],
+  }));
+  assert.deepEqual(result.lines[0].reasons, ['authorization_conflict']);
+  assert.equal(result.lines[0].rejection.resubmit_authorization_id, null);
 });
 
 test('a rejected line marked absent since cannot be submitted again', () => {
