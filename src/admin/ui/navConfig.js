@@ -15,7 +15,6 @@ import {
   Mail,
   Activity,
   Gauge,
-  Wrench,
   BookOpen,
   Megaphone,
   BarChart3,
@@ -168,13 +167,6 @@ export const ADMIN_NAV = [
         icon: Gauge,
         status: 'live',
         description: 'Data quality checks, orphan detection, and cleanup.',
-      },
-      {
-        to: '/system-admin/admin-tools',
-        label: 'Admin Tools',
-        icon: Wrench,
-        status: 'live',
-        description: 'Focused admin diagnostics for HMO claims and other operational issues.',
       },
       {
         to: '/system-admin/org-purge',

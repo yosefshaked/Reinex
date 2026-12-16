@@ -30,10 +30,12 @@ test('the dated history tables are backed up after the rows they reference', () 
   assert.ok(EXPORT_TABLES.indexOf('client_settings_history') > EXPORT_TABLES.indexOf('client_profiles'));
 });
 
-test('a backup from before stage 7 (format 2.0) is refused before anything is written; the old shapes are not converted', () => {
-  assert.equal(BACKUP_FORMAT_VERSION, '3.0');
+test('a backup of an older format (2.0, or 3.0 with the claim batches) is refused before anything is written; the old shapes are not converted', () => {
+  assert.equal(BACKUP_FORMAT_VERSION, '3.1');
   const base = { org_id: 'org-a', created_at: '2026-12-13T00:00:00Z', tables: {} };
   assert.deepEqual(validateBackupManifest({ ...base, version: '2.0' }), { valid: false, error: 'unsupported_manifest_version' });
+  assert.deepEqual(validateBackupManifest({ ...base, version: '3.0' }), { valid: false, error: 'unsupported_manifest_version' });
+  assert.ok(!EXPORT_TABLES.some((table) => /batch/.test(table)));
   assert.equal(validateBackupManifest({ ...base, version: BACKUP_FORMAT_VERSION }).valid, true);
 });
 

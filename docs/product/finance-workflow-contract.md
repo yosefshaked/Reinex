@@ -1,86 +1,43 @@
-# Finance Workflow Contract v1 (Source-of-Truth Baseline)
+# Finance Workflow Contract (Source-of-Truth Baseline)
 
 Status: active baseline
-Scope freeze date: 2026-04-19
+Scope freeze date: 2026-04-19; rewritten for stage 7 (live billing) on 2026-12-16
 
 ## Objective
-Freeze the current cross-domain finance workflow contract so all AI agents implement from one authoritative behavior baseline before any feature edits.
+Freeze the cross-domain finance workflow contract so all AI agents implement from one authoritative behavior baseline before any feature edits.
 
 ## Bounded File Set (Authoritative Sources)
-- `api/_shared/BillingLedgerService.js`
+- `api/_shared/billing-calculation.js` (the live engine: prices, HMO slots, charges)
+- `api/_shared/billing-facts.js` (the facts it reads, the wallet, the previews)
+- `api/_shared/hmo-pipeline.js` (the HMO submission month)
+- `api/_shared/BillingLedgerService.js` (money that moved: payments, manual entries, reversals)
 - `api/calendar-attendance/index.js`
 - `api/hmo-authorizations/index.js`
 - `src/features/calendar/components/LessonInstanceDialog.jsx`
 
-## Expected Output Schema (Contract Shape)
-This contract defines current behavior only.
-
-```ts
-type FinanceWorkflowContractV1 = {
-	billingDecisionRules: {
-		participantStatusesThatCanBill: string[];
-		directClientRule: {
-			appliesWhen: string;
-			accountType: "client_profile";
-			direction: "DEBIT";
-			rateSource: "service_rate";
-		};
-		studentNoAuthorizationRule: {
-			appliesWhen: string;
-			accountType: "student";
-			direction: "DEBIT";
-			rateSource: "service_rate";
-		};
-		studentWithAuthorizationRule: {
-			appliesWhen: string;
-			studentCopayFormula: string;
-			hmoClaimFormula: string;
-			trackDefaultsMeaning: string[];
-			rateSource: "hmo_authorization";
-		};
-	};
-	ledgerMutationRules: {
-		writeModel: "append_only";
-		updateModel: "reverse_then_append";
-		blockedReasons: string[];
-		syncResultStatuses: string[];
-	};
-	attendanceCouplingRules: {
-		previewActions: string[];
-		onApplySyncSequence: string[];
-		hmoTaskCreationTrigger: string;
-		hmoTaskResolveTrigger: string;
-	};
-	authorizationCouplingRules: {
-		createUpdateDeleteResync: boolean;
-		resyncScope: string;
-	};
-	frontendPreviewConsumptionRules: {
-		actionEndpoints: string[];
-		impactGrouping: Record<string, string>;
-		currentHmoPreviewLimitation: string;
-	};
-};
-```
+## The principle
+Charges are computed live from the facts (the lessons, their participants and statuses, the dated
+prices and policies, the authorizations and the submissions). Nothing about a lesson's charge is
+written: the ledger holds only money that moved in the world (payments, manual adjustments, payments
+received from a fund, and their reversals), and that is never changed. There is no lesson closure,
+no period lock and no claim batch.
 
 ## Contract Details
 
 ### 1) Billing decision rules (current behavior)
-Source: `api/_shared/BillingLedgerService.js`
+Source: `api/_shared/billing-calculation.js` (`resolveParticipantCharge`, `assignHmoCoverage`)
 
-- Billable participant statuses are resolved from finance policy and resolved statuses; non-billable statuses return `not_chargeable` with no entries.
+- Billable participant statuses are resolved from finance policy and resolved statuses; a non-billable status is not counted. A lesson that has ended and was not marked counts as attended and is flagged `unmarked`.
 - The service price is the version in force on the lesson's date (`service_price_history`); if there is none, the result is blocked: `missing_service_default_customer_charge_amount`.
 - If participant has no `client_profile_id`, the result is blocked: `missing_client_profile_id`.
-- One-time customer path (`!student_id`) creates one DEBIT entry on `client_profile` with `rateSource: service_rate` and reason `direct_client_charge`.
-- Student without matching active coverage creates one DEBIT entry on `student` with `rateSource: service_rate` and reason `service_rate_charge`.
-- Student coverage is resolved only through `resolveLessonCoverageDecision(...)` in `api/_shared/hmo.js`.
+- One-time customer path (`!student_id`) charges the client the service price (or the client's personal price in force).
+- A student without matching active coverage is charged the service price (or the personal price).
+- Student coverage is resolved by `assignHmoCoverage` over every lesson of the authorization's student and service inside its dates.
 - `covered`:
 	- live covered pricing comes from the explicit authorization snapshot:
 		- `covered_customer_charge_amount`
 		- `covered_insurer_claim_amount`
-	- student DEBIT entry on `student` only if the covered customer amount is greater than `0`
-	- insurer DEBIT entry on `hmo_provider` only if the covered insurer amount is greater than `0`
-	- reason is `covered_hmo_charge`
+	- the client is charged the covered customer amount (the copay); the fund's claim is the covered insurer amount (`hmo_claim_amount`); both follow the track's dated amounts unless the authorization has its own
 - Billable non-attendance statuses (`no_show`, `cancelled_student`, `cancelled_clinic`) use org setting `hmo_non_attendance_billing_policy`, the version in force on the lesson's date (like `billing_consumption_policy`, a change applies from its effective date and never re-prices earlier lessons):
 	- `student_private_rate` (default): if coverage is still active, charge the student the service list price and do not create an HMO receivable or consume HMO entitlement
 	- `copay_only`: the student pays only the authorization's copay; nothing is claimed from the fund and no authorization slot is used (replaced `hmo_coverage` in stage 7, migration 0011)
@@ -91,22 +48,15 @@ Source: `api/_shared/BillingLedgerService.js`
 	- `post_coverage_policy = manual_block` blocks billing with `authorization_exhausted_manual_block`
 - `blocked`:
 	- used for explicit coverage-data conflicts/failures such as `authorization_conflict`, `missing_authorization_pricing`, and `missing_post_coverage_policy`
-- `authorized_lessons` is enforced dynamically from active ledger rows that carry `hmo_authorization_id`; reversing covered rows restores entitlement
+- `authorized_lessons` is enforced live: slots go first to lines already submitted to the fund against the authorization (`insurance_submissions`, a submitted line keeps its slot), then to lessons marked attended, then to past unmarked ones, each by date. A voided submission frees its slot.
 - no billing path may derive student copay from `service default - insurer amount`
 
-### 2) Ledger mutation rules (current behavior)
+### 2) Ledger rules (current behavior)
 Source: `api/_shared/BillingLedgerService.js`
 
-- Ledger model is append-only; existing open lesson charges are not updated in place.
-- If desired signature equals existing signature, sync is `noop`.
-- If changes are needed:
-	- existing `lesson_charge` rows are reversed via new `reversal` rows
-	- new `lesson_charge` rows are appended for desired state
-- Participant sync statuses returned by service include: `blocked`, `noop`, `debited`, `reversed_only`, `reversed_and_debited`.
-- Instance sync aggregates participant results into:
-	- `createdTransactionCount`
-	- `reversedTransactionCount`
-	- `blockedParticipantIds`
+- The ledger is append-only and holds money that moved: `manual_payment` and `manual_adjustment` (credit or debit) on a client, `hmo_invoice_payment` on a fund (with `metadata.service_month`), and `reversal` rows. A payment may carry an idempotency key; the same key saves one row.
+- Nothing writes a `lesson_charge` row. Rows written before stage 7 are not read and are removed by the S8 migration; they cannot be reversed through the generic reversal (`lesson_charge_reversal_must_use_calendar`).
+- A wallet is the client's money events against the client's live charges (`computeClientWallets`).
 
 ### 3) Attendance coupling rules (current behavior)
 Source: `api/calendar-attendance/index.js`
@@ -120,32 +70,21 @@ Source: `api/calendar-attendance/index.js`
 	- billing amount change
 	- instructor earnings change
 	- instructor attendance change
-	- pending HMO task resolution on restore
-- Applying attendance mutation triggers this sync sequence (after participant/instance updates):
-	1. `billingService.syncLessonInstanceCharges(...)`
-	2. `syncLessonInstructorEarnings(...)`
-	3. `syncInstructorAttendanceFromLessons(...)`
+- The billing amounts of the preview are the live charge before and after the change (`projectParticipantCharge`), the same engine the wallet reads.
+- Applying an attendance change writes only the participant and lesson rows (and the waiver fact). The charge and the pay follow live; the response lists the participants whose live charge is blocked or has no price (`billing_warnings`, from `loadLessonBillingWarnings`), and the lesson dialog shows them.
 - Instructor earnings contract:
 	- canonical rate source is `instructor_service_capabilities.base_rate`
 	- preserved UI input may also exist at `instructor_service_capabilities.metadata.compensation_input`, but it is not the finance math source
 	- payout always scales by lesson duration
 	- `Services.payment_model = fixed_rate` pays once per lesson when any compensation-eligible participant triggers instructor compensation
 	- `Services.payment_model = per_student` multiplies payout by the number of compensation-eligible participants
-- HMO claim task workflow:
-	- when status becomes `attended` and the billing sync produces an active HMO receivable for that participant, create dashboard task type `hmo_claim_submission`
-	- do not re-run coverage resolution after sync to decide task creation; entitlement is enforced from active ledger rows and the second resolution can misclassify the just-synced covered lesson as exhausted/post-coverage
-	- when status becomes `scheduled`, open `hmo_claim_submission` task is resolved
+- There is no claim task: what to submit to a fund is the HMO pipeline month (section 6).
 
 ### 4) HMO authorization coupling rules (current behavior)
 Source: `api/hmo-authorizations/index.js`
 
-- Authorization create (`POST`) and update (`PUT`) both call:
-	- `billingService.resyncAuthorizationWindow({ hmoAuthorizationId, reasonCode })`
-- Authorization cancel (`DELETE` via status update to `cancelled`) also calls the same resync method.
-- Resync scope is constrained to lesson participants for:
-	- same `student_id`
-	- same `service_id`
-	- lesson datetime within authorization window (`valid_from`..`expires_at` if present)
+- Creating, updating or cancelling an authorization writes only the authorization: the charges of its lessons follow live.
+- An authorization's lesson counts (consumed, reserved, available) come from the live charges (`summarizeAuthorizationUsage`): a covered lesson is consumed; a scheduled lesson that has not ended, inside the dates of exactly one matching active authorization, is reserved in date order up to the remaining slots.
 
 ### 5) Frontend preview consumption rules (current behavior)
 Source: `src/features/calendar/components/LessonInstanceDialog.jsx`
@@ -155,30 +94,28 @@ Source: `src/features/calendar/components/LessonInstanceDialog.jsx`
 	- billing: `billing_reversal`, `billing_charge`, `billing_update`, `billing_blocked`, `post_coverage_charge`
 	- payroll: `instructor_earning_reversal`, `instructor_earning_add`, `instructor_earning_update`
 	- attendance: `instructor_attendance_remove`, `instructor_attendance_update`, `instructor_attendance_add`
-	- hmo: `hmo_task_resolve`, `hmo_split_detail`
+	- hmo: `hmo_split_detail`
 	- workflow: all others
 - Preview exposes explicit covered customer vs insurer split details from shared billing metadata, surfaces `post_coverage_charge` when entitlement is exhausted, and shows blocked billing reasons when preview cannot price the lesson.
+
+### 6) HMO submission pipeline (current behavior)
+Source: `api/_shared/hmo-pipeline.js`, `api/billing` (`view=hmo_month`, `mark_hmo_submitted`, `void_hmo_submission`, `record_hmo_payment`)
+
+- A fund's month is computed live from the charges: each covered line is `unmarked`, an `exception` with its reason, `ready`, or `submitted` (with an anomaly when the lesson changed after it was submitted).
+- Marking lines submitted writes `insurance_submissions` rows for the ready lines only (recomputed on the server, one active row per participant); voiding a submission frees the line and its slot.
+- A payment from a fund is a ledger credit on the fund with its service month; the month's payment status compares it with the submitted amount.
 
 ## Explicit Non-Goals
 - No full generic `tracks/authorizations` migration outside the HMO domain.
 - No automatic resolution of overlapping active authorizations.
 - No fallback copay derivation from service price minus insurer amount.
 
-## Verification Command Set (Step 1)
-Use these checks to verify this contract remains mapped to code before Step 2+ edits:
+## Verification Command Set
+Use these checks to verify this contract remains mapped to code before finance edits:
 
-1. Confirm all anchor functions still exist:
-	 - `buildDesiredChargeDescriptors`
-	 - `syncLessonInstanceCharges`
-	 - `resyncAuthorizationWindow`
-	 - `buildParticipantStatusPreview`
-	 - `openAttendancePreview`
-
-2. Confirm attendance apply path still syncs billing + earnings + attendance.
-
-3. Confirm authorization create/update/delete still invoke resync.
-
-4. Confirm preview impact grouping still maps HMO task impact type.
+1. Confirm the anchor functions still exist: `resolveParticipantCharge`, `assignHmoCoverage`, `computeLiveCharges`, `projectParticipantCharge`, `summarizeAuthorizationUsage`, `buildHmoMonth`, `buildParticipantStatusPreview`, `openAttendancePreview`.
+2. Confirm nothing writes `lesson_charge` rows: `git grep -n "'lesson_charge'" -- api` finds only readers and the reversal guard.
+3. Run `npm run test:finance-calendar` and the tester scenarios `client-wallet`, `charge-waiver` and `hmo-claiming`.
 
 ## Rollback Note
 This artifact is documentation-only. Rollback is to remove or replace this contract file if future code-level discovery shows a mismatch.

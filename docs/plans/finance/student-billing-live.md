@@ -2,12 +2,11 @@
 
 ## Resume here
 - **Stage:** S0 to S6 are done (S5 on 2026-12-13, S6 on 2026-12-16). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S7, removing the claim batches with all their code and UI (`hmo_invoice_batches`, `hmo_invoice_batch_items`, `claim_batches`, the `claim_batch` locks, the claim dashboard tasks, the fund's `lesson_charge` rows), then the migration that drops them. The data, the API and the screen of the pipeline are done (2026-12-16). Then a partly paid month, as decided on 2026-12-16 ("Open questions").
-- **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0014 have run on the local tester database and on the isolated stack.
+- **Next subtask:** S7, a partly paid month, as decided on 2026-12-16 ("Open questions"). The pipeline (data, API, screen) and the removal of the claim batches (migration 0015) are done (2026-12-16). Then the 60-day reminder and the anomaly from the change history.
+- **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0015 have run on the local tester database and on the isolated stack.
 - **Failing tests:** none. `npm run test:billing-scale` passes on a local stack since the S6 screens (2026-12-13); it needs a database, so it stays out of `test:finance-calendar`.
 - **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration`, `npm run test:money-history-integration`, `npm run test:charge-waiver-integration`, `npm run test:hmo-track-prices-integration` and `npm run test:billing-facts-integration`.
 - **Blockers:** none.
-- **Before building S7,** the owner approves a mockup of the HMO pipeline.
 - **Branch:** `feat/stage7-student-billing` (PR #85 to `staging`). It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
 
 ## Why
@@ -104,7 +103,7 @@ This is the starting list. Each item is checked against every reader before it i
 - A `service_month` column on `ledger_transactions`: the month of lessons a payment from an HMO pays for. It is required for an HMO payment and empty otherwise. It stores the first day of the month, enforced by a check constraint; the user picks only a month and a year and never sees the day. `effective_at` keeps the date the money arrived. Money received from an HMO already lands in this table today, as a credit on the provider's `hmo_provider` ledger account (the `record_hmo_claim_payment` action), so no new table is added.
 - RPC functions for the student billing page, the Financials overview and the HMO pipeline, each added to the function privilege matrix.
 
-**Removed.** Owner decision 2026-12-13: an old path is removed in the same stage that lands its replacement, with no compatibility layer in the code. Its data moves by a migration when that migration is simple; only when it would be complex is the data dropped. Old backups are not converted (a backup from before stage 7 is refused: `BACKUP_FORMAT_VERSION` 3.0). S8 only removes what an earlier stage could not:
+**Removed.** Owner decision 2026-12-13: an old path is removed in the same stage that lands its replacement, with no compatibility layer in the code. Its data moves by a migration when that migration is simple; only when it would be complex is the data dropped. Old backups are not converted (a backup of an older format is refused: `BACKUP_FORMAT_VERSION` 3.0 for stage 7, 3.1 since the claim batches were removed). S8 only removes what an earlier stage could not:
 - the `lesson_charge` rows in `ledger_transactions` and the `reversal` rows whose original row is a lesson charge (a reversal of a payment stays), including the claim charges on `hmo_provider` accounts (payments received from an HMO stay);
 - the legacy ledger columns `commitment_id`, `transaction_type`, `usage_type`, `source_ref`, `posted_at` (always a copy of `effective_at`; sorting moves to `effective_at` and `created_at`) and `posted_at_migrated`, together with the code that writes them;
 - the `commitments` table;
@@ -120,7 +119,7 @@ This is the starting list. Each item is checked against every reader before it i
 
 **Kept:**
 - `ledger_transactions`, for money events only: payments, refunds, voids and manual adjustments, plus payments received from an HMO on the provider's `hmo_provider` ledger account.
-- `participant_locks` and `instance_locks`, only if S7 still needs them; otherwise they are removed too.
+- `participant_locks` and `instance_locks`, for `manual_compliance_lock` only (the `claim_batch` source was removed in S7): the database triggers refuse a change to a locked lesson, and the correction flow is its way out. Nothing in the product creates a manual lock today; whether the locks and the correction flow stay is an open question for the owner ("Open questions").
 
 ## Stages
 Each subtask is one commit, and the tests run before the next one starts.
@@ -194,7 +193,7 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [ ] A partly paid month (owner decision 2026-12-16, "Open questions"): a line rejected by the fund, submitted again or closed, the client's charge on it (copay, full charge, or the lesson's waiver), and closing the month with a gap only when no rejected line is open.
 - [ ] A reminder on the dashboard for a submitted month not paid 60 days after its submission.
 - [ ] An anomaly appears when a participant changes after its submission (read from the change history).
-- [ ] The old claim batch tables (`hmo_invoice_batches`, `hmo_invoice_batch_items`, `claim_batches`), the claim batches, the `claim_batch` locks and the claim dashboard tasks are removed in S7 itself, with all their code and UI and no compatibility path; a migration first copies the submitted items into `insurance_submissions` (owner decision 2026-12-13).
+- [x] The claim batches are removed (2026-12-16, `migrations/0015`), with all their code and UI and no compatibility path: the batch views and actions of `api/billing` and their `BillingLedgerService` methods; the fund's `lesson_charge` writes (the calendar sync and the authorization re-sync; after a lesson save the API returns `billing_warnings` from the live charge instead); the `claim_batch` locks and every edit block only they triggered (the lesson RPCs' `locked` outcome, the paid-claim correction block); the claim dashboard tasks; the system-admin "Admin Tools" page and the hidden UAT tools, which served only the batches. The migration first copies the submitted batch items into `insurance_submissions`, then drops `hmo_invoice_batches`, `hmo_invoice_batch_items` and `claim_batches`; the backup format is 3.1. The fund's old `lesson_charge` rows stay for S8. Proven by `tests/finance-calendar-workflows.test.js` (a status change moves the live charge), `tests/billing-facts.test.js` (the lesson warnings), the integration tests `charge-waiver` and `hmo-track-prices` (now on the live charge) and the tester scenarios `hmo-claiming`, `client-wallet` and `charge-waiver`.
 
 ### S8: cleanup and documents
 - [ ] A migration that removes everything in "Removed", after every reader is gone.
@@ -215,6 +214,7 @@ Each subtask is one commit, and the tests run before the next one starts.
 - Maccabi.
 
 ## Open questions
+- **Open (2026-12-16): the lesson locks and the correction flow.** With the claim batches gone, the only lock source is `manual_compliance_lock`, and nothing in the product creates one; the correction flow (`api/calendar-corrections`, `LockedCorrectionPanel`) opens only on a locked lesson or one corrected before. Either a lock is offered to the office (for example after an audit) and the flow stays, or both are removed in S8. Recommendation: remove them in S8, since a live charge already follows any edit of the lesson.
 - **Decided in S3 (owner, 2026-12-09):** the dated service price is a dedicated table, `service_price_history`; the customer price is the key `price` in `client_settings_history`.
 - **Decided (owner, 2026-12-10): the HMO track amounts become dated, built in S5.** Today they are only defaults copied into an authorization when it is created, so a tariff change never reaches an open authorization. In S5 it follows the price model: the track price on the lesson date is the default (as the service price), and an amount set on the authorization itself overrides it (as the personal price). Existing authorizations keep the amounts copied into them, so no existing charge changes.
 

@@ -35,10 +35,11 @@ const SYSTEM_TABLES = new Set([
  */
 /**
  * The backup format. 3.0 (stage 7): the status and the prices are dated (migrations 0008, 0010,
- * 0013) and grace_cancellation_requests is gone. An older backup is refused before anything is
- * written, rather than converted: the old shapes are not supported.
+ * 0013) and grace_cancellation_requests is gone. 3.1: the claim batches are gone (migration 0015).
+ * Any other format is refused before anything is written, rather than converted: the old shapes
+ * are not supported.
  */
-export const BACKUP_FORMAT_VERSION = '3.0';
+export const BACKUP_FORMAT_VERSION = '3.1';
 
 export function keyFromEnv(env = process.env ?? {}) {
   const hex = env?.BACKUP_ENCRYPTION_KEY;
@@ -114,7 +115,6 @@ export const EXPORT_TABLES = [
   'client_profiles',
   // After client_profiles: the dated status and personal price of a client.
   'client_settings_history',
-  'claim_batches',
   'dashboard_tasks',
   'forms',
   'shared_form_blocks',
@@ -149,8 +149,6 @@ export const EXPORT_TABLES = [
   'participant_locks',
   'calendar_instance_corrections',
   'ledger_accounts',
-  'hmo_invoice_batches',
-  'hmo_invoice_batch_items',
   // After lesson_participants and hmo_authorizations, which it references.
   'insurance_submissions',
   'import_workspaces',

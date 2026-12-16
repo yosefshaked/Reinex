@@ -143,7 +143,6 @@ function twoOrgTables(extra = {}) {
     participant_locks: [],
     calendar_instance_corrections: [],
     ledger_transactions: [],
-    claim_batches: [],
     Services: [{ id: 'riding-b', org_id: ORG_B, name: 'Riding B', payment_model: 'fixed_rate' }],
     RateHistory: [
       { id: 'rate-b', org_id: ORG_B, employee_id: EMP_B, service_id: 'riding-b', pay_basis: PAY_BASIS.LESSON_HOURLY, rate: 10000, effective_date: '2026-01-01' },

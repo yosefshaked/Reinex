@@ -1846,33 +1846,6 @@ EXCEPTION
 END $$;
 
 -- -----------------------------------------------------------------
--- public.claim_batches
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.claim_batches (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  batch_type text NOT NULL DEFAULT 'hmo',
-  period_start date NOT NULL,
-  period_end date NOT NULL,
-  status text NOT NULL DEFAULT 'draft',
-  submitted_at timestamptz NULL,
-  submitted_by uuid NULL,
-  paid_at timestamptz NULL,
-  paid_by uuid NULL,
-  version int NOT NULL DEFAULT 1,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL,
-  CONSTRAINT claim_batches_batch_type_check CHECK (batch_type IN ('hmo', 'manual')),
-  CONSTRAINT claim_batches_status_check CHECK (status IN ('draft', 'submitted', 'rejected', 'paid', 'cancelled'))
-);
-
-
-CREATE INDEX IF NOT EXISTS claim_batches_period_idx
-  ON public.claim_batches (org_id, period_start, period_end, status);
-
--- -----------------------------------------------------------------
 -- public.instance_locks
 -- -----------------------------------------------------------------
 
@@ -1887,7 +1860,7 @@ CREATE TABLE IF NOT EXISTS public.instance_locks (
   created_at timestamptz NOT NULL DEFAULT now(),
   metadata jsonb NULL,
   CONSTRAINT instance_locks_lesson_instance_id_fkey FOREIGN KEY (lesson_instance_id) REFERENCES public.lesson_instances(id) ON DELETE CASCADE,
-  CONSTRAINT instance_locks_source_type_check CHECK (lock_source_type IN ('claim_batch', 'manual_compliance_lock'))
+  CONSTRAINT instance_locks_source_type_check CHECK (lock_source_type IN ('manual_compliance_lock'))
 );
 
 
@@ -1912,7 +1885,7 @@ CREATE TABLE IF NOT EXISTS public.participant_locks (
   created_at timestamptz NOT NULL DEFAULT now(),
   metadata jsonb NULL,
   CONSTRAINT participant_locks_lesson_participant_id_fkey FOREIGN KEY (lesson_participant_id) REFERENCES public.lesson_participants(id) ON DELETE CASCADE,
-  CONSTRAINT participant_locks_source_type_check CHECK (lock_source_type IN ('claim_batch', 'manual_compliance_lock'))
+  CONSTRAINT participant_locks_source_type_check CHECK (lock_source_type IN ('manual_compliance_lock'))
 );
 
 
@@ -1938,7 +1911,6 @@ CREATE TABLE IF NOT EXISTS public.calendar_instance_corrections (
   participant_patches jsonb NOT NULL DEFAULT '[]'::jsonb,
   effective_state jsonb NOT NULL DEFAULT '{}'::jsonb,
   impact_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
-  blocked_by_paid_claim boolean NOT NULL DEFAULT false,
   version int NOT NULL DEFAULT 1,
   created_by uuid NULL,
   updated_by uuid NULL,
@@ -1947,7 +1919,7 @@ CREATE TABLE IF NOT EXISTS public.calendar_instance_corrections (
   metadata jsonb NULL,
   CONSTRAINT calendar_instance_corrections_instance_fkey FOREIGN KEY (original_instance_id) REFERENCES public.lesson_instances(id) ON DELETE CASCADE,
   CONSTRAINT calendar_instance_corrections_mode_check CHECK (correction_mode IN ('value_only', 'replacement_instance', 'participant_adjustment')),
-  CONSTRAINT calendar_instance_corrections_status_check CHECK (status IN ('previewed', 'applied', 'blocked'))
+  CONSTRAINT calendar_instance_corrections_status_check CHECK (status IN ('previewed', 'applied'))
 );
 
 
@@ -3215,34 +3187,6 @@ BEGIN
     RETURN;
   END IF;
 
-  IF EXISTS (
-    SELECT 1
-    FROM public.instance_locks
-    WHERE lesson_instance_id = p_instance_id
-      AND org_id = p_org_id
-      AND lock_source_type = 'claim_batch'
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.participant_locks lock_row
-    JOIN public.lesson_participants participant
-      ON participant.id = lock_row.lesson_participant_id
-    WHERE participant.lesson_instance_id = p_instance_id
-      AND participant.org_id = p_org_id
-      AND lock_row.lock_source_type = 'claim_batch'
-  ) THEN
-    RETURN QUERY
-    SELECT
-      'locked'::text,
-      COALESCE(v_instance.version, 1)::integer,
-      COALESCE(v_instance.metadata, '{}'::jsonb),
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      '[]'::jsonb,
-      v_instance_before_state,
-      v_instance_before_state;
-    RETURN;
-  END IF;
-
   PERFORM 1
   FROM public.lesson_participants
   WHERE lesson_instance_id = p_instance_id
@@ -3484,33 +3428,6 @@ BEGIN
     RETURN;
   END IF;
 
-  IF EXISTS (
-    SELECT 1
-    FROM public.instance_locks
-    WHERE lesson_instance_id = p_instance_id
-      AND org_id = p_org_id
-      AND lock_source_type = 'claim_batch'
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.participant_locks lock_row
-    JOIN public.lesson_participants participant
-      ON participant.id = lock_row.lesson_participant_id
-    WHERE participant.lesson_instance_id = p_instance_id
-      AND participant.org_id = p_org_id
-      AND lock_row.lock_source_type = 'claim_batch'
-  ) THEN
-    RETURN QUERY
-    SELECT
-      'locked'::text,
-      COALESCE(v_instance.version, 1)::integer,
-      COALESCE(v_instance.metadata, '{}'::jsonb),
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      v_instance_before_state,
-      v_instance_before_state;
-    RETURN;
-  END IF;
-
   PERFORM 1
   FROM public.lesson_participants
   WHERE lesson_instance_id = p_instance_id
@@ -3696,35 +3613,6 @@ BEGIN
   END IF;
 
   v_instance_before_state := to_jsonb(v_instance);
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.instance_locks
-    WHERE lesson_instance_id = p_instance_id
-      AND org_id = p_org_id
-      AND lock_source_type = 'claim_batch'
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.participant_locks lock_row
-    JOIN public.lesson_participants participant
-      ON participant.id = lock_row.lesson_participant_id
-    WHERE participant.lesson_instance_id = p_instance_id
-      AND participant.org_id = p_org_id
-      AND lock_row.lock_source_type = 'claim_batch'
-  ) THEN
-    RETURN QUERY
-    SELECT
-      'locked'::text,
-      COALESCE(v_instance.version, 1)::integer,
-      normalize_lesson_instance_status(v_instance.status)::text,
-      COALESCE(v_instance.metadata, '{}'::jsonb),
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      '[]'::jsonb,
-      v_instance_before_state,
-      v_instance_before_state;
-    RETURN;
-  END IF;
 
   PERFORM 1
   FROM public.lesson_participants
@@ -4016,17 +3904,6 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_claim_batches_set_updated_at_version'
-      AND tgrelid = 'public.claim_batches'::regclass
-  ) THEN
-    CREATE TRIGGER trg_claim_batches_set_updated_at_version
-      BEFORE UPDATE ON public.claim_batches
-      FOR EACH ROW
-      EXECUTE FUNCTION public.set_entity_updated_at_and_version();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
     WHERE tgname = 'trg_calendar_instance_corrections_set_updated_at_version'
       AND tgrelid = 'public.calendar_instance_corrections'::regclass
   ) THEN
@@ -4207,7 +4084,6 @@ CREATE INDEX IF NOT EXISTS hmo_authorizations_status_idx ON public.hmo_authoriza
 CREATE INDEX IF NOT EXISTS employee_leave_entries_status_idx ON public.employee_leave_entries (org_id, status);
 CREATE INDEX IF NOT EXISTS employee_leave_days_date_idx ON public.employee_leave_days (org_id, leave_date);
 CREATE INDEX IF NOT EXISTS finance_corrections_type_idx ON public.finance_corrections (org_id, correction_type);
-CREATE INDEX IF NOT EXISTS claim_batches_status_idx ON public.claim_batches (org_id, status, paid_at);
 CREATE INDEX IF NOT EXISTS dashboard_tasks_resource_idx ON public.dashboard_tasks (org_id, resource_type, resource_id, status);
 
 -- =================================================================
@@ -4672,7 +4548,6 @@ ALTER TABLE public.employee_leave_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.employee_leave_days ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.employee_leave_balance_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_corrections ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.claim_batches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instance_locks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.participant_locks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.calendar_instance_corrections ENABLE ROW LEVEL SECURITY;
@@ -4726,7 +4601,6 @@ BEGIN
     'employee_leave_days',
     'employee_leave_balance_events',
     'finance_corrections',
-    'claim_batches',
     'instance_locks',
     'participant_locks',
     'calendar_instance_corrections',
@@ -4823,7 +4697,6 @@ GRANT ALL ON TABLE public.employee_leave_entries TO app_user;
 GRANT ALL ON TABLE public.employee_leave_days TO app_user;
 GRANT ALL ON TABLE public.employee_leave_balance_events TO app_user;
 GRANT ALL ON TABLE public.finance_corrections TO app_user;
-GRANT ALL ON TABLE public.claim_batches TO app_user;
 GRANT ALL ON TABLE public.instance_locks TO app_user;
 GRANT ALL ON TABLE public.participant_locks TO app_user;
 GRANT ALL ON TABLE public.calendar_instance_corrections TO app_user;
@@ -6211,104 +6084,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS ledger_accounts_hmo_provider_uidx
 
 
 
-CREATE TABLE IF NOT EXISTS public.hmo_invoice_batches (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  hmo_provider_id uuid NOT NULL REFERENCES public.hmo_providers(id) ON DELETE RESTRICT,
-  period_start date NULL,
-  period_end date NULL,
-  status text NOT NULL DEFAULT 'draft',
-  total_amount integer NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
-  paid_amount integer NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
-  external_reference text NULL,
-  external_link text NULL,
-  notes text NULL,
-  issued_at timestamptz NULL,
-  submitted_at timestamptz NULL,
-  submitted_by uuid NULL,
-  received_at timestamptz NULL,
-  paid_at timestamptz NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NOT NULL DEFAULT '{}'::jsonb
-);
-
-ALTER TABLE public.hmo_invoice_batches
-  ALTER COLUMN status SET DEFAULT 'draft',
-  ALTER COLUMN issued_at DROP NOT NULL,
-  ADD COLUMN IF NOT EXISTS submitted_at timestamptz NULL,
-  ADD COLUMN IF NOT EXISTS submitted_by uuid NULL,
-  ADD COLUMN IF NOT EXISTS received_at timestamptz NULL;
-
-ALTER TABLE public.hmo_invoice_batches
-  DROP CONSTRAINT IF EXISTS hmo_invoice_batches_status_check;
-
-ALTER TABLE public.hmo_invoice_batches
-  ADD CONSTRAINT hmo_invoice_batches_status_check
-  CHECK (status IN ('draft', 'issued', 'submitted', 'acknowledged', 'partially_paid', 'paid', 'disputed', 'closed', 'cancelled'));
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batches_provider_idx
-  ON public.hmo_invoice_batches (org_id, hmo_provider_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS public.hmo_invoice_batch_items (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  batch_id uuid NOT NULL REFERENCES public.hmo_invoice_batches(id) ON DELETE CASCADE,
-  ledger_transaction_id uuid NOT NULL REFERENCES public.ledger_transactions(id) ON DELETE RESTRICT,
-  amount integer NOT NULL CHECK (amount > 0),
-  expected_amount integer NOT NULL DEFAULT 0 CHECK (expected_amount >= 0),
-  expected_unit_count integer NOT NULL DEFAULT 1 CHECK (expected_unit_count > 0),
-  paid_amount integer NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
-  status text NOT NULL DEFAULT 'draft',
-  lesson_participant_id uuid NULL REFERENCES public.lesson_participants(id) ON DELETE SET NULL,
-  hmo_authorization_id uuid NULL REFERENCES public.hmo_authorizations(id) ON DELETE SET NULL,
-  hmo_provider_id uuid NULL REFERENCES public.hmo_providers(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NOT NULL DEFAULT '{}'::jsonb
-);
-
-ALTER TABLE public.hmo_invoice_batch_items
-  ADD COLUMN IF NOT EXISTS expected_amount integer NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS expected_unit_count integer NOT NULL DEFAULT 1,
-  ADD COLUMN IF NOT EXISTS paid_amount integer NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'draft',
-  ADD COLUMN IF NOT EXISTS lesson_participant_id uuid NULL REFERENCES public.lesson_participants(id) ON DELETE SET NULL,
-  ADD COLUMN IF NOT EXISTS hmo_authorization_id uuid NULL REFERENCES public.hmo_authorizations(id) ON DELETE SET NULL,
-  ADD COLUMN IF NOT EXISTS hmo_provider_id uuid NULL REFERENCES public.hmo_providers(id) ON DELETE SET NULL;
-
-ALTER TABLE public.hmo_invoice_batch_items
-  DROP CONSTRAINT IF EXISTS hmo_invoice_batch_items_status_check;
-
-ALTER TABLE public.hmo_invoice_batch_items
-  DROP CONSTRAINT IF EXISTS hmo_invoice_batch_items_ledger_transaction_id_key;
-
-ALTER TABLE public.hmo_invoice_batch_items
-  ADD CONSTRAINT hmo_invoice_batch_items_status_check
-  CHECK (status IN ('draft', 'submitted', 'acknowledged', 'partially_paid', 'paid', 'disputed', 'cancelled'));
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batch_items_batch_idx
-  ON public.hmo_invoice_batch_items (org_id, batch_id);
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batch_items_ledger_idx
-  ON public.hmo_invoice_batch_items (org_id, ledger_transaction_id);
-
-CREATE UNIQUE INDEX IF NOT EXISTS hmo_invoice_batch_items_active_ledger_uidx
-  ON public.hmo_invoice_batch_items (org_id, ledger_transaction_id)
-  WHERE status IN ('draft', 'submitted', 'acknowledged', 'partially_paid', 'paid', 'disputed');
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batch_items_authorization_idx
-  ON public.hmo_invoice_batch_items (org_id, hmo_authorization_id, status)
-  WHERE hmo_authorization_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batch_items_provider_idx
-  ON public.hmo_invoice_batch_items (org_id, hmo_provider_id, status)
-  WHERE hmo_provider_id IS NOT NULL;
-
 -- RLS for billing ledger tables
 ALTER TABLE public.ledger_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ledger_transactions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.hmo_invoice_batches ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.hmo_invoice_batch_items ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE
@@ -6319,9 +6097,7 @@ DECLARE
 BEGIN
   FOREACH tbl IN ARRAY ARRAY[
     'ledger_accounts',
-    'ledger_transactions',
-    'hmo_invoice_batches',
-    'hmo_invoice_batch_items'
+    'ledger_transactions'
   ]
   LOOP
     -- Drop the old permissive "USING (true)" policy if it exists
@@ -6358,8 +6134,6 @@ END $$;
 
 GRANT ALL ON TABLE public.ledger_accounts TO app_user;
 GRANT ALL ON TABLE public.ledger_transactions TO app_user;
-GRANT ALL ON TABLE public.hmo_invoice_batches TO app_user;
-GRANT ALL ON TABLE public.hmo_invoice_batch_items TO app_user;
 
 SELECT extensions.sign(
   json_build_object(

@@ -32,13 +32,7 @@ const PARTICIPANT_STATUS_LABELS = {
 }
 
 const LOCK_SOURCE_LABELS = {
-  claim_batch: 'אצוות תביעות',
   manual_compliance_lock: 'נעילת ציות ידנית',
-}
-
-const LOCK_REASON_LABELS = {
-  hmo_claim_submitted: 'התביעה הוגשה לגורם המממן',
-  debug_uat_paid_claim_lock: 'נעילת בדיקה של תביעה ששולמה',
 }
 
 function getParticipantStatusLabel(status) {
@@ -46,9 +40,9 @@ function getParticipantStatusLabel(status) {
 }
 
 function getLockLabel(lock) {
-  const sourceLabel = LOCK_SOURCE_LABELS[String(lock?.lock_source_type || '').trim().toLowerCase()] || 'נעילה פיננסית'
-  const reasonLabel = LOCK_REASON_LABELS[String(lock?.lock_reason || '').trim().toLowerCase()]
-  return reasonLabel ? `${sourceLabel}: ${reasonLabel}` : sourceLabel
+  const sourceLabel = LOCK_SOURCE_LABELS[String(lock?.lock_source_type || '').trim().toLowerCase()] || 'נעילה'
+  const reason = String(lock?.lock_reason || '').trim()
+  return reason ? `${sourceLabel}: ${reason}` : sourceLabel
 }
 
 function formatCurrencyDelta(amount) {
@@ -304,7 +298,7 @@ export function LockedCorrectionPanel({ instance, orgId, forceOpen = false, onAp
             <Button variant="outline" onClick={handlePreview} disabled={isPreviewLoading || !reasonText.trim()}>
               {isPreviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'תצוגת השפעה'}
             </Button>
-            <Button onClick={() => setConfirmOpen(true)} disabled={!preview || isApplyLoading || preview?.blocked_by_paid_claim}>
+            <Button onClick={() => setConfirmOpen(true)} disabled={!preview || isApplyLoading}>
               {isApplyLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'החל תיקון'}
             </Button>
           </div>
@@ -313,7 +307,6 @@ export function LockedCorrectionPanel({ instance, orgId, forceOpen = false, onAp
             <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-slate-900">סיכום השפעה</span>
-                {preview.blocked_by_paid_claim && <Badge variant="destructive">חסום בגלל תביעה ששולמה</Badge>}
               </div>
               <div className="grid gap-3 md:grid-cols-3">
                 <div className="rounded-md bg-white p-3">

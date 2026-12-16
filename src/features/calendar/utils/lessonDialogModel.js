@@ -388,7 +388,7 @@ export function getImpactGroupMeta(type) {
   if (type === 'instructor_attendance_update') {
     return { key: 'attendance', label: 'נוכחות מדריך', borderClass: 'border-sky-200', bgClass: 'bg-sky-50/70' };
   }
-  if (['hmo_task_resolve', 'hmo_split_detail'].includes(type)) {
+  if (type === 'hmo_split_detail') {
     return { key: 'hmo', label: 'גורם מממן', borderClass: 'border-fuchsia-200', bgClass: 'bg-fuchsia-50/70' };
   }
   return { key: 'workflow', label: 'זרימת שיעור', borderClass: 'border-slate-200', bgClass: 'bg-slate-50/70' };
@@ -514,9 +514,6 @@ export function summarizePreviewImpacts(preview) {
           label: impact.hmo_provider_name || 'גורם מממן',
           value: `השתתפות ${formatAgorotCompact(impact.hmo_student_copay_amount)} · תביעה ${formatAgorotCompact(impact.hmo_insurer_claim_amount)}`,
         });
-        break;
-      case 'hmo_task_resolve':
-        segments.push({ key: 'hmo', label: 'גורם מממן', value: 'משימת התביעה תבוטל' });
         break;
       case 'instructor_earning_add':
         segments.push({ key: 'payroll', label: 'שכר', value: `${formatAgorotCompact(impact.amount)} יתווספו` });

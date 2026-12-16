@@ -82,7 +82,7 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 1.1 | `public.instance_locks` | `lesson_instance_id → lesson_instances(id) ON DELETE CASCADE`; `org_id → organizations(id)` | Explicit delete. Removes `payroll_run` and `claim_batch` locks that would block phase-3 instance deletes. |
+| 1.1 | `public.instance_locks` | `lesson_instance_id → lesson_instances(id) ON DELETE CASCADE`; `org_id → organizations(id)` | Explicit delete. Removes the `manual_compliance_lock` rows that would block phase-3 instance deletes. |
 | 1.2 | `public.participant_locks` | `lesson_participant_id → lesson_participants(id) ON DELETE CASCADE`; `org_id → organizations(id)` | Explicit delete. |
 | 1.3 | `public.calendar_instance_corrections` | `original_instance_id → lesson_instances(id) ON DELETE CASCADE`; `org_id → organizations(id)` | Explicit delete. |
 
@@ -91,12 +91,8 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
 | 2.1 | `public.ledger_transactions` | `client_profile_id → client_profiles(id) ON DELETE CASCADE`; `student_id → students(id) ON DELETE CASCADE`; `commitment_id → commitments(id) ON DELETE CASCADE` | Delete explicitly to surface row count before parents are removed. |
-| 2.2 | `public.lesson_earnings` | `employee_id → "Employees"(id)`; `lesson_instance_id → lesson_instances(id)` | No cascade on FK. Must be deleted before instances and employees. |
-| 2.3 | `public.hmo_invoice_batch_items` | `org_id → organizations(id)`; references `hmo_invoice_batches` | Child table; delete before `hmo_invoice_batches`. |
-| 2.4 | `public.hmo_invoice_batches` | `org_id → organizations(id)` | Delete after items. |
-| 2.5 | `public.payroll_runs` | `org_id → organizations(id)` | Standalone; no child tables with hard FKs. |
-| 2.6 | `public.claim_batches` | `org_id → organizations(id)` | Standalone; lock rows already removed in phase 1. |
-| 2.7 | `public.finance_corrections` | `employee_id → "Employees"(id)` | No cascade on FK. Delete before employees. |
+| 2.2 | `public.insurance_submissions` | `lesson_participant_id → lesson_participants(id) ON DELETE RESTRICT`; `hmo_authorization_id → hmo_authorizations(id) ON DELETE RESTRICT` | Must be deleted before participants and authorizations. |
+| 2.3 | `public.finance_corrections` | `employee_id → "Employees"(id)` | No cascade on FK. Delete before employees. |
 
 #### Phase 3 — Employee attendance and leave
 
@@ -307,8 +303,7 @@ WHERE kcu.table_schema = 'public'
   AND kcu.table_name NOT IN (
     -- Inline the manifest table list here (or pass as array from JS)
     'instance_locks','participant_locks','calendar_instance_corrections',
-    'ledger_transactions','lesson_earnings','hmo_invoice_batch_items',
-    'hmo_invoice_batches','payroll_runs','claim_batches','finance_corrections',
+    'ledger_transactions','insurance_submissions','finance_corrections',
     'employee_leave_balance_events','employee_leave_days','employee_leave_entries',
     'employee_attendance_records','lesson_participants',
     'lesson_instances','lesson_template_overrides','lesson_templates',
@@ -497,11 +492,7 @@ This prevents two concurrent execute calls for the same org.
     "participant_locks": 0,
     "calendar_instance_corrections": 12,
     "ledger_transactions": 847,
-    "lesson_earnings": 312,
-    "hmo_invoice_batch_items": 0,
-    "hmo_invoice_batches": 0,
-    "payroll_runs": 6,
-    "claim_batches": 2,
+    "insurance_submissions": 40,
     "finance_corrections": 14,
     "employee_leave_balance_events": 88,
     "employee_leave_days": 92,

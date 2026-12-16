@@ -29,14 +29,7 @@ const TASK_PRIORITY_LABEL = {
 
 function resolveTaskKindLabel(task) {
   const taskType = typeof task?.task_type === 'string' ? task.task_type.trim().toLowerCase() : ''
-  switch (taskType) {
-    case 'hmo_claim_submission':
-      return 'הגשת תביעות גורם מממן'
-    case 'calendar_correction_paid_claim_block':
-      return 'תיקוני יומן חסומים'
-    default:
-      return task?.title?.trim() || taskType || 'משימות מערכת'
-  }
+  return task?.title?.trim() || taskType || 'משימות מערכת'
 }
 
 function formatTaskTimestamp(value) {

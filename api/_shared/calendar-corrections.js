@@ -209,21 +209,6 @@ async function loadCorrectionContext(tenantClient, orgId, originalInstanceId) {
     throw correctionLedgerError;
   }
 
-  const claimBatchIds = Array.from(new Set([
-    ...asArray(instanceLocks).filter((lock) => lock.lock_source_type === 'claim_batch').map((lock) => lock.lock_source_id),
-    ...asArray(participantLocks).filter((lock) => lock.lock_source_type === 'claim_batch').map((lock) => lock.lock_source_id),
-  ].filter(Boolean)));
-
-  const { data: claimBatches, error: claimBatchesError } = claimBatchIds.length > 0
-    ? await withOrgScope(tenantClient, 'claim_batches', orgId)
-      .select('id, status, batch_type, submitted_at, paid_at')
-      .in('id', claimBatchIds)
-    : { data: [], error: null };
-
-  if (claimBatchesError) {
-    throw claimBatchesError;
-  }
-
   return {
     instance,
     participants: participantRows,
@@ -231,7 +216,6 @@ async function loadCorrectionContext(tenantClient, orgId, originalInstanceId) {
     correctionLedgerRows: asArray(correctionLedgerRows),
     instanceLocks: asArray(instanceLocks),
     participantLocks: asArray(participantLocks),
-    claimBatches: asArray(claimBatches),
   };
 }
 
@@ -345,11 +329,6 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
     const currentCharge = roundCurrency(chargedAmount(charge.before) + (correctionAdjustments.get(participant.id) || 0));
     const proposedCharge = chargedAmount(charge.after);
     const delta = roundCurrency(proposedCharge - currentCharge);
-    const participantClaimLocks = context.participantLocks.filter((lock) => lock.lesson_participant_id === participant.id && lock.lock_source_type === 'claim_batch');
-    const paidClaimBatchIds = participantClaimLocks
-      .map((lock) => context.claimBatches.find((batch) => batch.id === lock.lock_source_id))
-      .filter((batch) => batch?.status === 'paid')
-      .map((batch) => batch.id);
 
     return {
       participant_id: participant.id,
@@ -363,18 +342,8 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
       billing_mode: participant.student_id ? 'student_commitment' : 'direct_client',
       billing_status: charge.after?.blocked ? 'blocked' : (proposedCharge > 0 ? 'charged' : 'not_charged'),
       billing_reason: charge.after?.blocked || null,
-      paid_claim_batch_ids: paidClaimBatchIds,
     };
   });
-
-  const paidClaimBatchIds = Array.from(new Set([
-    ...context.instanceLocks
-      .filter((lock) => lock.lock_source_type === 'claim_batch')
-      .map((lock) => context.claimBatches.find((batch) => batch.id === lock.lock_source_id))
-      .filter((batch) => batch?.status === 'paid')
-      .map((batch) => batch.id),
-    ...participantImpact.flatMap((participant) => participant.paid_claim_batch_ids),
-  ]));
 
   const billingDeltaTotal = roundCurrency(
     participantImpact.reduce((sum, participant) => sum + coerceAgorot(participant.delta_amount), 0),
@@ -384,8 +353,6 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
     original_instance_id: originalInstanceId,
     correction_mode: correctionMode,
     instance_version: currentInstance.version,
-    blocked_by_paid_claim: paidClaimBatchIds.length > 0,
-    paid_claim_batch_ids: paidClaimBatchIds,
     requires_impact_warning: true,
     instance_patch: instancePatch,
     participant_patches: participantPatches,
@@ -458,28 +425,6 @@ export async function enrichInstancesWithCorrectionState(tenantClient, orgId, in
     throw correctionsError;
   }
 
-  const claimBatchIds = Array.from(new Set([
-    ...asArray(instanceLocks)
-      .filter((lock) => lock.lock_source_type === 'claim_batch')
-      .map((lock) => lock.lock_source_id),
-    ...asArray(participantLocks)
-      .filter((lock) => lock.lock_source_type === 'claim_batch')
-      .map((lock) => lock.lock_source_id),
-  ].filter(Boolean)));
-
-  let claimBatchStatusById = new Map();
-  if (claimBatchIds.length > 0) {
-    const { data: claimBatches, error: claimBatchesError } = await withOrgScope(tenantClient, 'claim_batches', orgId)
-      .select('id, status, paid_at')
-      .in('id', claimBatchIds);
-
-    if (claimBatchesError) {
-      throw claimBatchesError;
-    }
-
-    claimBatchStatusById = new Map(asArray(claimBatches).map((row) => [row.id, row]));
-  }
-
   const instanceLocksById = new Map();
   for (const lock of asArray(instanceLocks)) {
     if (!instanceLocksById.has(lock.lesson_instance_id)) {
@@ -504,50 +449,17 @@ export async function enrichInstancesWithCorrectionState(tenantClient, orgId, in
   }
 
   return rows.map((row) => {
-    const instanceLockRows = (instanceLocksById.get(row.id) || []).map((lock) => {
-      const claimBatch = lock.lock_source_type === 'claim_batch'
-        ? claimBatchStatusById.get(lock.lock_source_id) || null
-        : null;
-      return {
-        ...lock,
-        claim_batch_status: claimBatch?.status || null,
-        claim_batch_paid_at: claimBatch?.paid_at || null,
-      };
-    });
-
+    const instanceLockRows = instanceLocksById.get(row.id) || [];
     const participantRows = asArray(row.participants).map((participant) => ({
       ...participant,
-      locks: (participantLocksById.get(participant.id) || []).map((lock) => {
-        const claimBatch = lock.lock_source_type === 'claim_batch'
-          ? claimBatchStatusById.get(lock.lock_source_id) || null
-          : null;
-        return {
-          ...lock,
-          claim_batch_status: claimBatch?.status || null,
-          claim_batch_paid_at: claimBatch?.paid_at || null,
-        };
-      }),
+      locks: participantLocksById.get(participant.id) || [],
     }));
-
     const participantLockRows = participantRows.flatMap((participant) => participant.locks);
-    const paidClaimBatchIds = Array.from(new Set([
-      ...instanceLockRows
-        .filter((lock) => lock.lock_source_type === 'claim_batch' && lock.claim_batch_status === 'paid')
-        .map((lock) => lock.lock_source_id),
-      ...participantLockRows
-        .filter((lock) => lock.lock_source_type === 'claim_batch' && lock.claim_batch_status === 'paid')
-        .map((lock) => lock.lock_source_id),
-    ].filter(Boolean)));
-
-    const hasInstanceFinanceLocks = instanceLockRows.some((lock) => lock.lock_source_type === 'claim_batch');
-    const hasParticipantFinanceLocks = participantRows.some((participant) => participant.locks.some((lock) => lock.lock_source_type === 'claim_batch'));
     const latestCorrection = latestCorrectionByInstanceId.get(row.id) || null;
     return {
       ...row,
       participants: participantRows,
-      is_locked: hasInstanceFinanceLocks || hasParticipantFinanceLocks,
-      hard_blocked_by_paid_claim: paidClaimBatchIds.length > 0,
-      paid_claim_batch_ids: paidClaimBatchIds,
+      is_locked: instanceLockRows.length > 0 || participantLockRows.length > 0,
       locks: {
         instance: instanceLockRows,
         participants: participantLockRows,

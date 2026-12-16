@@ -1,7 +1,7 @@
 /**
  * The waiver ("ביטול גבייה", stage 7 S5, #57) against a local Supabase stack: the waiver is one fact on
- * the participant (lesson_participants.charge_waived_*). The ledger sync frees the student and keeps
- * nothing else; removing the waiver brings the charge back; each change is in the money change history.
+ * the participant (lesson_participants.charge_waived_*). The live charge frees the student; removing the
+ * waiver brings the charge back; each change is in the money change history.
  *
  * Required env vars: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. Seeds a new org on each run and
  * refuses any Supabase URL that is not on this machine.
@@ -13,7 +13,7 @@ import process from 'node:process';
 import { before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
-import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
+import { computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 import { loadWaivedParticipantIds } from '../../api/_shared/employee-finance.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
@@ -38,16 +38,11 @@ async function insertRows(table, rows) {
   return data;
 }
 
-/** The student's charge for the participant: debits minus credits of the lesson charge rows. */
-async function studentBalanceOf(orgId, participantId) {
-  const { data, error } = await admin.from('ledger_transactions')
-    .select('direction, amount, student_id')
-    .eq('org_id', orgId).eq('lesson_participant_id', participantId);
-  if (error) throw new Error(`ledger read failed: ${error.message}`);
-  return data.filter((row) => row.student_id).reduce(
-    (sum, row) => sum + (row.direction === 'DEBIT' ? row.amount : -row.amount),
-    0,
-  );
+/** The client's live charge for the participant (0 when it is not counted). */
+async function liveChargeOf(orgId, clientProfileId, participantId) {
+  const facts = await loadBillingFacts(admin, orgId, { clientProfileId });
+  const charge = computeLiveCharges(facts).charges.find((row) => row.lesson_participant_id === participantId);
+  return charge?.counted ? charge.amount : 0;
 }
 
 async function setWaiver(participantId, waived, userId) {
@@ -87,27 +82,21 @@ describe('the charge waiver (local stack)', () => {
       org_id: org.id, lesson_instance_id: lesson.id, client_profile_id: profile.id, student_id: student.id,
       participant_status: 'no_show',
     }]);
-    Object.assign(seed, { participantId: participant.id });
-    seed.ledger = new BillingLedgerService({ tenantClient: admin, orgId: org.id });
+    Object.assign(seed, { participantId: participant.id, clientProfileId: profile.id });
   });
 
-  const sync = () => seed.ledger.syncLessonParticipantCharge({
-    lessonParticipantId: seed.participantId, actorUserId: seed.userId, reasonCode: 'attendance_resynced',
-  });
+  const charge = () => liveChargeOf(seed.orgId, seed.clientProfileId, seed.participantId);
 
   it('a billable no-show is charged; a waiver frees it; removing the waiver charges it again', async () => {
-    await sync();
-    assert.equal(await studentBalanceOf(seed.orgId, seed.participantId), 10000);
+    assert.equal(await charge(), 10000);
 
     await setWaiver(seed.participantId, true, seed.userId);
     assert.deepEqual([...await loadWaivedParticipantIds(admin, seed.orgId, [seed.participantId])], [seed.participantId]);
-    await sync();
-    assert.equal(await studentBalanceOf(seed.orgId, seed.participantId), 0);
+    assert.equal(await charge(), 0);
 
     await setWaiver(seed.participantId, false, seed.userId);
     assert.equal((await loadWaivedParticipantIds(admin, seed.orgId, [seed.participantId])).size, 0);
-    await sync();
-    assert.equal(await studentBalanceOf(seed.orgId, seed.participantId), 10000);
+    assert.equal(await charge(), 10000);
   });
 
   it('each waiver change is in the money change history, with who made it', async () => {

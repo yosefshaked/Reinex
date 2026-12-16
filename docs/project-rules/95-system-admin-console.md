@@ -44,11 +44,9 @@ The one exception is the public announcement endpoint (`api/announcement/`) whic
 3. In `navConfig.js`: set `status: 'live'` for the nav item
 4. In `AdminApp.jsx`: add import, add to `LIVE_ELEMENTS`, add `<Route path="<name>" element={...} />`
 
-Current example: `Admin Tools` lives at `/system-admin/admin-tools` and is backed by `api/system-admin-admin-tools/`.
+Current example: `Data Quality` lives at `/system-admin/data-quality`. (The `Admin Tools` page held one diagnostic, the HMO claim batch readiness, and was removed with the claim batches in stage 7 S7.)
 
-Admin Tools has read-only diagnostics, served by `GET` with `tool` in the query, for example `hmo_claim_readiness`. The only write job, the lesson closure re-sync, was removed with lesson closure (stage 7 S6), so the endpoint accepts `GET` only.
-
-A new write job uses `POST` with `tool` in the body and follows this pattern: preview then apply, one page per request (the console loops on `next_cursor`), shared plan/apply code with the product flow, and an audit row for every apply page that changes data.
+A console write job uses `POST` with `tool` in the body and follows this pattern: preview then apply, one page per request (the console loops on `next_cursor`), shared plan/apply code with the product flow, and an audit row for every apply page that changes data.
 
 If you only add to `LIVE_ELEMENTS` but forget the `<Route>`, navigation will hit the catch-all `path="*"` and redirect loop (triggers repeated `is_system_admin` checks visible as network spam).
 

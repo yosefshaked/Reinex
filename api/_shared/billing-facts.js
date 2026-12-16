@@ -165,6 +165,38 @@ export function summarizeAuthorizationUsage(facts, { authorizations = [], now = 
   })]));
 }
 
+/**
+ * The participants of one lesson whose live charge is blocked or has no price (the lesson dialog
+ * warns after a save). `facts` must hold the lesson's day.
+ */
+export function lessonBillingWarnings(facts, lessonInstanceId, { now = new Date() } = {}) {
+  const instanceId = normalizeString(lessonInstanceId);
+  return computeLiveCharges(facts, { now }).charges
+    .filter((charge) => charge.lesson_instance_id === instanceId && (charge.blocked || charge.missing_price))
+    .map((charge) => ({
+      participant_id: charge.lesson_participant_id,
+      student_id: charge.student_id,
+      client_profile_id: charge.client_profile_id,
+      billing_status: 'blocked',
+      billing_reason: charge.blocked || 'missing_service_price',
+    }));
+}
+
+/** lessonBillingWarnings for a saved lesson: reads the facts of its local day, organisation-wide. */
+export async function loadLessonBillingWarnings(client, orgId, lessonInstanceId, { now = new Date() } = {}) {
+  const { data: instance, error } = await client
+    .from('lesson_instances')
+    .select('datetime_start')
+    .eq('org_id', orgId)
+    .eq('id', normalizeString(lessonInstanceId))
+    .maybeSingle();
+  if (error) throw error;
+  if (!instance?.datetime_start) return [];
+  const day = localDateKey(instance.datetime_start);
+  const facts = await loadBillingFacts(client, orgId, { from: day, to: day });
+  return lessonBillingWarnings(facts, lessonInstanceId, { now });
+}
+
 // A charge waiver is only for an absence: a participant moved to any other status loses it.
 const WAIVABLE_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
 

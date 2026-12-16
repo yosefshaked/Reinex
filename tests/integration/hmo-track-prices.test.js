@@ -17,7 +17,7 @@ import { createClient } from '@supabase/supabase-js';
 
 import providersHandler from '../../api/settings-medical-providers/index.js';
 import authorizationsHandler from '../../api/hmo-authorizations/index.js';
-import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
+import { computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 import { resolveLessonCoverageDecision } from '../../api/_shared/hmo.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
@@ -181,16 +181,11 @@ describe('HMO track amounts by date (local stack)', () => {
     assert.deepEqual([ownJanuary.covered_customer_charge_amount, ownJanuary.covered_insurer_claim_amount], [2000, 15500]);
   });
 
-  it('the ledger charges a January lesson by the January amounts', async () => {
-    const ledger = new BillingLedgerService({ tenantClient: admin, orgId: seed.org.orgId });
-    await ledger.syncLessonParticipantCharge({
-      lessonParticipantId: seed.january.participant.id, actorUserId: seed.org.userId, reasonCode: 'attendance_resynced',
-    });
-    const { data } = await admin.from('ledger_transactions').select('direction, amount, student_id, hmo_provider_id')
-      .eq('org_id', seed.org.orgId).eq('lesson_participant_id', seed.january.participant.id);
-    const debit = (predicate) => data.filter((row) => row.direction === 'DEBIT' && predicate(row)).reduce((sum, row) => sum + row.amount, 0);
-    assert.equal(debit((row) => row.student_id), 3500);
-    assert.equal(debit((row) => row.hmo_provider_id), 15500);
+  it('the live charge of a January lesson takes the January amounts', async () => {
+    const facts = await loadBillingFacts(admin, seed.org.orgId, { clientProfileId: seed.follows.client_profile_id });
+    const { charges } = computeLiveCharges(facts);
+    const january = charges.find((charge) => charge.lesson_participant_id === seed.january.participant.id);
+    assert.deepEqual([january.amount, january.hmo_claim_amount], [3500, 15500]);
   });
 
   it('saving the same amounts again writes no version and lists nothing', async () => {

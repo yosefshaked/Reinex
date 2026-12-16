@@ -80,3 +80,9 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   latest per participant; `ledger_transactions.service_month` (first day of the month) is filled for
   HMO payments recorded against a batch; `hmo_providers.requires_authorization_reference` is added.
   The batch tables stay until their code is removed.
+- `0015_remove_claim_batches.sql` - the claim batches are removed: submitted batch items that 0014 did
+  not carry over become `insurance_submissions` (an active one is never replaced); the `claim_batch`
+  locks are deleted and the lock tables accept only `manual_compliance_lock`; corrections blocked by a
+  paid claim and their `blocked_by_paid_claim` column, and the claim dashboard tasks, are deleted;
+  `hmo_invoice_batch_items`, `hmo_invoice_batches` and `claim_batches` are dropped. Run it before
+  `setup-sql.js`, which re-creates the lesson RPCs without the `claim_batch` checks.

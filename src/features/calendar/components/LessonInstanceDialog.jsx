@@ -1188,12 +1188,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     ...(Array.isArray(instance?.locks?.instance) ? instance.locks.instance : []),
     ...(Array.isArray(instance?.locks?.participants) ? instance.locks.participants : []),
   ];
-  const paidClaimBatchIds = Array.isArray(instance?.paid_claim_batch_ids) ? instance.paid_claim_batch_ids : [];
-  const hardBlockedByPaidClaim = Boolean(
-    instance?.hard_blocked_by_paid_claim
-      || paidClaimBatchIds.length > 0
-      || lockRows.some((lock) => lock.lock_source_type === 'claim_batch' && lock.claim_batch_status === 'paid'),
-  );
 
   const canEdit = canManageAll && isOperationallyOpen;
   const canMarkAttendance = isOperationallyOpen;
@@ -1336,16 +1330,16 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   if (!instance || !displayInstance) return null;
 
-  const LOCK_SOURCE_LABELS = { claim_batch: 'אצוות תביעות', manual_compliance_lock: 'נעילת ציות ידנית' };
-  const isLessonLocked = Boolean(instance.is_locked || hardBlockedByPaidClaim);
-  const canOpenCorrection = canManageAll && !hardBlockedByPaidClaim && Boolean(instance.is_locked || instance.latest_correction);
+  const LOCK_SOURCE_LABELS = { manual_compliance_lock: 'נעילת ציות ידנית' };
+  const isLessonLocked = Boolean(instance.is_locked);
+  const canOpenCorrection = canManageAll && Boolean(instance.is_locked || instance.latest_correction);
   const isCancelled = isCancellationStatus(displayInstance.status);
   const headerStatusLabel = displayInstance.status === 'completed' ? 'הושלם' : isCancelled ? 'בוטל' : null;
   const lessonDate = displayInstance.datetime_start ? new Date(displayInstance.datetime_start) : null;
   const headerDateLabel = lessonDate && !Number.isNaN(lessonDate.getTime())
     ? new Intl.DateTimeFormat('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(lessonDate)
     : 'מועד לא ידוע';
-  const lockSourceLabels = [...new Set(lockRows.map((lock) => LOCK_SOURCE_LABELS[lock.lock_source_type] || 'נעילה פיננסית'))];
+  const lockSourceLabels = [...new Set(lockRows.map((lock) => LOCK_SOURCE_LABELS[lock.lock_source_type] || 'נעילה'))];
   const headerTabs = !isEditMode && !isCorrectionMode && canManageAll
     ? [{ value: 'lesson', label: 'משתתפים' }, { value: 'history', label: 'היסטוריה' }]
     : null;
@@ -1356,14 +1350,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   let headerNotice = null;
   if (!isEditMode && !isCorrectionMode) {
-    if (hardBlockedByPaidClaim) {
-      headerNotice = (
-        <div className="flex items-center gap-2.5 rounded-xl bg-red-50 px-3 py-2.5 text-[13px] text-red-800">
-          <Lock className="h-4 w-4 shrink-0" />
-          <span><b className="font-bold">השיעור חסום לתיקון בגלל תביעה ששולמה.</b> יש להעביר את האירוע לטיפול ידני.</span>
-        </div>
-      );
-    } else if (instance.is_locked) {
+    if (instance.is_locked) {
       headerNotice = (
         <div className="flex flex-wrap items-center gap-2.5 rounded-xl bg-red-50 px-3 py-2.5 text-[13px] text-red-800">
           <Lock className="h-4 w-4 shrink-0" />

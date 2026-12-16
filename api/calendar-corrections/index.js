@@ -14,7 +14,6 @@ import {
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { parseExpectedVersion, respondWithVersionConflict } from '../_shared/calendar-editing.js';
 import { buildInstanceCorrectionPreview } from '../_shared/calendar-corrections.js';
-import { createDashboardTask } from '../_shared/dashboard-tasks.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { ACTIVE_LESSON_INSTANCE_STATUSES, normalizeLessonInstanceStatus } from '../_shared/lesson-instance-status.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
@@ -46,52 +45,6 @@ function normalizeParticipantPatches(value) {
     : [];
 }
 
-async function createBlockedCorrectionArtifacts({ client, orgId, userId, preview, reasonCode, reasonText }) {
-  const { data: correction, error: correctionError } = await withOrgScope(client, 'calendar_instance_corrections', orgId)
-    .insert({
-      original_instance_id: preview.original_instance_id,
-      correction_mode: preview.correction_mode,
-      reason_code: reasonCode,
-      reason_text: reasonText,
-      status: 'blocked',
-      instance_patch: preview.instance_patch,
-      participant_patches: preview.participant_patches,
-      effective_state: preview.effective_state,
-      impact_snapshot: preview.impact_snapshot,
-      blocked_by_paid_claim: true,
-      created_by: userId,
-      updated_by: userId,
-      metadata: {
-        paid_claim_batch_ids: preview.paid_claim_batch_ids,
-      },
-    })
-    .select('*')
-    .single();
-
-  if (correctionError) {
-    throw correctionError;
-  }
-
-  const task = await createDashboardTask(client, {
-    orgId,
-    taskType: 'calendar_correction_paid_claim_block',
-    title: 'נדרשת בדיקה ידנית לתיקון שיעור חסום',
-    description: 'התיקון נחסם כי השיעור קשור לאצוות תביעה שסומנה כשולמה. נדרשת בדיקה ידנית לפני המשך טיפול.',
-    priority: 'high',
-    resourceType: 'lesson_instance',
-    resourceId: preview.original_instance_id,
-    actionPath: '/financials',
-    createdBy: userId,
-    metadata: {
-      correction_id: correction.id,
-      paid_claim_batch_ids: preview.paid_claim_batch_ids,
-      reason_code: reasonCode,
-    },
-  });
-
-  return { correction, task };
-}
-
 async function createAppliedCorrectionArtifacts({ client, orgId, billingService, userId, preview, reasonCode, reasonText }) {
   const { data: correction, error: correctionError } = await withOrgScope(client, 'calendar_instance_corrections', orgId)
     .insert({
@@ -104,7 +57,6 @@ async function createAppliedCorrectionArtifacts({ client, orgId, billingService,
       participant_patches: preview.participant_patches,
       effective_state: preview.effective_state,
       impact_snapshot: preview.impact_snapshot,
-      blocked_by_paid_claim: false,
       created_by: userId,
       updated_by: userId,
       metadata: {
@@ -222,7 +174,7 @@ export default async function calendarCorrections(context, req) {
   }
 
   const action = normalizeString(body?.action).toLowerCase();
-  if (!['preview', 'apply', 'register_blocked_attempt'].includes(action)) {
+  if (!['preview', 'apply'].includes(action)) {
     return respond(context, 400, { message: 'invalid_action' });
   }
 
@@ -284,73 +236,6 @@ export default async function calendarCorrections(context, req) {
     return respond(context, 200, preview);
   }
 
-  if (action === 'register_blocked_attempt') {
-    if (!preview.blocked_by_paid_claim) {
-      return respond(context, 409, { message: 'correction_not_blocked_by_paid_claim', preview });
-    }
-
-    try {
-      const task = await createDashboardTask(supabase, {
-        orgId,
-        taskType: 'calendar_correction_paid_claim_block',
-        title: 'נדרשת בדיקה ידנית לתיקון שיעור חסום',
-        description: 'ניסיון תיקון נחסם כי השיעור קשור לאצוות תביעה שסומנה כשולמה. נדרשת בדיקה ידנית.',
-        priority: 'high',
-        resourceType: 'lesson_instance',
-        resourceId: preview.original_instance_id,
-        actionPath: '/financials',
-        createdBy: userId,
-        metadata: {
-          paid_claim_batch_ids: preview.paid_claim_batch_ids,
-          source: 'blocked_attempt',
-        },
-      });
-
-      await logAuditEvent(supabase, {
-        orgId,
-        userId,
-        userEmail: authResult.data.user.email || '',
-        userRole: role,
-        actionType: 'locked_correction.blocked_attempt_task_created',
-        actionCategory: AUDIT_CATEGORIES.CALENDAR,
-        resourceType: 'lesson_instance',
-        resourceId: originalInstanceId,
-        details: {
-          dashboard_task_id: task?.id || null,
-          paid_claim_batch_ids: preview.paid_claim_batch_ids,
-        },
-      });
-
-      await logTenantAuditEvent(supabase, {
-        orgId,
-        actorUserId: userId,
-        eventType: 'calendar.instance.blocked_attempt_task_created',
-        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-        resourceType: 'lesson_instance',
-        resourceId: originalInstanceId,
-        details: {
-          dashboard_task_id: task?.id || null,
-          paid_claim_batch_ids: preview.paid_claim_batch_ids,
-        },
-      });
-
-      return respond(context, 201, {
-        message: 'blocked_attempt_task_created',
-        dashboard_task: task,
-        preview,
-      });
-    } catch (error) {
-      context.log?.error?.('calendar-corrections failed to register blocked attempt', {
-        message: error?.message,
-        originalInstanceId,
-      });
-      return respondTracked(context, 500, { message: 'failed_to_register_blocked_attempt' }, undefined, {
-        error,
-        metadata: { original_instance_id: originalInstanceId, action },
-      });
-    }
-  }
-
   if (expectedVersion !== null && preview.instance_version !== expectedVersion) {
     return respondWithVersionConflict(context, {
       resourceType: 'lesson_instance',
@@ -365,54 +250,6 @@ export default async function calendarCorrections(context, req) {
   }
 
   try {
-    if (preview.blocked_by_paid_claim) {
-      const { correction, task } = await createBlockedCorrectionArtifacts({
-        client: supabase,
-        orgId,
-        userId,
-        preview,
-        reasonCode,
-        reasonText,
-      });
-
-      await logAuditEvent(supabase, {
-        orgId,
-        userId,
-        userEmail: authResult.data.user.email || '',
-        userRole: role,
-        actionType: 'locked_correction.blocked_paid_claim',
-        actionCategory: AUDIT_CATEGORIES.CALENDAR,
-        resourceType: 'lesson_instance',
-        resourceId: originalInstanceId,
-        details: {
-          correction_id: correction.id,
-          dashboard_task_id: task?.id || null,
-          paid_claim_batch_ids: preview.paid_claim_batch_ids,
-        },
-      });
-
-      await logTenantAuditEvent(supabase, {
-        orgId,
-        actorUserId: userId,
-        eventType: 'calendar.instance.correction_blocked_paid_claim',
-        retentionCategory: TENANT_AUDIT_RETENTION.CRITICAL,
-        resourceType: 'lesson_instance',
-        resourceId: originalInstanceId,
-        details: {
-          correction_id: correction.id,
-          dashboard_task_id: task?.id || null,
-          paid_claim_batch_ids: preview.paid_claim_batch_ids,
-        },
-      });
-
-      return respond(context, 423, {
-        message: 'correction_blocked_paid_claim',
-        correction,
-        dashboard_task: task,
-        preview,
-      });
-    }
-
     const result = await createAppliedCorrectionArtifacts({
       client: supabase,
       orgId,

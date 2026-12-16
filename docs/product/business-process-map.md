@@ -95,7 +95,7 @@ The hiring pipeline (CV, interview) is out of scope.
 | ID | Scenario | Status |
 |---|---|---|
 | S5.1 | At month end, the office sees every HMO lesson of the month per provider and per student, checked against each student's approval. | ✅ `hmo-claiming` |
-| S5.2 | The office creates and submits a claim batch per provider. Lessons in a submitted batch are locked. | ✅ `hmo-claiming` |
+| S5.2 | The office marks the month's ready lessons as submitted, per provider, and records the provider's payment for the month. A submitted lesson keeps its slot in the approval and stays editable; a change after the submission is flagged. (The claim batches and their lesson locks were removed in stage 7.) | ✅ `hmo-claiming` |
 | S5.3 | Claims reach each HMO through its API. HMO sites don't accept uploaded files. Until API access is granted, the office enters claims on the HMO site by hand, using Reinex's per-provider list. | ❌ The API integration waits for access (**D8**). The per-provider list ✅ (S5.1) |
 | S5.4 | When an approval is about to run out (lessons used up or the date passing), the office is reminded to renew it. | 🟡 The expiry is tracked; no reminder |
 | S5.5 | Monthly instructor pay: each instructor's lessons and pay for the month, reviewed. (Approving and closing the month was retired by PD21 on 2026-11-26: pay stays live.) | ❌ See [payroll-prerequisites.md](../plans/payroll/payroll-prerequisites.md) and the pay rules in [payroll-scenarios.md](../plans/payroll/payroll-scenarios.md) (**D9**, #49) |

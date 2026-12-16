@@ -623,7 +623,7 @@ describe('lessonDialogModel: groupPreviewImpacts / getOpenActionTab / formatters
       { id: 2, type: 'billing_charge' },
       { id: 3, type: 'status_change' },
       { id: 4, type: 'billing_reversal' },
-      { id: 5, type: 'hmo_task_resolve' },
+      { id: 5, type: 'hmo_split_detail' },
       { id: 6, type: 'instructor_attendance_update' },
       { id: 7, type: 'instructor_earning_reversal' },
     ];

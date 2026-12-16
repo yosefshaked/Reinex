@@ -166,3 +166,16 @@ test('authorization usage: the slots the engine gives are used; scheduled lesson
   const fresh = { ...authorization, id: 'auth-2', service_id: 'svc-2' };
   assert.equal(summarizeAuthorizationUsage(usageFacts, { authorizations: [fresh], now: NOW }).get('auth-2').available_lessons_to_book, 4);
 });
+
+test('lesson warnings: a participant whose charge is blocked is named with its student and client', async () => {
+  const { lessonBillingWarnings } = await import('../api/_shared/billing-facts.js');
+  const blockedFacts = {
+    ...facts,
+    participants: [row('nov', '2026-11-10T08:00:00Z', { inPeriod: false }), row('jan', '2027-01-10T08:00:00Z')],
+    authorizations: [{ ...facts.authorizations[0], post_coverage_policy: 'manual_block' }],
+  };
+  assert.deepEqual(lessonBillingWarnings(blockedFacts, 'li-jan', { now: NOW }), [{
+    participant_id: 'jan', student_id: 'st-1', client_profile_id: 'cp-1', billing_status: 'blocked', billing_reason: 'post_coverage_manual_block',
+  }]);
+  assert.deepEqual(lessonBillingWarnings(facts, 'li-jan', { now: NOW }), [], 'priced after the quota: no warning');
+});

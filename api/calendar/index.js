@@ -4,10 +4,8 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import {
   fetchLessonMutationState,
-  isLockedState,
   parseExpectedVersion,
   resolveActorInstructorId,
-  respondWithLockedMutation,
   respondWithVersionConflict,
 } from '../_shared/calendar-editing.js';
 import { enrichInstancesWithCorrectionState } from '../_shared/calendar-corrections.js';
@@ -29,7 +27,7 @@ import {
 import { localDateKey, localDateRangeUtc, todayKey } from '../_shared/local-time.js';
 import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
-import BillingLedgerService from '../_shared/BillingLedgerService.js';
+import { loadLessonBillingWarnings } from '../_shared/billing-facts.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
 import {
@@ -434,8 +432,6 @@ export default async function (context, req) {
 
   const canManageAll = isAdminOrOffice(role);
 
-  const billingService = new BillingLedgerService({ tenantClient: supabase, orgId });
-
   if (method === 'GET') {
     return await handleGetInstances(context, req, { client: supabase, orgId }, userId, canManageAll);
   }
@@ -447,7 +443,6 @@ export default async function (context, req) {
       userEmail: authResult.data.user.email || '',
       role,
       canManageAll,
-      billingService,
     });
   }
 
@@ -458,7 +453,6 @@ export default async function (context, req) {
       userEmail: authResult.data.user.email || '',
       role,
       canManageAll,
-      billingService,
     });
   }
 
@@ -791,7 +785,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
 
 async function handleCreateInstance(context, body, dbContext, supabase, authContext) {
   const { client, orgId } = dbContext;
-  const { userId, userEmail, role, canManageAll: isAdmin, billingService } = authContext;
+  const { userId, userEmail, role, canManageAll: isAdmin } = authContext;
   // Validate required fields
   if (!body.datetime_start) {
     return respond(context, 400, { message: 'missing_datetime_start' });
@@ -1130,25 +1124,12 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
     });
   }
 
-  try {
-    await billingService.syncLessonInstanceCharges({
-      lessonInstanceId: instance.id,
-      actorUserId: userId,
-      reasonCode: 'lesson_updated',
-    });
-  } catch (syncError) {
-    context.log?.error?.('calendar/instances failed to sync financial artifacts after create', {
-      message: syncError?.message,
-      instanceId: instance?.id,
-    });
-  }
-
   return respond(context, 201, { id: instance.id, message: 'instance_created_successfully' });
 }
 
 async function handleUpdateInstance(context, req, body, dbContext, supabase, authContext) {
   const { client, orgId } = dbContext;
-  const { userId, userEmail, role, canManageAll, billingService } = authContext;
+  const { userId, userEmail, role, canManageAll } = authContext;
   const action = normalizeString(body.action).toLowerCase();
   const isPreviewUpdate = action === 'preview-update-instance';
   const respondTrackedCalendarError = ({ status = 500, message, error, metadata = {} }) => respondTrackedError(context, req, supabase, {
@@ -1189,12 +1170,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     return respond(context, 404, { message: 'instance_not_found' });
   }
 
-  if (isLockedState(mutationState)) {
-    return respondWithLockedMutation(context, {
-      instanceId: body.id,
-      instanceLocks: mutationState.instanceLocks,
-    });
-  }
 
   if (expectedVersion !== null && existingInstance.version !== expectedVersion) {
     return respondWithVersionConflict(context, {
@@ -1542,27 +1517,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         return respond(context, 404, { message: 'instance_not_found' });
       }
 
-      if (cancellationResult.outcome === 'locked') {
-        const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, orgId, {
-          instanceId: body.id,
-        });
-        if (refreshedError) {
-          context.log?.error?.('calendar/instances failed to refresh locked cancellation state', {
-            message: refreshedError.message,
-            instanceId: body.id,
-          });
-          return respondTrackedCalendarError({
-            message: 'failed_to_cancel_instance',
-            error: refreshedError,
-            metadata: { cancellation_outcome: cancellationResult.outcome },
-          });
-        }
-        return respondWithLockedMutation(context, {
-          instanceId: body.id,
-          instanceLocks: refreshedState.instanceLocks,
-        });
-      }
-
       if (cancellationResult.outcome !== 'cancelled') {
         context.log?.error?.('calendar/instances received unexpected cancellation outcome', {
           outcome: cancellationResult.outcome,
@@ -1627,27 +1581,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
 
       if (completionResult.outcome === 'not_found') {
         return respond(context, 404, { message: 'instance_not_found' });
-      }
-
-      if (completionResult.outcome === 'locked') {
-        const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, orgId, {
-          instanceId: body.id,
-        });
-        if (refreshedError) {
-          context.log?.error?.('calendar/instances failed to refresh locked completion state', {
-            message: refreshedError.message,
-            instanceId: body.id,
-          });
-          return respondTrackedCalendarError({
-            message: 'failed_to_complete_instance',
-            error: refreshedError,
-            metadata: { completion_outcome: completionResult.outcome },
-          });
-        }
-        return respondWithLockedMutation(context, {
-          instanceId: body.id,
-          instanceLocks: refreshedState.instanceLocks,
-        });
       }
 
       if (completionResult.outcome !== 'completed') {
@@ -1857,28 +1790,14 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     }
   }
 
+  // A blocked live charge is shown in the lesson dialog after the save (billing-facts.js).
   let billingWarnings = [];
   try {
-    const billingResult = await billingService.syncLessonInstanceCharges({
-      lessonInstanceId: body.id,
-      actorUserId: userId,
-      reasonCode: 'lesson_updated',
-    });
-    billingWarnings = (billingResult?.participantResults || [])
-      .filter((row) => row.status === 'blocked')
-      .map((row) => ({
-        participant_id: row.lessonParticipantId,
-        billing_status: 'blocked',
-        billing_reason: row.warnings?.[0] || 'blocked',
-      }));
-  } catch (syncError) {
-    context.log?.error?.('calendar/instances failed to sync financial artifacts after update', {
-      message: syncError?.message,
+    billingWarnings = await loadLessonBillingWarnings(client, orgId, body.id);
+  } catch (warningError) {
+    context.log?.warn?.('calendar/instances failed to read the billing warnings', {
+      message: warningError?.message,
       instanceId: body?.id,
-    });
-    return respondTrackedCalendarError({
-      message: 'failed_to_sync_financial_artifacts',
-      error: syncError,
     });
   }
 

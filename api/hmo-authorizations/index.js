@@ -14,7 +14,6 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
-import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import {
   HMO_AUTHORIZATION_STATUSES,
   HMO_POST_COVERAGE_POLICIES,
@@ -99,8 +98,6 @@ export default async function (context, req) {
   if (!role || !isAdminOrOffice(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }
-
-  const billingService = new BillingLedgerService({ tenantClient: supabase, orgId });
 
   if (method === 'GET') {
     try {
@@ -262,11 +259,6 @@ export default async function (context, req) {
         savedId = data.id;
       }
 
-      await billingService.resyncAuthorizationWindow({
-        hmoAuthorizationId: savedId,
-        actorUserId: userId,
-        reasonCode: method === 'POST' ? 'authorization_created' : 'authorization_updated',
-      });
       const [authorizationRow] = await loadHmoAuthorizations(supabase, { orgId, authorizationIds: [savedId] });
       return respond(context, method === 'POST' ? 201 : 200, { authorization: authorizationRow });
     }
@@ -293,11 +285,6 @@ export default async function (context, req) {
         return respond(context, 404, { message: 'authorization_not_found' });
       }
 
-      await billingService.resyncAuthorizationWindow({
-        hmoAuthorizationId: id,
-        actorUserId: userId,
-        reasonCode: 'authorization_cancelled',
-      });
       const [authorizationRow] = await loadHmoAuthorizations(supabase, { orgId, authorizationIds: [id] });
       return respond(context, 200, { authorization: authorizationRow, deleted: true });
     }

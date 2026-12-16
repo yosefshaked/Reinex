@@ -369,7 +369,6 @@ System Admin
 │   ├── Integration Health → /system-admin/integration-health
 │   └── Data Quality → /system-admin/data-quality
 └── Settings
-    ├── Admin Tools → /system-admin/admin-tools
     ├── Compliance → /system-admin/compliance
     ├── Future Ideas → /system-admin/future-ideas
     └── Billing → /system-admin/billing  [coming soon]
@@ -391,8 +390,8 @@ Lesson Cycle (per session)
   Calendar → lesson slot
   → mark attendance (משתתפים tab)
   → mark complete (סקירה tab)
-  → billing triggered automatically
-  → HMO claim queued if eligible (Financials → תביעות)
+  → the client's charge follows live (no billing row is written)
+  → an HMO lesson appears in its fund's month (Financials → גורמים מממנים) to be marked submitted
 
 Monthly Payroll
   Financials → שכר tab

@@ -98,24 +98,6 @@ export const PURGE_MANIFEST = [
   },
   {
     phase: 2, step: '2.3',
-    table: 'hmo_invoice_batch_items', pgName: 'hmo_invoice_batch_items',
-    schemaQuoted: 'public.hmo_invoice_batch_items',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
-  {
-    phase: 2, step: '2.4',
-    table: 'hmo_invoice_batches',    pgName: 'hmo_invoice_batches',
-    schemaQuoted: 'public.hmo_invoice_batches',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
-  {
-    phase: 2, step: '2.6',
-    table: 'claim_batches',          pgName: 'claim_batches',
-    schemaQuoted: 'public.claim_batches',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
-  {
-    phase: 2, step: '2.7',
     table: 'finance_corrections',    pgName: 'finance_corrections',
     schemaQuoted: 'public.finance_corrections',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
