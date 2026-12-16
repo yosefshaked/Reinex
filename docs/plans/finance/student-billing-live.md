@@ -224,7 +224,10 @@ Each subtask is one commit, and the tests run before the next one starts.
   - A submitted line can be marked "rejected by the fund", with an optional reason; who and when are kept. It leaves the expected amount and frees its slot in the authorization.
   - A rejected line then either is "submitted again" once the problem is fixed (a new submission; it counts as expected again), or is closed without a claim (it really should not have been submitted, or there was a fine). It stays in the history.
   - The client keeps paying what they paid before the rejection (the copay) unless the office chooses "full charge" (the regular price) on the line.
-  - No "no charge" on a rejected line (owner, 2026-12-16): the waiver stays for an absence or a cancellation only. A line submitted by mistake is handled in the calendar when the lesson did not take place (cancelling it shows the submitted line as an anomaly, which the office then voids or marks rejected); when it did take place, the mark is voided or the line goes through the rejection flow, and the client's charge follows the engine. The calendar is never changed to clear a charge.
+  - No "no charge" on a rejected line (owner, 2026-12-16): the waiver stays for an absence or a cancellation only, and the calendar is the source of truth.
+    - A lesson that took place and was submitted to the fund by mistake, when only the client should have been charged: the line goes through the rejection flow with "full charge" and is closed.
+    - A submitted lesson the client did not attend: the calendar records the absence; the submitted line then shows as an anomaly, which the office voids or marks rejected. The instructor's pay follows the absence as recorded (an excused absence pays nothing; an unexcused one pays by the pay rules).
+    - The calendar is never changed to clear a charge.
   - "Closing the month with a gap" records the amount and a reason, apart from the money received, changes no client charge, and stops the 60-day reminder for that month. It is offered only when no rejected line of the month is still open (neither submitted again nor closed), so it cannot be a shortcut around the rejections.
 
 ## Verification
