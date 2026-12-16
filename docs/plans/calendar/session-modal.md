@@ -340,3 +340,6 @@ This phase builds the approved v4 prototype into the real dialog.
 - The automatic-tester scenario `lesson-dialog-regressions.json` moves to v1.1.0: new selectors for tabs, ✓, the strip and pills, plus a history-tab check (P3).
 
 **Still to do:** owner smoke test in the local env, then the Phase 3 commit.
+
+## Future: the day view with many instructors (owner, 2026-12-16)
+- [ ] The calendar's day view must stay comfortable with more than 4 instructors. Today every instructor is a column, so with many instructors the columns become too narrow to read or click a lesson (seen on the tester database, where about 100 test instructors left 1 Dec unusable). Not scheduled yet; it needs a design first.
