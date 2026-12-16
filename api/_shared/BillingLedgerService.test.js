@@ -2,7 +2,6 @@
 /* eslint-env node */
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach } from 'node:test';
-import { addDays, localDateKey } from './local-time.js';
 
 import BillingLedgerService, {
   buildDesiredChargeDescriptors,
@@ -1113,285 +1112,144 @@ describe('BillingLedgerService.syncLessonParticipantCharge', () => {
     assert.ok(result.warnings.includes('lesson_participant_not_found'));
   });
 
-  it('student service-rate charge — creates one debit transaction', async () => {
-    const result = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
+  // Stage 7 S6: the client's side of a lesson is computed live and never written; only the fund's
+  // claim rows are kept in step, until the S7 pipeline replaces them.
+  const sync = (reasonCode = 'attendance_changed') => service.syncLessonParticipantCharge({
+    lessonParticipantId: 'part-1',
+    actorUserId: 'u1',
+    reasonCode,
+  });
+  const hmoRow = (overrides = {}) => ({
+    id: 'hmo-charge-1',
+    org_id: 'org-1',
+    ledger_account_id: 'acct-hmo',
+    direction: 'DEBIT',
+    transaction_type: 'DEBIT',
+    amount: 2000,
+    source_type: 'lesson_charge',
+    lesson_participant_id: 'part-1',
+    student_id: null,
+    client_profile_id: 'client-1',
+    hmo_provider_id: 'hmo-1',
+    hmo_authorization_id: 'auth-1',
+    service_id: 'svc-1',
+    rate_source: 'hmo_split',
+    reverses_transaction_id: null,
+    posted_at: '2025-01-01T00:00:00Z',
+    metadata: {},
+    ...overrides,
+  });
+
+  it('a private lesson writes nothing: the client side is computed live', async () => {
+    const result = await sync();
+    assert.equal(result.status, 'noop');
+    assert.equal((client._store.ledger_transactions || []).length, 0);
+  });
+
+  it('a direct client (no student) writes nothing either', async () => {
+    client._store.lesson_participants = [makeParticipant({ student_id: null })];
+    const result = await sync();
+    assert.equal(result.status, 'noop');
+    assert.equal((client._store.ledger_transactions || []).length, 0);
+  });
+
+  it('HMO split — only the fund claim row is written', async () => {
+    client._store.hmo_authorizations = [makeAuthorization()];
+    const result = await sync();
     assert.equal(result.status, 'debited');
     assert.equal(result.createdTransactionIds.length, 1);
-    assert.equal(result.reversedTransactionIds.length, 0);
-    const tx = client._store.ledger_transactions[0];
-    assert.equal(tx.direction, 'DEBIT');
-    assert.equal(tx.amount, 5000);
-    assert.equal(tx.source_type, 'lesson_charge');
-    assert.equal(tx.student_id, 'student-1');
-  });
-
-  it('is idempotent — same charge synced twice produces noop on second call', async () => {
-    await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
-    const result2 = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
-    assert.equal(result2.status, 'noop');
-    // Still only one transaction in the store
-    assert.equal(client._store.ledger_transactions.length, 1);
-  });
-
-  it('direct-client charge — no student_id creates client_profile debit', async () => {
-    client._store.lesson_participants = [makeParticipant({ student_id: null })];
-    const result = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'lesson_updated',
-    });
-    assert.equal(result.status, 'debited');
-    const tx = client._store.ledger_transactions[0];
-    assert.equal(tx.direction, 'DEBIT');
-    assert.equal(tx.client_profile_id, 'client-1');
-    assert.equal(tx.student_id, null);
-  });
-
-  it('HMO split — two debits created (student copay + HMO share)', async () => {
-    client._store.hmo_authorizations = [makeAuthorization()];
-    const result = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
-    assert.equal(result.status, 'debited');
-    assert.equal(result.createdTransactionIds.length, 2);
-    const txs = client._store.ledger_transactions;
-    const studentTx = txs.find((t) => t.student_id === 'student-1' && t.direction === 'DEBIT');
-    const hmoTx = txs.find((t) => t.hmo_provider_id === 'hmo-1');
-    assert.ok(studentTx, 'student debit missing');
-    assert.ok(hmoTx, 'HMO debit missing');
-    assert.equal(studentTx.amount, 3000); // 5000 - 2000
+    const [hmoTx] = client._store.ledger_transactions;
+    assert.equal(hmoTx.hmo_provider_id, 'hmo-1');
     assert.equal(hmoTx.amount, 2000);
-    assert.equal(studentTx.hmo_authorization_id, 'auth-1');
     assert.equal(hmoTx.hmo_authorization_id, 'auth-1');
-    assert.ok(hmoTx.ledger_account_id, 'HMO debit should reference a real ledger account');
     const hmoAccount = client._store.ledger_accounts.find((account) => account.id === hmoTx.ledger_account_id);
     assert.equal(hmoAccount?.account_type, 'hmo_provider');
     assert.equal(hmoAccount?.hmo_provider_id, 'hmo-1');
   });
 
-  it('HMO no-show uses private student rate by default and does not create HMO receivable', async () => {
+  it('is idempotent — the same fund row synced twice is a noop the second time', async () => {
+    client._store.hmo_authorizations = [makeAuthorization()];
+    await sync();
+    const second = await sync();
+    assert.equal(second.status, 'noop');
+    assert.equal(client._store.ledger_transactions.length, 1);
+  });
+
+  it('HMO no-show by default creates no fund receivable and no client row', async () => {
     client._store.SettingsHistory = [{
       org_id: 'org-1',
       employee_id: null,
       effective_date: '2000-01-01',
       key: 'billing_consumption_policy',
-      settings_value: {
-        attended: true,
-        no_show: true,
-        cancelled_student: false,
-        cancelled_clinic: false,
-      },
+      settings_value: { attended: true, no_show: true, cancelled_student: false, cancelled_clinic: false },
     }];
     client._store.hmo_authorizations = [makeAuthorization()];
     client._store.lesson_participants = [makeParticipant({ participant_status: 'no_show' })];
-
-    const result = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
-
-    assert.equal(result.status, 'debited');
-    assert.equal(result.createdTransactionIds.length, 1);
-    const tx = client._store.ledger_transactions[0];
-    assert.equal(tx.source_type, 'lesson_charge');
-    assert.equal(tx.direction, 'DEBIT');
-    assert.equal(tx.amount, 5000);
-    assert.equal(tx.student_id, 'student-1');
-    assert.equal(tx.hmo_provider_id, null);
-    assert.equal(tx.hmo_authorization_id, null);
-    assert.equal(tx.rate_source, 'service_rate');
+    const result = await sync();
+    assert.equal(result.status, 'noop');
+    assert.equal((client._store.ledger_transactions || []).length, 0);
   });
 
-  it('attendance reversal — original rows remain, reversing credits appended, no mutation', async () => {
-    // First sync
-    await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
-    const originalTxCount = client._store.ledger_transactions.length;
+  it('a fund row is reversed, never deleted, when the lesson stops being claimable', async () => {
+    client._store.hmo_authorizations = [makeAuthorization()];
+    await sync();
     const originalTxId = client._store.ledger_transactions[0].id;
-
-    // Cancel participant
     client._store.lesson_participants = [makeParticipant({ participant_status: 'cancelled_clinic' })];
 
-    const result = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
-
-    assert.equal(result.status, 'reversed_only', 'should be reversed_only for cancelled_clinic');
-    // Original transaction still exists (append-only)
-    const originalTx = client._store.ledger_transactions.find((t) => t.id === originalTxId);
-    assert.ok(originalTx, 'original transaction must not be deleted');
-    // A reversal credit was appended
-    assert.equal(client._store.ledger_transactions.length, originalTxCount + 1);
+    const result = await sync();
+    assert.equal(result.status, 'reversed_only');
+    assert.ok(client._store.ledger_transactions.find((t) => t.id === originalTxId), 'the original row stays');
     const reversal = client._store.ledger_transactions.find((t) => t.source_type === 'reversal');
-    assert.ok(reversal);
     assert.equal(reversal.direction, 'CREDIT');
     assert.equal(reversal.reverses_transaction_id, originalTxId);
   });
 
-  it('revert to scheduled — creates CREDIT reversal and NOT a second DEBIT', async () => {
-    // Mark attended → creates a DEBIT charge
-    await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
-    const originalTxId = client._store.ledger_transactions[0].id;
-
-    // Revert to scheduled
+  it('revert to scheduled reverses the fund row and adds no second DEBIT', async () => {
+    client._store.hmo_authorizations = [makeAuthorization()];
+    await sync();
     client._store.lesson_participants = [makeParticipant({ participant_status: 'scheduled' })];
+    const result = await sync();
+    assert.equal(result.status, 'reversed_only');
+    assert.equal(client._store.ledger_transactions.length, 2, 'the original and its reversal');
+  });
 
-    const result = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
+  it('a client-side row written before S6 is left as it is', async () => {
+    client._store.ledger_transactions = [hmoRow({
+      id: 'old-student-charge', ledger_account_id: 'acct-1', amount: 5000, student_id: 'student-1',
+      hmo_provider_id: null, hmo_authorization_id: null, rate_source: 'service_rate',
+    })];
+    client._store.lesson_participants = [makeParticipant({ participant_status: 'scheduled' })];
+    const result = await sync();
+    assert.equal(result.status, 'noop');
+    assert.equal(client._store.ledger_transactions.length, 1, 'no reversal of the old client row');
+  });
 
-    assert.equal(result.status, 'reversed_only', 'reverting to scheduled must only reverse, not add new charge');
-    assert.equal(client._store.ledger_transactions.length, 2, 'exactly 2 rows: original + reversal');
+  it('a legacy fund row with a null direction is still reversed by a CREDIT', async () => {
+    client._store.ledger_transactions = [hmoRow({ id: 'legacy-hmo', direction: null, transaction_type: 'DEBIT' })];
+    client._store.lesson_participants = [makeParticipant({ participant_status: 'scheduled' })];
+    const result = await sync();
+    assert.equal(result.status, 'reversed_only');
     const reversal = client._store.ledger_transactions.find((t) => t.source_type === 'reversal');
-    assert.ok(reversal, 'reversal row must exist');
-    assert.equal(reversal.direction, 'CREDIT', 'reversal must be CREDIT to cancel the DEBIT — not another DEBIT (x2 bug)');
-    assert.equal(reversal.reverses_transaction_id, originalTxId);
+    assert.equal(reversal.direction, 'CREDIT');
+    assert.equal(reversal.reverses_transaction_id, 'legacy-hmo');
   });
 
-  it('revert to scheduled with legacy null-direction row — still creates CREDIT reversal (x2 fix)', async () => {
-    // Simulate a legacy lesson_charge row that has direction=null but transaction_type='DEBIT'
-    // (created before the direction column was populated).
-    const legacyChargeId = 'legacy-charge-1';
-    client._store.ledger_accounts = [
-      { id: 'acct-1', org_id: 'org-1', account_type: 'student', student_id: 'student-1', client_profile_id: 'client-1', hmo_provider_id: null, is_active: true, metadata: {} },
-    ];
-    client._store.ledger_transactions = [
-      {
-        id: legacyChargeId,
-        org_id: 'org-1',
-        ledger_account_id: 'acct-1',
-        direction: null,           // ← legacy row: direction not set
-        transaction_type: 'DEBIT', // ← but transaction_type was always set
-        amount: 5000,
-        source_type: 'lesson_charge',
-        lesson_participant_id: 'part-1',
-        student_id: 'student-1',
-        client_profile_id: 'client-1',
-        hmo_provider_id: null,
-        hmo_authorization_id: null,
-        service_id: 'svc-1',
-        rate_source: 'service_rate',
-        reverses_transaction_id: null,
-        posted_at: '2025-01-01T00:00:00Z',
-        metadata: {},
-      },
-    ];
+  it('a malformed fund row with no direction and no transaction type throws', async () => {
+    client._store.ledger_transactions = [hmoRow({ id: 'malformed-hmo', direction: null, transaction_type: null })];
     client._store.lesson_participants = [makeParticipant({ participant_status: 'scheduled' })];
-
-    const result = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'attendance_changed',
-    });
-
-    assert.equal(result.status, 'reversed_only', 'must reverse the legacy charge');
-    const reversal = client._store.ledger_transactions.find((t) => t.source_type === 'reversal');
-    assert.ok(reversal, 'reversal row must exist');
-    assert.equal(reversal.direction, 'CREDIT', 'reversal must be CREDIT even when original direction was null');
-    assert.equal(reversal.reverses_transaction_id, legacyChargeId);
+    await assert.rejects(() => sync(), /invalid_reversal_target_missing_transaction_type/);
   });
 
-  it('revert to scheduled with malformed linked row missing direction and transaction_type — throws', async () => {
-    const malformedChargeId = 'malformed-charge-1';
-    client._store.ledger_accounts = [
-      { id: 'acct-1', org_id: 'org-1', account_type: 'student', student_id: 'student-1', client_profile_id: 'client-1', hmo_provider_id: null, is_active: true, metadata: {} },
-    ];
-    client._store.ledger_transactions = [
-      {
-        id: malformedChargeId,
-        org_id: 'org-1',
-        ledger_account_id: 'acct-1',
-        direction: null,
-        transaction_type: null,
-        amount: 5000,
-        source_type: 'lesson_charge',
-        lesson_participant_id: 'part-1',
-        student_id: 'student-1',
-        client_profile_id: 'client-1',
-        hmo_provider_id: null,
-        hmo_authorization_id: null,
-        service_id: 'svc-1',
-        rate_source: 'service_rate',
-        reverses_transaction_id: null,
-        posted_at: '2025-01-01T00:00:00Z',
-        metadata: {},
-      },
-    ];
-    client._store.lesson_participants = [makeParticipant({ participant_status: 'scheduled' })];
-
-    await assert.rejects(
-      () => service.syncLessonParticipantCharge({
-        lessonParticipantId: 'part-1',
-        actorUserId: 'u1',
-        reasonCode: 'attendance_changed',
-      }),
-      /invalid_reversal_target_missing_transaction_type/,
-    );
-  });
-
-  it('lesson repricing — changes rate → reverses old, creates new debit', async () => {
-    // Initial charge at 5000
-    await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'lesson_updated',
-    });
-
-    // Change service rate (a new price version in force on the lesson's date)
-    client._store.service_price_history = [makeServicePrice({ amount: 6000 })];
-
-    const result = await service.syncLessonParticipantCharge({
-      lessonParticipantId: 'part-1',
-      actorUserId: 'u1',
-      reasonCode: 'lesson_updated',
-    });
-
+  it('a changed fund amount reverses the old row and writes the new one', async () => {
+    client._store.hmo_authorizations = [makeAuthorization()];
+    await sync('lesson_updated');
+    client._store.hmo_authorizations = [makeAuthorization({ covered_insurer_claim_amount: 2500 })];
+    const result = await sync('lesson_updated');
     assert.equal(result.status, 'reversed_and_debited');
     const txs = client._store.ledger_transactions;
-    const reversal = txs.find((t) => t.source_type === 'reversal');
-    const newDebit = txs.find((t) => t.source_type === 'lesson_charge' && t.amount === 6000);
-    assert.ok(reversal, 'reversal must exist');
-    assert.ok(newDebit, 'new debit at updated rate must exist');
-    assert.equal(txs.length, 3); // original + reversal + new debit
-  });
-
-  it('charges the service price in force on the lesson date, not a later version', async () => {
-    const lessonDate = localDateKey(FIXED_DATE);
-    client._store.service_price_history = [
-      makeServicePrice({ id: 'price-old', amount: 5000 }),
-      makeServicePrice({ id: 'price-new', effective_date: addDays(lessonDate, 1), amount: 9000 }),
-    ];
-
-    await service.syncLessonParticipantCharge({ lessonParticipantId: 'part-1', actorUserId: 'u1', reasonCode: 'lesson_updated' });
-
-    const debits = client._store.ledger_transactions.filter((t) => t.source_type === 'lesson_charge');
-    assert.deepEqual(debits.map((t) => t.amount), [5000]);
+    assert.ok(txs.find((t) => t.source_type === 'reversal'));
+    assert.ok(txs.find((t) => t.source_type === 'lesson_charge' && t.amount === 2500));
+    assert.equal(txs.length, 3);
   });
 });
 
@@ -1400,7 +1258,7 @@ describe('BillingLedgerService.syncLessonParticipantCharge', () => {
 // ---------------------------------------------------------------------------
 
 describe('BillingLedgerService.syncLessonInstanceCharges', () => {
-  it('processes all participants in an instance', async () => {
+  it('processes all participants in an instance and writes no client rows', async () => {
     const client = createMockClient({
       students: [
         makeStudent(),
@@ -1429,7 +1287,7 @@ describe('BillingLedgerService.syncLessonInstanceCharges', () => {
     });
 
     assert.equal(result.participantResults.length, 2);
-    assert.equal(result.createdTransactionCount, 2);
+    assert.equal(result.createdTransactionCount, 0);
   });
 });
 

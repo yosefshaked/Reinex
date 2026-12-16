@@ -111,6 +111,42 @@ export function computeLiveCharges(facts, { now = new Date() } = {}) {
   return { charges, months: summarizeChargesByMonth(charges) };
 }
 
+/**
+ * One participant's live charge now and after a change that has not been saved: a new participant
+ * status, its waiver after the save and the lesson's status. The lesson dialog previews a change
+ * with it, so the preview is the charge the wallet will show, not a difference against ledger rows.
+ * `before` and `after` are resolveParticipantCharge results, or null when the participant is not in
+ * the facts.
+ */
+export function projectParticipantCharge(facts, participantId, {
+  participantStatus,
+  chargeWaivedAt = null,
+  instanceStatus = null,
+} = {}, { now = new Date() } = {}) {
+  const id = normalizeString(participantId);
+  const find = (charges) => charges.find((charge) => charge.lesson_participant_id === id) || null;
+  const before = find(computeLiveCharges(facts, { now }).charges);
+  const target = (facts?.participants || []).find((row) => row.id === id);
+  if (!target) return { before, after: null };
+  const projected = {
+    ...facts,
+    participants: facts.participants.map((row) => {
+      if (row.id === id) {
+        return {
+          ...row,
+          participant_status: participantStatus || row.participant_status,
+          charge_waived_at: chargeWaivedAt || null,
+          instance_status: instanceStatus || row.instance_status,
+        };
+      }
+      return row.lesson_instance_id === target.lesson_instance_id && instanceStatus
+        ? { ...row, instance_status: instanceStatus }
+        : row;
+    }),
+  };
+  return { before, after: find(computeLiveCharges(projected, { now }).charges) };
+}
+
 const PAYMENT_SOURCE_TYPES = new Set(['manual_payment']);
 
 /**

@@ -43,7 +43,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
   create reversals,
   create HMO invoice batches,
   compute balances and billing snapshots.
-- `fetchClientWallet` and `fetchClientsOverview` (the wallet screens), `buildBillingDecision`, `buildDirectClientBillingDecision`, `reconcileStudentBilling` in [`../../api/_shared/student-billing.js`](../../api/_shared/student-billing.js): the first two read the live engine; the last three are the ledger writes that S6 removes.
+- `fetchClientWallet` and `fetchClientsOverview` (the wallet screens), `buildBillingDecision`, `buildDirectClientBillingDecision`, `reconcileStudentBilling` in [`../../api/_shared/student-billing.js`](../../api/_shared/student-billing.js): the first two read the live engine; the last three no longer write anything, and only the lesson dialog's and the correction's previews still read the first two for the HMO split, the post-coverage price and the "needs attention" block, until they move to the live charge.
 - Finance policy helpers in [`../../api/_shared/employee-finance.js`](../../api/_shared/employee-finance.js)
 - HMO authorization loaders in [`../../api/_shared/hmo.js`](../../api/_shared/hmo.js)
 - Lesson-entitlement helpers in [`../../api/_shared/commitment-behavior.js`](../../api/_shared/commitment-behavior.js) — shared bucket semantics for `consumed`, `reserved`, and `available_to_book`
@@ -74,6 +74,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - `commitments` are removed from the active billing model. Do not add new code that reads or writes commitment balances or commitment-linked lesson billing.
 - `ledger_transactions` are immutable. Fixes must be expressed as reversing rows plus replacement rows, never `UPDATE` or `DELETE`.
 - Calendar, attendance, HMO authorization, and manual billing endpoints must stay thin. They orchestrate domain changes and then call `BillingLedgerService`; they do not contain billing math or direct ledger SQL.
+- A client's lesson charge is never written (stage 7 S6): the wallet and the lesson dialog's charge line compute it live (`computeLiveCharges`; the dialog uses `projectParticipantCharge(facts, participantId, change)` in [`../../api/_shared/billing-facts.js`](../../api/_shared/billing-facts.js) for the charge before and after an unsaved change). `BillingLedgerService.syncLessonParticipantCharge(...)` writes and reverses only the fund's claim rows on `hmo_provider` accounts, which the claim batches point to until S7; client-side `lesson_charge` rows written before S6 are left as they are, and the wallet does not read them.
 - Calendar-generated `lesson_charge` rows must not be manually reversed through generic ledger reversal UI/API. Change the calendar lesson/participant status instead so `BillingLedgerService.syncLessonParticipantCharge(...)` can append the correct reversal and avoid a later calendar sync recreating the same charge.
 - Student billing uses a `student` ledger account. One-time customers use a `client_profile` ledger account. HMO receivables use an `hmo_provider` ledger account.
 - `ledger_accounts` must hold first-class HMO provider accounts (`account_type = 'hmo_provider'`, `hmo_provider_id = provider id`). Do not represent HMO receivables as ledger rows with `ledger_account_id = null`.

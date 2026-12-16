@@ -182,17 +182,17 @@ async function syncParticipant(client, reasonCode) {
   });
 }
 
+// Stage 7 S6: the client's side of a lesson is computed live (tests/billing-calculation.test.js,
+// tests/billing-facts.test.js) and never written. The calendar sync keeps only the fund's claim rows,
+// which the HMO claim batches need until S7.
 describe('finance/calendar self-seeded workflows', () => {
-  it('created template instance -> no-show -> private student charge, no HMO claim', async () => {
+  it('a no-show charged privately writes no ledger row', async () => {
     const client = makeWorkflowClient();
 
     setParticipantStatus(client, 'no_show');
     const result = await syncParticipant(client, 'attendance_marked_no_show');
-    assert.equal(result.status, 'debited');
-
-    assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 9500);
-    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 0);
-    assert.equal(activeLessonCharges(client).length, 1);
+    assert.equal(result.status, 'noop');
+    assert.equal(activeLessonCharges(client).length, 0);
 
     const audit = auditFinanceCalendarInvariants({
       participants: client._store.lesson_participants,
@@ -201,18 +201,18 @@ describe('finance/calendar self-seeded workflows', () => {
     assert.deepEqual(audit.findings, []);
   });
 
-  it('calendar restore workflow reverses the no-show charge instead of charging again', async () => {
+  it('an attended HMO lesson writes only the fund claim, and a restore reverses it', async () => {
     const client = makeWorkflowClient();
 
-    setParticipantStatus(client, 'no_show');
-    await syncParticipant(client, 'attendance_marked_no_show');
+    setParticipantStatus(client, 'attended');
+    await syncParticipant(client, 'attendance_marked_attended');
+    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 5000);
+    assert.equal(sumActiveCharges(client, (row) => !row.hmo_provider_id), 0);
+
     setParticipantStatus(client, 'scheduled');
     const restoreResult = await syncParticipant(client, 'attendance_restored_scheduled');
-
     assert.equal(restoreResult.status, 'reversed_only');
     assert.equal(activeLessonCharges(client).length, 0);
-    assert.equal(client._store.ledger_transactions.filter((row) => row.source_type === 'lesson_charge').length, 1);
-    assert.equal(client._store.ledger_transactions.filter((row) => row.source_type === 'reversal').length, 1);
 
     const audit = auditFinanceCalendarInvariants({
       participants: client._store.lesson_participants,
@@ -221,56 +221,7 @@ describe('finance/calendar self-seeded workflows', () => {
     assert.deepEqual(audit.findings, []);
   });
 
-  it('a policy change applies from its effective date: a later version leaves the lesson as charged, an earlier one re-prices it', async () => {
-    const client = makeWorkflowClient({
-      settings: [{
-        key: 'hmo_non_attendance_billing_policy',
-        settings_value: JSON.stringify('copay_only'),
-      }],
-    });
-
-    setParticipantStatus(client, 'no_show');
-    await syncParticipant(client, 'attendance_marked_no_show');
-    // copay_only: the copay, and nothing claimed from the fund.
-    assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 4500);
-    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 0);
-
-    // A version from the day after the lesson: the lesson keeps the policy of its own date.
-    client._store.SettingsHistory.push({
-      id: 'hmo-policy-after-lesson',
-      org_id: ORG_ID,
-      employee_id: null,
-      key: 'hmo_non_attendance_billing_policy',
-      effective_date: '2026-04-27',
-      settings_value: JSON.stringify('student_private_rate'),
-    });
-    await syncParticipant(client, 'attendance_resynced');
-    assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 4500);
-    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 0);
-
-    // A version from the lesson's own date: the lesson is charged by it the next time it is synced.
-    client._store.SettingsHistory.push({
-      id: 'hmo-policy-on-lesson-date',
-      org_id: ORG_ID,
-      employee_id: null,
-      key: 'hmo_non_attendance_billing_policy',
-      effective_date: '2026-04-26',
-      settings_value: JSON.stringify('student_private_rate'),
-    });
-    await syncParticipant(client, 'attendance_resynced');
-    assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID), 9500);
-    assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 0);
-    assert.equal(activeLessonCharges(client).length, 1);
-
-    const audit = auditFinanceCalendarInvariants({
-      participants: client._store.lesson_participants,
-      ledgerTransactions: client._store.ledger_transactions,
-      hmoNonAttendanceBillingPolicy: 'student_private_rate',
-    });
-    assert.deepEqual(audit.findings, []);
-  });
-
-  it('a manual student payment is recorded beside the attended HMO split', async () => {
+  it('a manual student payment is recorded beside the fund claim, with no client charge row', async () => {
     const client = makeWorkflowClient();
 
     setParticipantStatus(client, 'attended');
@@ -287,7 +238,7 @@ describe('finance/calendar self-seeded workflows', () => {
       notes: 'receipt 123456',
     });
 
-    assert.equal(sumActiveCharges(client, (row) => row.student_id === STUDENT_ID && !row.hmo_provider_id), 4500);
+    assert.equal(sumActiveCharges(client, (row) => !row.hmo_provider_id), 0);
     assert.equal(sumActiveCharges(client, (row) => row.hmo_provider_id === 'hmo-1'), 5000);
     const payments = client._store.ledger_transactions.filter((row) => row.source_type === 'manual_payment');
     assert.equal(payments.length, 1);

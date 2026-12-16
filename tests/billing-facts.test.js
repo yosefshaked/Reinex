@@ -81,3 +81,28 @@ test('money rows: a payment adds, a reversal cancels its row, any other row is a
   assert.equal(wallets.get('cp-1').unmarked_amount, 15000);
   assert.equal(wallets.get('cp-2').balance, 7000);
 });
+
+test('projectParticipantCharge: the charge now and after an unsaved change, by the live engine', async () => {
+  const { projectParticipantCharge } = await import('../api/_shared/billing-facts.js');
+
+  // A waived absence is not charged, whatever the policy says about absences.
+  const waived = projectParticipantCharge(facts, 'jan', {
+    participantStatus: 'no_show',
+    chargeWaivedAt: '2027-06-01T12:00:00Z',
+  }, { now: NOW });
+  assert.equal(waived.before.counted, true);
+  assert.equal(waived.before.amount, 18000);
+  assert.equal(waived.after.counted, false);
+  assert.equal(waived.after.amount, 0);
+
+  // Back to scheduled on a past lesson: still charged, as an unmarked lesson.
+  const restored = projectParticipantCharge(facts, 'jan', { participantStatus: 'scheduled', instanceStatus: 'scheduled' }, { now: NOW });
+  assert.equal(restored.after.counted, true);
+  assert.equal(restored.after.unmarked, true);
+  assert.equal(restored.after.amount, 18000);
+
+  // The facts are not changed by a projection.
+  assert.equal(facts.participants.find((row) => row.id === 'jan').participant_status, 'attended');
+
+  assert.deepEqual(projectParticipantCharge(facts, 'missing', { participantStatus: 'attended' }, { now: NOW }), { before: null, after: null });
+});

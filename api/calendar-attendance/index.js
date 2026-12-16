@@ -34,6 +34,7 @@ import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-a
 import { AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 import { createDashboardTask } from '../_shared/dashboard-tasks.js';
 import { listDashboardTasks, resolveDashboardTask } from '../_shared/dashboard-tasks.js';
+import { loadBillingFacts, projectParticipantCharge } from '../_shared/billing-facts.js';
 import { mergeParticipantWorkflowMetadata } from '../_shared/calendar-workflow.js';
 import {
   normalizeWorkflowDecision,
@@ -103,78 +104,23 @@ function getBillingPreviewBlockMessage(billingReason) {
   }
 }
 
-function buildParticipantWorkflowDecisionState(
-  participantStatus,
-  requestedInstructorCompensationDecision,
-  { studentBillingApplies = null } = {},
-) {
-  if (participantStatus === 'scheduled') {
-    return {
-      student_billing: {
-        reason: 'restored_to_scheduled',
-      },
-      instructor_compensation: {
-        reason: 'restored_to_scheduled',
-      },
-      hmo_claim: {
-        reason: 'restored_to_scheduled',
-      },
-    };
-  }
-
-  const normalizedStudentBillingApplies = typeof studentBillingApplies === 'boolean'
-    ? studentBillingApplies
-    : null;
-
-  return {
-    student_billing: {
-      decision: normalizedStudentBillingApplies === false ? 'not_applicable' : 'pending',
-      reason: participantStatus,
-    },
-    instructor_compensation: {
-      // Only a person's choice in the absence form is stored; otherwise the earnings policy in force
-      // on the lesson's date decides when pay is read.
-      decision: resolveExplicitInstructorCompensationDecision(
-        participantStatus,
-        requestedInstructorCompensationDecision,
-      ),
-      reason: participantStatus,
-    },
-    hmo_claim: {
-      decision: participantStatus === 'attended' ? 'pending' : 'not_required',
-      reason: participantStatus,
-    },
-  };
-}
-
+/**
+ * The workflow metadata a status save writes: only the instructor-pay choice a person made for an
+ * absence (pay reads it). Billing and the HMO claim are computed live since stage 7 S6, so no
+ * decision about them is stored.
+ */
 function buildParticipantWorkflowPatch(
   participantStatus,
   requestedInstructorCompensationDecision,
   userId,
   decidedAt,
-  options = {},
 ) {
-  const decisionState = buildParticipantWorkflowDecisionState(
-    participantStatus,
-    requestedInstructorCompensationDecision,
-    options,
-  );
   return {
-    student_billing: {
-      ...decisionState.student_billing,
-      decision: normalizeWorkflowDecision(decisionState.student_billing?.decision, 'unknown'),
-      decided_at: decidedAt,
-      decided_by: userId,
-    },
     instructor_compensation: {
-      ...decisionState.instructor_compensation,
-      decision: normalizeWorkflowDecision(decisionState.instructor_compensation?.decision, 'unknown'),
-      decided_at: decidedAt,
-      decided_by: userId,
-    },
-    hmo_claim: {
-      ...decisionState.hmo_claim,
-      decision: normalizeWorkflowDecision(decisionState.hmo_claim?.decision, 'unknown'),
+      decision: participantStatus === 'scheduled'
+        ? 'unknown'
+        : resolveExplicitInstructorCompensationDecision(participantStatus, requestedInstructorCompensationDecision),
+      reason: participantStatus === 'scheduled' ? 'restored_to_scheduled' : participantStatus,
       decided_at: decidedAt,
       decided_by: userId,
     },
@@ -223,7 +169,6 @@ function projectParticipantsForStatusChange(
   participantId,
   targetStatus,
   requestedInstructorCompensationDecision,
-  statusRequirements = null,
   excuseField = undefined,
 ) {
   const resolvedParticipants = Array.isArray(participants) ? participants : [];
@@ -240,9 +185,6 @@ function projectParticipantsForStatusChange(
       requestedInstructorCompensationDecision,
       null,
       null,
-      {
-        studentBillingApplies: statusRequirements?.student_billing_applies,
-      },
     );
     return {
       ...row,
@@ -494,11 +436,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     return null;
   }
 
-  const statusRequirements = resolvedTargetStatus === 'attended' || resolvedTargetStatus === 'scheduled'
-    ? null
-    : await getAttendanceStatusRequirements(client, orgId, resolvedTargetStatus, instance.datetime_start);
-
-  const [{ data: instanceDetail, error: instanceDetailError }, { data: allParticipants, error: participantsError }, { data: participantLedgerRows, error: ledgerError }, dashboardTasks] = await Promise.all([
+  const [{ data: instanceDetail, error: instanceDetailError }, { data: allParticipants, error: participantsError }, dashboardTasks] = await Promise.all([
     withOrgScope(client, 'lesson_instances', orgId)
       .select('id, instructor_employee_id, service_id, duration_minutes, status, datetime_start')
       .eq('id', body.instance_id)
@@ -506,10 +444,6 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     withOrgScope(client, 'lesson_participants', orgId)
       .select('id, student_id, client_profile_id, participant_status, lesson_instance_id, metadata, charge_waived_at')
       .eq('lesson_instance_id', body.instance_id),
-    withOrgScope(client, 'ledger_transactions', orgId)
-      .select('id, student_id, client_profile_id, hmo_provider_id, direction, amount, lesson_participant_id, reverses_transaction_id, source_type, metadata')
-      .eq('lesson_participant_id', body.participant_id)
-      .in('source_type', ['lesson_charge', 'reversal']),
     listDashboardTasks(client, {
       orgId,
       status: 'open',
@@ -520,7 +454,6 @@ async function buildParticipantStatusPreview(client, orgId, body, {
 
   if (instanceDetailError) throw instanceDetailError;
   if (participantsError) throw participantsError;
-  if (ledgerError && ledgerError.code !== '42P01') throw ledgerError;
   if (!instanceDetail) return null;
 
   const currentParticipants = allParticipants || [];
@@ -534,7 +467,6 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     body.participant_id,
     resolvedTargetStatus,
     requestedInstructorCompensationDecision,
-    statusRequirements,
     readExcuseField(body),
   );
 
@@ -544,7 +476,6 @@ async function buildParticipantStatusPreview(client, orgId, body, {
   const targetParticipantAfter = projectedParticipants.find((row) => row.id === body.participant_id) || targetParticipantBefore;
   const normalizedParticipantStudentId = normalizeNullableId(participant?.student_id);
   const normalizedParticipantClientProfileId = normalizeNullableId(participant?.client_profile_id);
-  let billingArtifactRows = Array.isArray(participantLedgerRows) ? [...participantLedgerRows] : [];
 
   const lessonDateKey = localDateKey(instanceDetail.datetime_start || Date.now());
   const policiesPromise = loadFinancePolicies(client, orgId, { asOf: lessonDateKey });
@@ -555,7 +486,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
       .maybeSingle(),
     normalizedParticipantStudentId
       ? withOrgScope(client, 'students', orgId)
-        .select('id, client_profile:client_profiles(first_name, middle_name, last_name)')
+        .select('id, client_profile_id, client_profile:client_profiles(first_name, middle_name, last_name)')
         .eq('id', normalizedParticipantStudentId)
         .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
@@ -627,11 +558,21 @@ async function buildParticipantStatusPreview(client, orgId, body, {
   const projectedLessonMinutes = otherLessonMinutes + (projectedPay.counted ? projectedPay.duration_minutes : 0);
 
   const openHmoTask = (dashboardTasks || []).find((task) => task.task_type === 'hmo_claim_submission' && task.status === 'open') || null;
-  const ledgerAmount = coerceAgorot((billingArtifactRows || []).reduce((sum, row) => {
-    if (row.direction === 'DEBIT') return sum + coerceAgorot(row.amount);
-    if (row.direction === 'CREDIT') return sum - coerceAgorot(row.amount);
-    return sum;
-  }, 0));
+  // The client's charge for this lesson now and after the change, by the live engine the wallet uses.
+  const chargeClientProfileId = normalizedParticipantClientProfileId || normalizeNullableId(studentRow?.client_profile_id);
+  const liveCharge = chargeClientProfileId
+    ? projectParticipantCharge(
+      await loadBillingFacts(client, orgId, { clientProfileId: chargeClientProfileId }),
+      participant.id,
+      {
+        participantStatus: resolvedTargetStatus,
+        chargeWaivedAt: targetParticipantAfter?.charge_waived_at || null,
+        instanceStatus: projectedInstanceStatus,
+      },
+      { now },
+    )
+    : { before: null, after: null };
+  const currentChargeAmount = liveCharge.before?.counted ? coerceAgorot(liveCharge.before.amount) : 0;
   const projectedCoverageDecision = targetParticipantAfter?.student_id
     ? await resolveLessonCoverageDecision(client, {
       orgId,
@@ -662,7 +603,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
         service: serviceRow || null,
         policies,
       });
-  const projectedChargeAmount = coerceAgorot(projectedBillingDecision?.chargeAmount);
+  const projectedChargeAmount = liveCharge.after?.counted ? coerceAgorot(liveCharge.after.amount) : 0;
   const projectedHasHmoSplit = projectedBillingDecision?.usageType === 'hmo_split';
   const projectedHmoProvider = projectedCoverageDecision?.authorization?.provider || null;
   const projectedHmoTrack = projectedCoverageDecision?.authorization?.provider_track || null;
@@ -713,24 +654,24 @@ async function buildParticipantStatusPreview(client, orgId, body, {
       message: `סטטוס השיעור ישתנה מ-${instance.status} ל-${projectedInstanceStatus}.`,
     });
   }
-  if (ledgerAmount > 0 && projectedChargeAmount <= 0) {
+  if (currentChargeAmount > 0 && projectedChargeAmount <= 0) {
     impacts.push({
       type: 'billing_reversal',
-      amount: ledgerAmount,
-      message: `₪${fmtILS(ledgerAmount)} יוחזרו ליתרה של ${studentName}.`,
+      amount: currentChargeAmount,
+      message: `₪${fmtILS(currentChargeAmount)} יוחזרו ליתרה של ${studentName}.`,
     });
-  } else if (ledgerAmount <= 0 && projectedChargeAmount > 0) {
+  } else if (currentChargeAmount <= 0 && projectedChargeAmount > 0) {
     impacts.push({
       type: 'billing_charge',
       amount: projectedChargeAmount,
       message: `₪${fmtILS(projectedChargeAmount)} יחויבו ליתרה של ${studentName}.`,
     });
-  } else if (ledgerAmount > 0 && projectedChargeAmount > 0 && ledgerAmount !== projectedChargeAmount) {
+  } else if (currentChargeAmount > 0 && projectedChargeAmount > 0 && currentChargeAmount !== projectedChargeAmount) {
     impacts.push({
       type: 'billing_update',
-      amount_before: ledgerAmount,
+      amount_before: currentChargeAmount,
       amount_after: projectedChargeAmount,
-      message: `החיוב של ${studentName} יעודכן מ-₪${fmtILS(ledgerAmount)} ל-₪${fmtILS(projectedChargeAmount)}.`,
+      message: `החיוב של ${studentName} יעודכן מ-₪${fmtILS(currentChargeAmount)} ל-₪${fmtILS(projectedChargeAmount)}.`,
     });
   }
   if (projectedHasHmoSplit) {
@@ -807,10 +748,10 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     lesson_status_after: projectedInstanceStatus,
     impacts,
     projected: {
-      billing_amount_before: ledgerAmount,
+      billing_amount_before: currentChargeAmount,
       billing_amount_after: projectedChargeAmount,
-      billing_amount_reversed: ledgerAmount > 0 && projectedChargeAmount <= 0 ? ledgerAmount : 0,
-      billing_amount_added: ledgerAmount <= 0 && projectedChargeAmount > 0 ? projectedChargeAmount : 0,
+      billing_amount_reversed: currentChargeAmount > 0 && projectedChargeAmount <= 0 ? currentChargeAmount : 0,
+      billing_amount_added: currentChargeAmount <= 0 && projectedChargeAmount > 0 ? projectedChargeAmount : 0,
       hmo_split_applied: projectedHasHmoSplit,
       coverage_status: projectedCoverageDecision?.status || null,
       coverage_reason: projectedCoverageDecision?.reason || null,
@@ -1021,7 +962,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
   const participantUpdate = {};
   let transitionAuditPreview = null;
   let requestedInstructorCompensationDecision = 'unknown';
-  let statusRequirements = null;
   // The waiver ("ביטול גבייה") is one fact on the participant (charge_waived_*, migration 0012).
   // true sets it, false clears it, and a request without the field leaves it as it is.
   const excuseField = readExcuseField(body);
@@ -1075,11 +1015,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
       body.instructor_compensation_decision ?? body.instructorCompensationDecision,
       'unknown',
     );
-
-    // No choice in the request means the earnings policy in force on the lesson's date decides.
-    if (participantStatus !== 'scheduled' && participantStatus !== 'attended') {
-      statusRequirements = await getAttendanceStatusRequirements(client, orgId, participantStatus, instance.datetime_start);
-    }
 
     if (participantStatus === 'scheduled') {
       try {
@@ -1135,9 +1070,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
       requestedInstructorCompensationDecision,
       userId,
       new Date().toISOString(),
-      {
-        studentBillingApplies: statusRequirements?.student_billing_applies,
-      },
     );
     const metadataBase = participantUpdate.metadata && typeof participantUpdate.metadata === 'object'
       ? participantUpdate.metadata
@@ -1145,12 +1077,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
     participantUpdate.metadata = mergeParticipantWorkflowMetadata(metadataBase, workflowPatch);
 
     if (requestedGraceExcuse) {
-      participantUpdate.metadata = mergeParticipantWorkflowMetadata(participantUpdate.metadata, {
-        student_billing: {
-          decision: 'not_applicable',
-          reason: 'grace_excused',
-        },
-      });
       participantUpdate.charge_waived_at = new Date().toISOString();
       participantUpdate.charge_waiver_reason = graceReason || null;
       participantUpdate.charge_waived_by = userId || null;

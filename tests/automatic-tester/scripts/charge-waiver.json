@@ -286,15 +286,11 @@
         {
           "id": "assert-no-charge",
           "action": "apiCall",
-          "description": "A waived no-show leaves no charge for the student",
+          "description": "A waived no-show leaves the wallet at zero",
           "method": "GET",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/ledger_transactions?lesson_participant_id=eq.{{WAIVER_PARTICIPANT_ID}}&student_id=not.is.null&select=id,direction,amount&order=created_at",
-          "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}",
-            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
-          },
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=wallet&student_id={{WAIVER_STUDENT_UUID}}",
           "expectedFields": {
-            "length": 0
+            "wallet.balance": 0
           }
         },
         {
@@ -328,17 +324,11 @@
         {
           "id": "assert-charged",
           "action": "apiCall",
-          "description": "The no-show is charged the service price",
+          "description": "The no-show is charged the service price in the wallet",
           "method": "GET",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/ledger_transactions?lesson_participant_id=eq.{{WAIVER_PARTICIPANT_ID}}&student_id=not.is.null&select=id,direction,amount&order=created_at",
-          "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}",
-            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
-          },
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=wallet&student_id={{WAIVER_STUDENT_UUID}}",
           "expectedFields": {
-            "length": 1,
-            "0.direction": "DEBIT",
-            "0.amount": 10000
+            "wallet.balance": -10000
           }
         },
         {
@@ -358,16 +348,11 @@
         {
           "id": "assert-charge-reversed",
           "action": "apiCall",
-          "description": "The charge is reversed by one credit",
+          "description": "Waived again: the wallet is back to zero",
           "method": "GET",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/ledger_transactions?lesson_participant_id=eq.{{WAIVER_PARTICIPANT_ID}}&student_id=not.is.null&direction=eq.CREDIT&select=id,direction,amount&order=created_at",
-          "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}",
-            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
-          },
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=wallet&student_id={{WAIVER_STUDENT_UUID}}",
           "expectedFields": {
-            "length": 1,
-            "0.amount": 10000
+            "wallet.balance": 0
           }
         },
         {

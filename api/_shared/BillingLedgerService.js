@@ -977,9 +977,14 @@ export default class BillingLedgerService {
       };
     }
 
-    const existingOpenCharges = await loadOpenLessonCharges(this.tenantClient, this.orgId, lessonParticipantId);
+    // Stage 7 S6: the client's side of a lesson is computed live (billing-facts.js) and never written.
+    // Only the fund's claim rows are kept in step, because the HMO claim batches point at them until
+    // the S7 pipeline replaces them. Student-side rows written before S6 are left as they are; the
+    // wallet ignores them and the S8 migration removes them.
+    const existingOpenCharges = (await loadOpenLessonCharges(this.tenantClient, this.orgId, lessonParticipantId))
+      .filter((row) => normalizeString(row?.hmo_provider_id));
     const desiredEntries = [];
-    for (const descriptor of desiredResult.entries) {
+    for (const descriptor of desiredResult.entries.filter((entry) => entry.accountType === HMO_ACCOUNT_TYPE)) {
       const ledgerAccount = await resolveLedgerAccount(this.tenantClient, effectiveOrgId, descriptor.accountType, descriptor.accountRefId);
       desiredEntries.push({
         ledger_account_id: ledgerAccount.id,
