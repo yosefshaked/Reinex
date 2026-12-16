@@ -577,6 +577,158 @@
           "name": "hmo-prev-month-submitted"
         }
       ]
+    },
+    {
+      "id": "api-hmo-pipeline-month",
+      "name": "API – The HMO pipeline month (stage 7 S7)",
+      "description": "The fund's month from the live charges: the previous month's attended lesson is ready; marking it submitted happens once; a payment for the service month makes the month paid; voiding the mark puts the line back to ready.",
+      "steps": [
+        {
+          "id": "month-ready",
+          "action": "apiCall",
+          "description": "The previous month's attended lesson is ready to submit, at the track's claim amount",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.length": 1,
+            "lines.0.lesson_participant_id": "{{PREV_PARTICIPANT_ID}}",
+            "lines.0.stage": "ready",
+            "lines.0.claim_amount": 10000,
+            "totals.ready.count": 1,
+            "payment.status": "nothing_submitted"
+          }
+        },
+        {
+          "id": "mark-submitted",
+          "action": "apiCall",
+          "description": "Marking the line submitted",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "mark_hmo_submitted",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "lesson_participant_ids": [
+              "{{PREV_PARTICIPANT_ID}}"
+            ]
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "submitted": 1,
+            "skipped.length": 0
+          }
+        },
+        {
+          "id": "mark-again",
+          "action": "apiCall",
+          "description": "Marking it again (a double click) marks nothing new",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "mark_hmo_submitted",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "lesson_participant_ids": [
+              "{{PREV_PARTICIPANT_ID}}"
+            ]
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "submitted": 0,
+            "skipped.length": 1
+          }
+        },
+        {
+          "id": "month-submitted",
+          "action": "apiCall",
+          "description": "The line is submitted and the month expects the fund's payment",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "submitted",
+            "payment.expected": 10000,
+            "payment.received": 0,
+            "payment.status": "not_paid"
+          },
+          "store": "HMO_SUBMISSION_ID",
+          "storeField": "lines.0.submission.id"
+        },
+        {
+          "id": "record-payment",
+          "action": "apiCall",
+          "description": "₪100 received from the fund for the previous month",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "record_hmo_payment",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "service_month": "{{PREV_MONTH_KEY}}",
+            "amount": 10000,
+            "idempotency_key": "hmo-month-{{RUN_ID}}"
+          },
+          "expectedStatus": 201,
+          "expectedFields": {
+            "duplicate": false
+          }
+        },
+        {
+          "id": "month-paid",
+          "action": "apiCall",
+          "description": "The month is paid in full",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "payment.received": 10000,
+            "payment.status": "paid"
+          }
+        },
+        {
+          "id": "void-mark",
+          "action": "apiCall",
+          "description": "Voiding the mark (made by mistake)",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "void_hmo_submission",
+            "submission_id": "{{HMO_SUBMISSION_ID}}"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "voided": "{{HMO_SUBMISSION_ID}}"
+          }
+        },
+        {
+          "id": "void-again",
+          "action": "apiCall",
+          "description": "A voided mark cannot be voided again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "void_hmo_submission",
+            "submission_id": "{{HMO_SUBMISSION_ID}}"
+          },
+          "expectedStatus": 404,
+          "expectedFields": {
+            "message": "submission_not_found"
+          }
+        },
+        {
+          "id": "month-ready-again",
+          "action": "apiCall",
+          "description": "The line is ready again",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "ready",
+            "totals.submitted.count": 0
+          }
+        }
+      ]
     }
   ]
 }

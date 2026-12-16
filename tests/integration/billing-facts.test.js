@@ -3,7 +3,9 @@
  *
  * Proves that the facts are filtered in the database (a client, the whole organisation, a period),
  * and that the engine gets what it needs from outside the period: an HMO authorization's earlier
- * lessons count its slots, and a line already submitted to the fund keeps its slot.
+ * lessons count its slots, and a line already submitted to the fund keeps its slot. Also the HMO
+ * pipeline month (stage 7 S7): its stages, marking lines submitted (two marks at once), a payment for
+ * the service month and voiding a mark.
  *
  * Required env vars: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY. Seeds a new org on
  * each run and refuses any Supabase URL that is not on this machine.
@@ -17,6 +19,8 @@ import { createClient } from '@supabase/supabase-js';
 
 import { computeClientWallets, computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 import { fetchClientWallet, fetchClientsOverview } from '../../api/_shared/student-billing.js';
+import { fetchHmoMonth, markHmoLinesSubmitted, voidHmoSubmission } from '../../api/_shared/hmo-pipeline.js';
+import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -44,14 +48,14 @@ async function insertRows(table, rows) {
   return data;
 }
 
-async function seedOrg() {
-  const email = `billing-facts-${RUN_ID}@test.local`;
+async function seedOrg(label = 'facts') {
+  const email = `billing-${label}-${RUN_ID}@test.local`;
   const { data: created, error: userError } = await admin.auth.admin.createUser({
     email, password: crypto.randomBytes(12).toString('hex'), email_confirm: true,
   });
   if (userError) throw new Error(`create user failed: ${userError.message}`);
   const [org] = await insertRows('organizations', [{
-    name: `billing-facts ${RUN_ID}`, slug: `billing-facts-${RUN_ID}`, created_by: created.user.id,
+    name: `billing-${label} ${RUN_ID}`, slug: `billing-${label}-${RUN_ID}`, created_by: created.user.id,
   }]);
   // A no-show is charged from the beginning, so the waiver has something to free.
   await insertRows('SettingsHistory', [{
@@ -61,7 +65,7 @@ async function seedOrg() {
   const [service] = await insertRows('Services', [{ org_id: org.id, name: `רכיבה ${RUN_ID}`, duration_minutes: 45 }]);
   await insertRows('service_price_history', [{ org_id: org.id, service_id: service.id, effective_date: '2000-01-01', amount: 18000 }]);
   const [employee] = await insertRows('Employees', [{
-    org_id: org.id, first_name: 'מדריך', last_name: 'בדיקה', employee_id: `billing-facts-${RUN_ID}`,
+    org_id: org.id, first_name: 'מדריך', last_name: 'בדיקה', employee_id: `billing-${label}-${RUN_ID}`,
   }]);
   return { orgId: org.id, serviceId: service.id, employeeId: employee.id };
 }
@@ -237,5 +241,81 @@ describe('live charges from billing_charge_facts (local stack)', () => {
     assert.equal(row.balance, wallet.balance);
     assert.equal(row.paid_in_month, 50000);
     assert.equal(row.unmarked_count, 1);
+  });
+});
+
+describe('the HMO pipeline month (local stack)', () => {
+  const seed = {};
+
+  before(async () => {
+    seed.org = await seedOrg('pipeline');
+    const { orgId, serviceId } = seed.org;
+    const [profile] = await insertRows('client_profiles', [{
+      org_id: orgId, first_name: 'צינור', last_name: RUN_ID, identity_number: '012344521',
+    }]);
+    const [student] = await insertRows('students', [{ org_id: orgId, client_profile_id: profile.id }]);
+    const [provider] = await insertRows('hmo_providers', [{ org_id: orgId, name: `קופה ${RUN_ID}` }]);
+    const [track] = await insertRows('hmo_provider_tracks', [{
+      org_id: orgId, provider_id: provider.id, service_id: serviceId, name: 'מסלול',
+      payment_mode: 'partially_paid_by_hmo', default_post_coverage_policy: 'manual_block',
+    }]);
+    await insertRows('hmo_track_price_history', [{
+      org_id: orgId, track_id: track.id, effective_date: '2000-01-01', customer_charge_amount: 4500, insurer_claim_amount: 5000,
+    }]);
+    await insertRows('hmo_authorizations', [{
+      org_id: orgId, student_id: student.id, service_id: serviceId, provider_id: provider.id, provider_track_id: track.id,
+      authorization_reference: '88231', authorized_lessons: 2, valid_from: '2027-01-01', expires_at: '2027-12-31', status: 'active',
+    }]);
+    seed.provider = provider;
+    seed.first = await addLesson(seed.org, student, '2027-01-05T08:00:00Z', 'attended');
+    seed.second = await addLesson(seed.org, student, '2027-01-12T08:00:00Z', 'attended');
+    seed.third = await addLesson(seed.org, student, '2027-01-19T08:00:00Z', 'attended');
+    seed.unmarked = await addLesson(seed.org, student, '2027-01-26T08:00:00Z', 'scheduled');
+  });
+
+  const view = () => fetchHmoMonth(admin, { orgId: seed.org.orgId, providerId: seed.provider.id, month: '2027-01', now: NOW });
+  const stageOf = (month) => Object.fromEntries(month.lines.map((line) => [line.lesson_participant_id, line.stage]));
+
+  it('the month: two lines ready, the third past the quota, the unmarked one apart', async () => {
+    const month = await view();
+    assert.deepEqual(stageOf(month), {
+      [seed.first.id]: 'ready', [seed.second.id]: 'ready', [seed.third.id]: 'exception', [seed.unmarked.id]: 'unmarked',
+    });
+    assert.deepEqual(month.lines.find((line) => line.lesson_participant_id === seed.third.id).reasons, ['quota_used']);
+    assert.equal(month.totals.ready.amount, 10000);
+    assert.equal(month.lines[0].instructor_name, 'מדריך בדיקה');
+  });
+
+  it('two marks at once submit each ready line once; an exception is never submitted', async () => {
+    const ids = [seed.first.id, seed.second.id, seed.third.id];
+    const mark = () => markHmoLinesSubmitted(admin, {
+      orgId: seed.org.orgId, providerId: seed.provider.id, month: '2027-01', participantIds: ids, now: NOW,
+    });
+    const results = await Promise.all([mark(), mark()]);
+    assert.equal(results[0].submitted + results[1].submitted, 2);
+    for (const result of results) assert.ok(result.skipped.includes(seed.third.id));
+    const { data: rows } = await admin.from('insurance_submissions').select('lesson_participant_id').eq('org_id', seed.org.orgId);
+    assert.deepEqual(rows.map((row) => row.lesson_participant_id).sort(), [seed.first.id, seed.second.id].sort());
+
+    const month = await view();
+    assert.equal(stageOf(month)[seed.first.id], 'submitted');
+    assert.deepEqual(month.payment, { expected: 10000, received: 0, gap: 10000, status: 'not_paid' });
+  });
+
+  it('a payment for the service month; voiding a mark puts its line back to ready', async () => {
+    const service = new BillingLedgerService({ tenantClient: admin, orgId: seed.org.orgId });
+    await service.appendManualCredit({
+      accountType: 'hmo_provider', accountRefId: seed.provider.id, amount: 5000,
+      sourceType: 'hmo_invoice_payment', serviceMonth: '2027-01-01', effectiveAt: '2027-03-10T08:00:00Z',
+    });
+    let month = await view();
+    assert.deepEqual(month.payment, { expected: 10000, received: 5000, gap: 5000, status: 'partly_paid' });
+
+    const second = month.lines.find((line) => line.lesson_participant_id === seed.second.id);
+    assert.ok(await voidHmoSubmission(admin, { orgId: seed.org.orgId, submissionId: second.submission.id }));
+    assert.equal(await voidHmoSubmission(admin, { orgId: seed.org.orgId, submissionId: second.submission.id }), null, 'already voided');
+    month = await view();
+    assert.equal(stageOf(month)[seed.second.id], 'ready');
+    assert.equal(month.payment.status, 'paid');
   });
 });

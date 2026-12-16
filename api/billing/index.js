@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { fetchHmoMonth, markHmoLinesSubmitted, voidHmoSubmission } from '../_shared/hmo-pipeline.js';
 import { currentMonthKey as orgCurrentMonthKey, isMonthKey, todayKey as orgTodayKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -681,6 +682,21 @@ export default async function (context, req) {
       }
     }
 
+    // The HMO pipeline (stage 7 S7): one fund's lessons of one month, by stage, and its payments.
+    if (view === 'hmo_month') {
+      const month = normalizeString(req?.query?.month);
+      if (!hmoProviderId) return respond(context, 400, { message: 'missing_hmo_provider_id' });
+      if (!isMonthKey(month)) return respond(context, 400, { message: 'invalid_month' });
+      try {
+        const monthView = await fetchHmoMonth(supabase, { orgId, providerId: hmoProviderId, month });
+        if (!monthView) return respond(context, 404, { message: 'hmo_provider_not_found' });
+        return respond(context, 200, monthView);
+      } catch (monthError) {
+        context.log?.error?.('billing/hmo_month failed', { message: monthError?.message, code: monthError?.code });
+        return respondTracked(context, 500, { message: 'billing_hmo_month_failed' }, undefined, { error: monthError });
+      }
+    }
+
     if (view === 'hmo_claims') {
       try {
         const readModel = await buildHmoClaimsReadModel({
@@ -770,6 +786,47 @@ export default async function (context, req) {
         externalReference: normalizeString(body?.external_reference) || null,
         notes: normalizeString(body?.notes) || null,
         metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
+        idempotencyKey: normalizeString(body?.idempotency_key) || null,
+      });
+      return respond(context, result.duplicate ? 200 : 201, result);
+    }
+
+    if (method === 'POST' && action === 'mark_hmo_submitted') {
+      const month = normalizeString(body?.month);
+      const providerId = normalizeString(body?.hmo_provider_id);
+      const participantIds = Array.isArray(body?.lesson_participant_ids) ? body.lesson_participant_ids : [];
+      if (!providerId) return respond(context, 400, { message: 'missing_hmo_provider_id' });
+      if (!isMonthKey(month)) return respond(context, 400, { message: 'invalid_month' });
+      if (participantIds.length === 0) return respond(context, 400, { message: 'missing_lesson_participant_ids' });
+      const result = await markHmoLinesSubmitted(supabase, { orgId, providerId, month, participantIds, actorUserId: userId });
+      if (!result) return respond(context, 404, { message: 'hmo_provider_not_found' });
+      return respond(context, 200, result);
+    }
+
+    if (method === 'POST' && action === 'void_hmo_submission') {
+      const submissionId = normalizeString(body?.submission_id);
+      if (!submissionId) return respond(context, 400, { message: 'missing_submission_id' });
+      const voided = await voidHmoSubmission(supabase, { orgId, submissionId, actorUserId: userId });
+      if (!voided) return respond(context, 404, { message: 'submission_not_found' });
+      return respond(context, 200, { voided: voided.id });
+    }
+
+    // Money received from a fund, for a service month (the month of lessons it pays for).
+    if (method === 'POST' && action === 'record_hmo_payment') {
+      const providerId = normalizeString(body?.hmo_provider_id);
+      const serviceMonth = normalizeString(body?.service_month);
+      if (!providerId) return respond(context, 400, { message: 'missing_hmo_provider_id' });
+      if (!isMonthKey(serviceMonth)) return respond(context, 400, { message: 'invalid_service_month' });
+      const result = await billingService.appendManualCredit({
+        accountType: 'hmo_provider',
+        accountRefId: providerId,
+        amount: body?.amount,
+        effectiveAt: normalizeString(body?.effective_at) || null,
+        actorUserId: userId,
+        sourceType: 'hmo_invoice_payment',
+        externalReference: normalizeString(body?.external_reference) || null,
+        notes: normalizeString(body?.notes) || null,
+        serviceMonth: `${serviceMonth}-01`,
         idempotencyKey: normalizeString(body?.idempotency_key) || null,
       });
       return respond(context, result.duplicate ? 200 : 201, result);

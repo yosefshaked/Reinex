@@ -209,6 +209,8 @@ function buildDynamicVars() {
     PREV_MONTH_THIRD_DAY: dateKeyFromUtcCalendarDate(new Date(Date.UTC(y, m - 1, 3))),
     PREV_MONTH_FOURTH_DAY_START: new Date(Date.UTC(y, m - 1, 4, 8, 0, 0)).toISOString(),
     CURRENT_MONTH_FIRST_DAY: `${y}-${String(m + 1).padStart(2, '0')}-01`,
+    // The previous month as 'YYYY-MM' (a month query, e.g. the HMO pipeline's month).
+    PREV_MONTH_KEY: dateKeyFromUtcCalendarDate(new Date(Date.UTC(y, m - 1, 1))).slice(0, 7),
     // Today and the first day of next month in the org's zone, as date keys (dated settings).
     TODAY: todayKey(),
     CURRENT_YEAR: todayKey().slice(0, 4),

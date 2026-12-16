@@ -81,6 +81,11 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     grants: ['service_role'],
     reason: 'api/_shared/billing-facts.js (the live charges, stage 7) after ensureMembership and the role check of its caller; it takes p_org_id. Read only. SECURITY INVOKER, so RLS applies to any other role.',
   },
+  {
+    signature: 'public.mark_insurance_submissions(uuid, jsonb, uuid)',
+    grants: ['service_role'],
+    reason: 'api/_shared/hmo-pipeline.js (marking HMO lines submitted, stage 7 S7) after ensureMembership, the admin/office check and the readiness check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
   // Finance RPCs: no caller today. They trust p_org_id and p_actor_user_id, so never the browser.
   {
     signature: 'public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid)',

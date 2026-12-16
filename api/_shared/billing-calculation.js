@@ -70,7 +70,7 @@ function rowKey(row) {
  * `rows` are `{ instance, participant }` and must hold every participant of the authorization's
  * student and service inside its dates, not only the period on screen: the slots are counted over
  * all of them. Returns a Map by participant id of `{ status, authorization }`:
- *   - `covered`: the lesson takes a slot;
+ *   - `covered`: the lesson takes a slot; `slot` is its number (1 to the authorized lessons);
  *   - `post_coverage`: the quota was used up before it;
  *   - `non_attendance`: a no-show or cancellation inside the authorization; it never takes a slot;
  *   - `blocked` (`reason: 'authorization_conflict'`): more than one active authorization covers it.
@@ -133,7 +133,9 @@ export function assignHmoCoverage({ rows = [], authorizations = [], submissions 
       || left.participantId.localeCompare(right.participantId)
     ));
     candidates.forEach((candidate, index) => {
-      result.set(candidate.participantId, { status: index < slots ? 'covered' : 'post_coverage', authorization });
+      result.set(candidate.participantId, index < slots
+        ? { status: 'covered', authorization, slot: index + 1 }
+        : { status: 'post_coverage', authorization });
     });
   }
   return result;
@@ -195,14 +197,19 @@ export function resolveParticipantCharge({
     blocked: null,
     coverage_status: coverageStatus,
     hmo_authorization_id: authorization?.id || null,
+    hmo_slot: coverage?.slot || null,
     hmo_claimable: false,
     hmo_claim_amount: 0,
+    hmo_slot_claim_amount: 0,
   };
 
   // The fund side does not depend on the student's charge: a waiver leaves it as it is.
   const hmoClaimable = coverageStatus === 'covered' && status === ATTENDED && !unmarked;
   base.hmo_claimable = hmoClaimable;
   base.hmo_claim_amount = hmoClaimable ? coerceAgorot(authorization?.covered_insurer_claim_amount) : 0;
+  // The fund's amount for the slot the lesson takes, whatever its status: what a submitted line was
+  // billed for, even when the lesson changed after its submission (the HMO pipeline's anomaly).
+  base.hmo_slot_claim_amount = coverageStatus === 'covered' ? coerceAgorot(authorization?.covered_insurer_claim_amount) : 0;
 
   if (!ended || status === 'scheduled') return base;
 

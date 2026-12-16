@@ -7418,6 +7418,51 @@ AS $function$
 $function$;
 
 -- =================================================================
+-- Marking HMO lines submitted (stage 7 S7, api/_shared/hmo-pipeline.js). The API checks first that
+-- every line is ready (covered, nothing missing); this writes one active insurance_submissions row
+-- per participant. A transaction-level lock per organisation serialises two marks that arrive
+-- together, and a line already marked is skipped (the active-row unique index). Trusts p_org_id and
+-- p_actor_user_id: server only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.mark_insurance_submissions(
+  p_org_id uuid,
+  p_lines jsonb,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_inserted jsonb;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('insurance_submissions:' || p_org_id::text, 0));
+
+  WITH requested AS (
+    SELECT DISTINCT ON (x.lesson_participant_id) x.lesson_participant_id, x.hmo_authorization_id
+    FROM jsonb_to_recordset(COALESCE(p_lines, '[]'::jsonb)) AS x(lesson_participant_id uuid, hmo_authorization_id uuid)
+    WHERE x.lesson_participant_id IS NOT NULL AND x.hmo_authorization_id IS NOT NULL
+  ),
+  inserted AS (
+    INSERT INTO public.insurance_submissions (org_id, lesson_participant_id, hmo_authorization_id, created_by)
+    SELECT p_org_id, r.lesson_participant_id, r.hmo_authorization_id, p_actor_user_id
+    FROM requested AS r
+    JOIN public.lesson_participants AS lp ON lp.id = r.lesson_participant_id AND lp.org_id = p_org_id
+    JOIN public.hmo_authorizations AS a ON a.id = r.hmo_authorization_id AND a.org_id = p_org_id
+    ON CONFLICT (org_id, lesson_participant_id) WHERE voided_at IS NULL DO NOTHING
+    RETURNING id, lesson_participant_id
+  )
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('id', i.id, 'lesson_participant_id', i.lesson_participant_id)), '[]'::jsonb)
+  INTO v_inserted
+  FROM inserted AS i;
+
+  RETURN jsonb_build_object('inserted', v_inserted);
+END;
+$function$;
+
+-- =================================================================
 -- Students roster (api/students-list, the list GET)
 -- =================================================================
 -- Filters, sorts and pages the students of one organisation in a single query, so the API never
@@ -7668,6 +7713,8 @@ REVOKE ALL ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, 
 GRANT EXECUTE ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) TO service_role;
+REVOKE ALL ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

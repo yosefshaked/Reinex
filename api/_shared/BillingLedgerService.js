@@ -579,6 +579,7 @@ function buildManualTransactionPayload({
   notes = null,
   actorUserId = null,
   metadata = {},
+  serviceMonth = null,
 }) {
   const normalizedDirection = normalizeDirection(direction);
   const usageType = resolveUsageTypeForManualEntry(normalizedDirection, sourceType);
@@ -620,6 +621,8 @@ function buildManualTransactionPayload({
     reverses_transaction_id: null,
     external_reference: normalizedExternalReference,
     posted_at_migrated: false,
+    // The month of lessons a payment from a fund pays for (the first day of that month).
+    service_month: serviceMonth || null,
     metadata: {
       ...(isPlainObject(metadata) ? metadata : {}),
       actor_user_id: actorUserId || null,
@@ -1263,6 +1266,7 @@ export default class BillingLedgerService {
     notes = null,
     metadata = {},
     idempotencyKey = null,
+    serviceMonth = null,
   }) {
     if (!MANUAL_CREDIT_SOURCE_TYPES.has(normalizeString(sourceType))) {
       throw new Error('invalid_manual_credit_source_type');
@@ -1286,6 +1290,7 @@ export default class BillingLedgerService {
       notes,
       actorUserId,
       metadata,
+      serviceMonth,
     }), idempotencyKey);
     return { transactionId: transaction.id, duplicate };
   }
