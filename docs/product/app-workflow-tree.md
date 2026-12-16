@@ -267,10 +267,18 @@ Financials
 │   ├── Totals for the month: "יתרות לגבייה" (with "כולל ₪X מ-N שיעורים שלא סומנו", a button that filters to them), charged and paid in the month
 │   ├── Search, and the filters all / with a balance due / with unmarked lessons
 │   └── Client row (click) → the student's or one-time customer's כספים tab
-└── Tab: תביעות גורם ממן (HMO Claims)
-    ├── HMO-eligible sessions awaiting claim
-    ├── Claim submission status
-    └── Approved / rejected breakdown
+└── Tab: גורמים מממנים (the HMO pipeline; the page's month is the service month)
+    ├── Fund selector
+    ├── Cards: מוכן להגשה, הוגש, חריגים, לא סומנו; the month's payment (שולם במלואו / שולם חלקית · חסרים ₪X / טרם שולם)
+    ├── Grouping: תלמיד / תאריך / יום בשבוע
+    ├── [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
+    ├── [התקבל מ...] → payment dialog (amount, date, reference; preview of the month after it)
+    ├── [סימון N כהוגשו] → marks the selected ready lines submitted
+    └── Line: date, service, instructor, authorization (#number · slot), amount, stage
+        ├── לא סומן → link to the lesson in the calendar
+        ├── חריג → the reasons under the line
+        ├── הוגש · השתנה → what changed after the submission
+        └── הוגש → ⋯ → ביטול סימון ההגשה
 ```
 
 ---

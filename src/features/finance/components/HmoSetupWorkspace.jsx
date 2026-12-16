@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox.jsx';
 import { useMedicalProviders } from '@/features/students/hooks/useMedicalProviders.js';
 import {
   HMO_PAYMENT_MODE_OPTIONS,
@@ -41,6 +42,7 @@ function buildEmptyProviderForm() {
     id: '',
     name: '',
     is_active: true,
+    requires_authorization_reference: false,
   };
 }
 
@@ -166,6 +168,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       id: provider.id,
       name: provider.name || '',
       is_active: provider.is_active !== false,
+      requires_authorization_reference: provider.requires_authorization_reference === true,
     });
   }
 
@@ -572,6 +575,18 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                     <SelectItem value="inactive">לא פעיל</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="hmo-provider-requires-reference"
+                  checked={providerForm.requires_authorization_reference === true}
+                  onCheckedChange={(checked) => setProviderForm((current) => ({ ...current, requires_authorization_reference: checked === true }))}
+                  disabled={!canManageProviders || saving}
+                />
+                <Label htmlFor="hmo-provider-requires-reference" className="text-sm leading-5">
+                  חובה מספר אישור בהגשה
+                  <span className="block text-xs font-normal text-slate-500">שיעור בלי מספר אישור יופיע כחריג ולא יוגש.</span>
+                </Label>
               </div>
               {canManageProviders ? (
                 <div className="flex flex-wrap gap-2">

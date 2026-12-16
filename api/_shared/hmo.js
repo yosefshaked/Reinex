@@ -61,7 +61,7 @@ function normalizeTrackRow(row) {
 
 async function selectHmoProviders(tenantClient, { orgId = '', ids = [], activeOnly = false } = {}) {
   let query = withOrgScope(tenantClient, 'hmo_providers', requireHmoOrgId(orgId))
-    .select('id, name, is_active, metadata, created_at, updated_at')
+    .select('id, name, is_active, requires_authorization_reference, metadata, created_at, updated_at')
     .order('name', { ascending: true });
 
   const normalizedIds = Array.from(new Set((ids || []).map((value) => normalizeString(value)).filter(Boolean)));
@@ -83,6 +83,7 @@ async function selectHmoProviders(tenantClient, { orgId = '', ids = [], activeOn
   return (data || []).map((row) => ({
     ...row,
     is_active: row?.is_active !== false,
+    requires_authorization_reference: row?.requires_authorization_reference === true,
     metadata: isPlainObject(row?.metadata) ? row.metadata : {},
   }));
 }

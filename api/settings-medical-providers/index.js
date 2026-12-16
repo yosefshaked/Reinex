@@ -152,12 +152,15 @@ export default async function (context, req) {
         id: normalizeString(body?.id) || randomUUID(),
         name,
         is_active: body?.is_active !== false,
+        // The fund rejects a claim without the authorization number (Meuhedet): the HMO pipeline
+        // shows such a line as an exception until the number is filled in.
+        requires_authorization_reference: body?.requires_authorization_reference === true,
         metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
       };
 
       const { data, error } = await withOrgScope(supabase, 'hmo_providers', orgId)
         .insert(payload)
-        .select('id, name, is_active, metadata, created_at, updated_at')
+        .select('id, name, is_active, requires_authorization_reference, metadata, created_at, updated_at')
         .maybeSingle();
 
       if (error) {
@@ -235,11 +238,15 @@ export default async function (context, req) {
         .update({
           name,
           is_active: body?.is_active !== false,
+          // Changed only when sent, so an edit that does not show the setting keeps it.
+          ...(typeof body?.requires_authorization_reference === 'boolean'
+            ? { requires_authorization_reference: body.requires_authorization_reference }
+            : {}),
           metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
           updated_at: new Date().toISOString(),
         })
         .eq('id', id)
-        .select('id, name, is_active, metadata, created_at, updated_at')
+        .select('id, name, is_active, requires_authorization_reference, metadata, created_at, updated_at')
         .maybeSingle();
 
       if (error) {
