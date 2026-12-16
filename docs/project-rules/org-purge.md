@@ -110,6 +110,8 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 |---|-------|-----------------|-------|
 | 4.2 | `public.lesson_participants` | `lesson_instance_id → lesson_instances(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `commitment_id → commitments(id)` | Lock rows already removed. Delete before instances. |
 | 4.3 | `public.lesson_instances` | `template_id → lesson_templates(id)` (nullable); `instructor_employee_id → "Employees"(id)`; `service_id → "Services"(id)`; `applied_override_id → lesson_template_overrides(id)` | Lock and participant rows already removed. |
+| 4.4 | `public.instructor_breaks` | `instructor_employee_id → "Employees"(id)` (no cascade); `break_template_id → instructor_break_templates(id) ON DELETE SET NULL` | Before the employees (phase 13) and before its template. |
+| 4.5 | `public.instructor_break_templates` | `instructor_employee_id → "Employees"(id)` (no cascade) | Before the employees (phase 13). |
 
 #### Phase 5 — Lesson templates and overrides
 
@@ -150,6 +152,11 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 | 9.1 | `public.dashboard_tasks` | `org_id → organizations(id)` | Standalone. |
 | 9.2 | `public."Settings"` | `org_id → organizations(id)` | Standalone. |
 | 9.3 | `public.ledger_accounts` | `org_id → organizations(id)` | v2 ledger chart-of-accounts. Ledger transactions already deleted. |
+| 9.4 | `public."SettingsHistory"` | `org_id → organizations(id)` | Standalone. |
+| 9.5 | `public.import_commit_ledger` | `workspace_id → import_workspaces(id)`, `candidate_id → import_candidates(id)` (CASCADE) | The import staging tables cascade from the organization, which is only tombstoned, so they are deleted explicitly. |
+| 9.6 | `public.import_candidates` | `workspace_id → import_workspaces(id)` (CASCADE) | |
+| 9.7 | `public.import_rows` | `workspace_id → import_workspaces(id)` (CASCADE) | |
+| 9.8 | `public.import_workspaces` | `org_id → organizations(id) ON DELETE CASCADE` | The uploaded source files in R2 are not removed by the purge. |
 
 #### Phase 10 — Instructor profiles
 
@@ -307,10 +314,11 @@ WHERE kcu.table_schema = 'public'
     'ledger_transactions','insurance_submissions','hmo_month_closures','finance_corrections',
     'employee_leave_balance_events','employee_leave_days','employee_leave_entries',
     'employee_attendance_records','lesson_participants',
-    'lesson_instances','lesson_template_overrides','lesson_templates',
+    'lesson_instances','instructor_breaks','instructor_break_templates','lesson_template_overrides','lesson_templates',
     'hmo_authorizations','commitments','form_shared_block_links','form_submissions',
     'otp_challenges','waiting_list_entries','forms','shared_form_blocks',
-    'dashboard_tasks','Documents','Settings','ledger_accounts','instructor_service_capabilities',
+    'dashboard_tasks','Documents','Settings','ledger_accounts',
+    'import_commit_ledger','import_candidates','import_rows','import_workspaces','instructor_service_capabilities',
     'instructor_profiles','RateHistory','hmo_provider_tracks','hmo_providers',
     'students','client_guardians','guardians','client_settings_history','client_profiles',
     'Employees','Services','active_routing','org_invitations','org_memberships','organizations',

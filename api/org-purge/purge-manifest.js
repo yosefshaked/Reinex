@@ -153,6 +153,19 @@ export const PURGE_MANIFEST = [
     schemaQuoted: 'public.lesson_instances',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
+  {
+    // An instructor's breaks reference Employees (no cascade): before phase 13; a break before its template.
+    phase: 4, step: '4.4',
+    table: 'instructor_breaks',    pgName: 'instructor_breaks',
+    schemaQuoted: 'public.instructor_breaks',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
+    phase: 4, step: '4.5',
+    table: 'instructor_break_templates', pgName: 'instructor_break_templates',
+    schemaQuoted: 'public.instructor_break_templates',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
 
   // ─── Phase 5: Lesson templates & overrides ────────────────────────────────
   {
@@ -262,6 +275,31 @@ export const PURGE_MANIFEST = [
     phase: 9, step: '9.4',
     table: 'SettingsHistory',        pgName: 'SettingsHistory',
     schemaQuoted: 'public."SettingsHistory"',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
+    // The import staging tables (they cascade from the organization, which is a tombstone, so they are deleted here): the ledger, the candidates and the rows before their workspace.
+    phase: 9, step: '9.5',
+    table: 'import_commit_ledger', pgName: 'import_commit_ledger',
+    schemaQuoted: 'public.import_commit_ledger',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
+    phase: 9, step: '9.6',
+    table: 'import_candidates',    pgName: 'import_candidates',
+    schemaQuoted: 'public.import_candidates',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
+    phase: 9, step: '9.7',
+    table: 'import_rows',          pgName: 'import_rows',
+    schemaQuoted: 'public.import_rows',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
+    phase: 9, step: '9.8',
+    table: 'import_workspaces',    pgName: 'import_workspaces',
+    schemaQuoted: 'public.import_workspaces',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
 
