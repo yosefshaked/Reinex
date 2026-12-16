@@ -535,6 +535,37 @@ function resolveUsageTypeForManualEntry(direction, sourceType) {
   return '';
 }
 
+// A payment, refund or manual adjustment is saved once per idempotency key: the form sends one key
+// per entry it confirms, so a second submit of the same entry (a double click, a retry after a lost
+// response) returns the row already saved. The unique index ledger_transactions_idempotency_uidx
+// (org_id, metadata->>'idempotency_key') stops two requests that arrive together.
+async function findTransactionByIdempotencyKey(tenantClient, orgId, idempotencyKey) {
+  const { data, error } = await withOrgScope(tenantClient, 'ledger_transactions', orgId)
+    .select('id')
+    .filter('metadata->>idempotency_key', 'eq', idempotencyKey)
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+async function appendManualTransactionOnce(tenantClient, orgId, payload, idempotencyKey) {
+  const key = normalizeString(idempotencyKey);
+  if (!key) return { transaction: await appendLedgerTransaction(tenantClient, payload), duplicate: false };
+  const existing = await findTransactionByIdempotencyKey(tenantClient, orgId, key);
+  if (existing) return { transaction: existing, duplicate: true };
+  try {
+    return {
+      transaction: await appendLedgerTransaction(tenantClient, { ...payload, metadata: { ...(payload.metadata || {}), idempotency_key: key } }),
+      duplicate: false,
+    };
+  } catch (error) {
+    if (error?.code !== '23505') throw error;
+    const saved = await findTransactionByIdempotencyKey(tenantClient, orgId, key);
+    if (!saved) throw error;
+    return { transaction: saved, duplicate: true };
+  }
+}
+
 function buildManualTransactionPayload({
   orgId,
   target,
@@ -1231,6 +1262,7 @@ export default class BillingLedgerService {
     externalReference = null,
     notes = null,
     metadata = {},
+    idempotencyKey = null,
   }) {
     if (!MANUAL_CREDIT_SOURCE_TYPES.has(normalizeString(sourceType))) {
       throw new Error('invalid_manual_credit_source_type');
@@ -1241,7 +1273,7 @@ export default class BillingLedgerService {
     }
 
     const ledgerTarget = await resolveLedgerAccount(this.tenantClient, this.orgId, accountType, accountRefId);
-    const transaction = await appendLedgerTransaction(this.tenantClient, buildManualTransactionPayload({
+    const { transaction, duplicate } = await appendManualTransactionOnce(this.tenantClient, this.orgId, buildManualTransactionPayload({
       orgId: this.orgId,
       target: ledgerTarget,
       direction: 'CREDIT',
@@ -1254,8 +1286,8 @@ export default class BillingLedgerService {
       notes,
       actorUserId,
       metadata,
-    }));
-    return { transactionId: transaction.id };
+    }), idempotencyKey);
+    return { transactionId: transaction.id, duplicate };
   }
 
   async appendManualDebit({
@@ -1269,6 +1301,7 @@ export default class BillingLedgerService {
     externalReference = null,
     notes = null,
     metadata = {},
+    idempotencyKey = null,
   }) {
     if (!MANUAL_DEBIT_SOURCE_TYPES.has(normalizeString(sourceType))) {
       throw new Error('invalid_manual_debit_source_type');
@@ -1279,7 +1312,7 @@ export default class BillingLedgerService {
     }
 
     const ledgerTarget = await resolveLedgerAccount(this.tenantClient, this.orgId, accountType, accountRefId);
-    const transaction = await appendLedgerTransaction(this.tenantClient, buildManualTransactionPayload({
+    const { transaction, duplicate } = await appendManualTransactionOnce(this.tenantClient, this.orgId, buildManualTransactionPayload({
       orgId: this.orgId,
       target: ledgerTarget,
       direction: 'DEBIT',
@@ -1292,8 +1325,8 @@ export default class BillingLedgerService {
       notes,
       actorUserId,
       metadata,
-    }));
-    return { transactionId: transaction.id };
+    }), idempotencyKey);
+    return { transactionId: transaction.id, duplicate };
   }
 
   async reverseTransaction({

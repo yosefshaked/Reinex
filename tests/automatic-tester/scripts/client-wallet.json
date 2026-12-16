@@ -551,6 +551,65 @@
           "method": "GET",
           "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=clients&month=2026-11",
           "expectedStatus": 200
+        },
+        {
+          "id": "get-wallet-client",
+          "action": "apiCall",
+          "description": "The student's client profile",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=wallet&student_id={{WALLET_STUDENT_UUID}}",
+          "store": "WALLET_CLIENT_ID",
+          "storeField": "client.id"
+        },
+        {
+          "id": "pay-once",
+          "action": "apiCall",
+          "description": "A ₪50 payment with an idempotency key is saved",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "append_manual_credit",
+            "account_type": "client_profile",
+            "account_ref_id": "{{WALLET_CLIENT_ID}}",
+            "amount": 5000,
+            "source_type": "manual_payment",
+            "idempotency_key": "client-wallet-{{WALLET_INSTANCE_ID}}"
+          },
+          "expectedStatus": 201,
+          "expectedFields": {
+            "duplicate": false
+          }
+        },
+        {
+          "id": "pay-again",
+          "action": "apiCall",
+          "description": "The same payment sent again (a double click) saves nothing new",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "append_manual_credit",
+            "account_type": "client_profile",
+            "account_ref_id": "{{WALLET_CLIENT_ID}}",
+            "amount": 5000,
+            "source_type": "manual_payment",
+            "idempotency_key": "client-wallet-{{WALLET_INSTANCE_ID}}"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "duplicate": true
+          }
+        },
+        {
+          "id": "assert-one-payment",
+          "action": "apiCall",
+          "description": "The wallet counts the payment once",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=wallet&student_id={{WALLET_STUDENT_UUID}}",
+          "expectedFields": {
+            "wallet.balance": 5000
+          }
         }
       ]
     }

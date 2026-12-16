@@ -133,6 +133,8 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
       accountName: client?.name || '',
       effectiveAt: formData.effectiveAt,
       notes: formData.notes,
+      // One key per confirmed entry: a second click or a retry of this entry saves nothing new.
+      idempotencyKey: crypto.randomUUID(),
       _formData: { ...formData },
     });
   }
@@ -155,6 +157,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
           source_type: confirmEntry.type === 'debit' ? 'manual_adjustment' : 'manual_payment',
           notes: formData.notes || null,
           external_reference: formData.externalReference || null,
+          idempotency_key: confirmEntry.idempotencyKey,
         },
       });
       toast.success(confirmEntry.type === 'debit' ? 'ההתאמה נשמרה.' : 'התשלום נשמר.');

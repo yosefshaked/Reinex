@@ -2370,6 +2370,12 @@ CREATE INDEX IF NOT EXISTS ledger_transactions_usage_type_idx
   ON public.ledger_transactions (org_id, usage_type);
 CREATE INDEX IF NOT EXISTS ledger_transactions_created_at_idx
   ON public.ledger_transactions (org_id, created_at);
+-- A payment, refund or manual adjustment is saved once per idempotency key the form sends
+-- (BillingLedgerService appendManualTransactionOnce): a second request with the same key is refused
+-- here and the API returns the row already saved. Rows without a key are not in the index.
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_transactions_idempotency_uidx
+  ON public.ledger_transactions (org_id, (metadata->>'idempotency_key'))
+  WHERE metadata->>'idempotency_key' IS NOT NULL;
 
 -- Trigger: validate that ledger transaction commitment belongs to the same student
 CREATE OR REPLACE FUNCTION public.validate_ledger_commitment_ownership()

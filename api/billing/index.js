@@ -753,8 +753,9 @@ export default async function (context, req) {
         externalReference: normalizeString(body?.external_reference) || null,
         notes: normalizeString(body?.notes) || null,
         metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
+        idempotencyKey: normalizeString(body?.idempotency_key) || null,
       });
-      return respond(context, 201, result);
+      return respond(context, result.duplicate ? 200 : 201, result);
     }
 
     if (method === 'POST' && action === 'append_manual_debit') {
@@ -769,8 +770,9 @@ export default async function (context, req) {
         externalReference: normalizeString(body?.external_reference) || null,
         notes: normalizeString(body?.notes) || null,
         metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
+        idempotencyKey: normalizeString(body?.idempotency_key) || null,
       });
-      return respond(context, 201, result);
+      return respond(context, result.duplicate ? 200 : 201, result);
     }
 
     if (method === 'POST' && action === 'reverse_transaction') {

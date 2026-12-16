@@ -133,7 +133,9 @@ class MockTable {
   _applyFilters(rows) {
     let result = rows;
     for (const { col, val } of this._filters) {
-      result = result.filter((r) => r[col] === val);
+      // `metadata->>key` reads a JSON field, as PostgREST does.
+      const [column, jsonKey] = String(col).split('->>');
+      result = result.filter((r) => (jsonKey ? r[column]?.[jsonKey] : r[col]) === val);
     }
     for (const { col, vals } of this._inFilters) {
       result = result.filter((r) => vals.includes(r[col]));
@@ -954,6 +956,66 @@ describe('BillingLedgerService.appendManualCredit', () => {
 
     ({ balance } = await service.getAccountBalance({ accountType: 'student', accountRefId: 'student-1' }));
     assert.equal(balance, 7000, 'balance after debit');
+  });
+
+  const payment = (idempotencyKey) => ({
+    accountType: 'client_profile',
+    accountRefId: 'client-1',
+    amount: 15000,
+    effectiveAt: FIXED_DATE,
+    actorUserId: 'u1',
+    sourceType: 'manual_payment',
+    idempotencyKey,
+  });
+  const payments = (client) => (client._store.ledger_transactions || []).filter((row) => row.source_type === 'manual_payment');
+
+  it('the same idempotency key saves one payment: a second submit returns the saved row', async () => {
+    const client = createMockClient({ client_profiles: [{ id: 'client-1', org_id: 'org-1' }] });
+    const service = new BillingLedgerService({ tenantClient: client, orgId: 'org-1', clock: FIXED_CLOCK });
+
+    const first = await service.appendManualCredit(payment('key-1'));
+    const second = await service.appendManualCredit(payment('key-1'));
+
+    assert.equal(first.duplicate, false);
+    assert.equal(second.duplicate, true);
+    assert.equal(second.transactionId, first.transactionId);
+    assert.equal(payments(client).length, 1);
+    assert.equal(payments(client)[0].metadata.idempotency_key, 'key-1');
+  });
+
+  it('two requests that race: the unique index refuses the second, which returns the saved row', async () => {
+    const client = createMockClient({ client_profiles: [{ id: 'client-1', org_id: 'org-1' }] });
+    const service = new BillingLedgerService({ tenantClient: client, orgId: 'org-1', clock: FIXED_CLOCK });
+    await service.appendManualCredit(payment('key-race'));
+    const saved = payments(client)[0];
+    // The other request checked before this row existed, so its insert reaches the database.
+    const realFrom = client.from.bind(client);
+    let lookups = 0;
+    client.from = (table) => {
+      const query = realFrom(table);
+      if (table !== 'ledger_transactions') return query;
+      const realFilter = query.filter.bind(query);
+      query.filter = (...args) => {
+        lookups += 1;
+        return lookups === 1 ? realFilter('metadata->>idempotency_key', 'eq', 'not-yet-visible') : realFilter(...args);
+      };
+      query.insert = () => ({ select: () => ({ single: async () => ({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "ledger_transactions_idempotency_uidx"' } }) }) });
+      return query;
+    };
+
+    const result = await service.appendManualCredit(payment('key-race'));
+    assert.equal(result.duplicate, true);
+    assert.equal(result.transactionId, saved.id);
+    assert.equal(payments(client).length, 1);
+  });
+
+  it('entries without a key are each saved (other writers, such as a correction)', async () => {
+    const client = createMockClient({ client_profiles: [{ id: 'client-1', org_id: 'org-1' }] });
+    const service = new BillingLedgerService({ tenantClient: client, orgId: 'org-1', clock: FIXED_CLOCK });
+    await service.appendManualCredit(payment(null));
+    await service.appendManualCredit(payment(null));
+    assert.equal(payments(client).length, 2);
+    assert.equal(payments(client)[0].metadata?.idempotency_key, undefined);
   });
 });
 
