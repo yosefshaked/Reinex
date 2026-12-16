@@ -28,8 +28,6 @@ import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import { coerceAgorot, toShekel } from '../_shared/currency.js';
 import { loadCountedLessons, resolveCountedLesson } from '../_shared/pay-calculation.js';
 import { LESSON_PAY_BASES, loadRateHistoryRows } from '../_shared/rate-history.js';
-import { buildBillingDecision, buildDirectClientBillingDecision } from '../_shared/student-billing.js';
-import { resolveLessonCoverageDecision } from '../_shared/hmo.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 import { createDashboardTask } from '../_shared/dashboard-tasks.js';
@@ -85,17 +83,15 @@ function fmtILS(agorot) {
 
 function getBillingPreviewBlockMessage(billingReason) {
   switch (billingReason) {
-    case 'missing_service_default_customer_charge_amount':
-      return 'לא ניתן לחשב חיוב כי לשירות אין תעריף לקוח ברירת מחדל.';
+    case 'missing_service_price':
+      return 'לשירות אין מחיר בתאריך השיעור, ולכן החיוב יהיה ₪0 עד שיוגדר מחיר.';
     case 'missing_client_profile_id':
       return 'לא ניתן לחשב חיוב כי למשתתף אין כרטיס לקוח מקושר.';
     case 'authorization_conflict':
       return 'לא ניתן לחשב חיוב כי קיימים שני אישורים חופפים לאותו שיעור.';
-    case 'missing_authorization_pricing':
-      return 'לא ניתן לחשב חיוב כי האישור חסר מחירי כיסוי מפורשים.';
-    case 'missing_post_coverage_policy':
-      return 'לא ניתן לחשב חיוב אחרי מיצוי זכאות כי לא הוגדרה מדיניות המשך מלאה.';
-    case 'authorization_exhausted_manual_block':
+    case 'missing_post_coverage_amount':
+      return 'לא ניתן לחשב חיוב אחרי ניצול הזכאות כי לא הוגדר מחיר המשך.';
+    case 'post_coverage_manual_block':
       return 'הזכאות נוצלה במלואה והוגדרה חסימה להחלטה ידנית.';
     default:
       return billingReason
@@ -560,9 +556,12 @@ async function buildParticipantStatusPreview(client, orgId, body, {
   const openHmoTask = (dashboardTasks || []).find((task) => task.task_type === 'hmo_claim_submission' && task.status === 'open') || null;
   // The client's charge for this lesson now and after the change, by the live engine the wallet uses.
   const chargeClientProfileId = normalizedParticipantClientProfileId || normalizeNullableId(studentRow?.client_profile_id);
-  const liveCharge = chargeClientProfileId
+  const chargeFacts = chargeClientProfileId
+    ? await loadBillingFacts(client, orgId, { clientProfileId: chargeClientProfileId })
+    : null;
+  const liveCharge = chargeFacts
     ? projectParticipantCharge(
-      await loadBillingFacts(client, orgId, { clientProfileId: chargeClientProfileId }),
+      chargeFacts,
       participant.id,
       {
         participantStatus: resolvedTargetStatus,
@@ -573,52 +572,21 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     )
     : { before: null, after: null };
   const currentChargeAmount = liveCharge.before?.counted ? coerceAgorot(liveCharge.before.amount) : 0;
-  const projectedCoverageDecision = targetParticipantAfter?.student_id
-    ? await resolveLessonCoverageDecision(client, {
-      orgId,
-      studentId: targetParticipantAfter.student_id,
-      serviceId: instanceDetail?.service_id,
-      lessonDate: instanceDetail?.datetime_start,
-      lessonParticipantId: participant.id,
-    })
+  const projectedCharge = liveCharge.after;
+  const projectedChargeAmount = projectedCharge?.counted ? coerceAgorot(projectedCharge.amount) : 0;
+  const projectedAuthorization = projectedCharge?.hmo_authorization_id
+    ? (chargeFacts?.authorizations || []).find((row) => row.id === projectedCharge.hmo_authorization_id) || null
     : null;
-  const projectedBillingDecision = targetParticipantAfter?.student_id
-    && normalizeNullableId(targetParticipantAfter.student_id)
-    ? await buildBillingDecision({
-        participant: targetParticipantAfter,
-        instance: {
-          ...instanceDetail,
-          status: projectedInstanceStatus,
-        },
-        service: serviceRow || null,
-        coverageDecision: projectedCoverageDecision || null,
-        policies,
-      })
-    : await buildDirectClientBillingDecision({
-        participant: targetParticipantAfter,
-        instance: {
-          ...instanceDetail,
-          status: projectedInstanceStatus,
-        },
-        service: serviceRow || null,
-        policies,
-      });
-  const projectedChargeAmount = liveCharge.after?.counted ? coerceAgorot(liveCharge.after.amount) : 0;
-  const projectedHasHmoSplit = projectedBillingDecision?.usageType === 'hmo_split';
-  const projectedHmoProvider = projectedCoverageDecision?.authorization?.provider || null;
-  const projectedHmoTrack = projectedCoverageDecision?.authorization?.provider_track || null;
-  const projectedPricingBreakdown = projectedBillingDecision?.pricingBreakdown && typeof projectedBillingDecision.pricingBreakdown === 'object'
-    ? projectedBillingDecision.pricingBreakdown
+  // A covered lesson that takes a slot: the client pays the co-payment and the fund is claimed.
+  const projectedHasHmoSplit = Boolean(projectedCharge?.counted && projectedCharge.hmo_claimable);
+  const projectedIsPostCoverage = Boolean(projectedCharge?.counted && projectedCharge.coverage_status === 'post_coverage');
+  const projectedPostCoveragePolicy = projectedIsPostCoverage
+    ? (projectedAuthorization?.post_coverage_policy || projectedAuthorization?.track_post_coverage_policy || null)
     : null;
-  const projectedCoveredCustomerAmount = projectedHasHmoSplit
-    ? coerceAgorot(projectedPricingBreakdown?.covered_customer_charge_amount)
-    : 0;
-  const projectedCoveredInsurerAmount = projectedHasHmoSplit
-    ? coerceAgorot(projectedPricingBreakdown?.covered_insurer_claim_amount)
-    : 0;
-  const projectedPostCoverageChargeAmount = projectedCoverageDecision?.status === 'post_coverage'
-    ? coerceAgorot(projectedPricingBreakdown?.student_charge_amount)
-    : 0;
+  let projectedBlockReason = null;
+  if (!chargeClientProfileId) projectedBlockReason = 'missing_client_profile_id';
+  else if (projectedCharge?.blocked) projectedBlockReason = projectedCharge.blocked;
+  else if (projectedCharge?.missing_price) projectedBlockReason = 'missing_service_price';
 
   const instructorName = [employeeRow?.first_name, employeeRow?.middle_name, employeeRow?.last_name].filter(Boolean).join(' ').trim() || 'המדריך';
   const resolvedProfile = studentRow?.client_profile || clientProfileRow || null;
@@ -675,34 +643,33 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     });
   }
   if (projectedHasHmoSplit) {
-    const providerSummary = [projectedHmoProvider?.name, projectedHmoTrack?.name].filter(Boolean).join(' - ') || 'גורם מממן';
+    const providerName = projectedAuthorization?.hmo_provider_name || null;
     impacts.push({
       type: 'hmo_split_detail',
-      hmo_authorization_id: projectedCoverageDecision.authorization_id,
-      hmo_provider_id: projectedHmoProvider?.id || null,
-      hmo_provider_name: projectedHmoProvider?.name || null,
-      hmo_provider_track_id: projectedHmoTrack?.id || null,
-      hmo_provider_track_name: projectedHmoTrack?.name || null,
-      hmo_student_copay_amount: projectedCoveredCustomerAmount,
-      hmo_insurer_claim_amount: projectedCoveredInsurerAmount,
-      message: `פיצול גורם מממן: לקוח/ה ₪${fmtILS(projectedCoveredCustomerAmount)}, תביעה לגורם מממן ₪${fmtILS(projectedCoveredInsurerAmount)} (${providerSummary}).`,
+      hmo_authorization_id: projectedCharge.hmo_authorization_id,
+      hmo_provider_id: projectedAuthorization?.provider_id || null,
+      hmo_provider_name: providerName,
+      hmo_provider_track_id: projectedAuthorization?.provider_track_id || null,
+      hmo_student_copay_amount: projectedChargeAmount,
+      hmo_insurer_claim_amount: coerceAgorot(projectedCharge.hmo_claim_amount),
+      message: `פיצול גורם מממן: לקוח/ה ₪${fmtILS(projectedChargeAmount)}, תביעה לגורם מממן ₪${fmtILS(projectedCharge.hmo_claim_amount)} (${providerName || 'גורם מממן'}).`,
     });
   }
-  if (projectedCoverageDecision?.status === 'post_coverage') {
+  if (projectedIsPostCoverage && !projectedCharge.blocked) {
     impacts.push({
       type: 'post_coverage_charge',
-      post_coverage_policy: projectedCoverageDecision.post_coverage_policy,
-      amount: projectedPostCoverageChargeAmount,
-      message: projectedCoverageDecision.post_coverage_policy === 'explicit_customer_charge'
-        ? `הזכאות נוצלה במלואה, ולכן השיעור יחויב במחיר המשך מפורש של ₪${fmtILS(projectedPostCoverageChargeAmount)}.`
-        : `הזכאות נוצלה במלואה, ולכן השיעור יחויב במחיר השירות הרגיל של ₪${fmtILS(projectedPostCoverageChargeAmount)}.`,
+      post_coverage_policy: projectedPostCoveragePolicy,
+      amount: projectedChargeAmount,
+      message: projectedPostCoveragePolicy === 'explicit_customer_charge'
+        ? `הזכאות נוצלה במלואה, ולכן השיעור יחויב במחיר המשך מפורש של ₪${fmtILS(projectedChargeAmount)}.`
+        : `הזכאות נוצלה במלואה, ולכן השיעור יחויב במחיר השירות הרגיל של ₪${fmtILS(projectedChargeAmount)}.`,
     });
   }
-  if (projectedBillingDecision?.requiresAttention) {
+  if (projectedBlockReason) {
     impacts.push({
       type: 'billing_blocked',
-      billing_reason: projectedBillingDecision?.billingReason || null,
-      message: getBillingPreviewBlockMessage(projectedBillingDecision?.billingReason),
+      billing_reason: projectedBlockReason,
+      message: getBillingPreviewBlockMessage(projectedBlockReason),
     });
   }
   if (currentShouldInstructorEarn && !projectedShouldInstructorEarn && lessonEarningAmount !== 0) {
@@ -753,17 +720,16 @@ async function buildParticipantStatusPreview(client, orgId, body, {
       billing_amount_reversed: currentChargeAmount > 0 && projectedChargeAmount <= 0 ? currentChargeAmount : 0,
       billing_amount_added: currentChargeAmount <= 0 && projectedChargeAmount > 0 ? projectedChargeAmount : 0,
       hmo_split_applied: projectedHasHmoSplit,
-      coverage_status: projectedCoverageDecision?.status || null,
-      coverage_reason: projectedCoverageDecision?.reason || null,
-      hmo_authorization_id: projectedHasHmoSplit ? projectedCoverageDecision.authorization_id : null,
-      hmo_provider_id: projectedHasHmoSplit ? (projectedHmoProvider?.id || null) : null,
-      hmo_provider_name: projectedHasHmoSplit ? (projectedHmoProvider?.name || null) : null,
-      hmo_provider_track_id: projectedHasHmoSplit ? (projectedHmoTrack?.id || null) : null,
-      hmo_provider_track_name: projectedHasHmoSplit ? (projectedHmoTrack?.name || null) : null,
-      hmo_student_copay_amount: projectedHasHmoSplit ? projectedCoveredCustomerAmount : 0,
-      hmo_insurer_claim_amount: projectedHasHmoSplit ? projectedCoveredInsurerAmount : 0,
-      post_coverage_policy: projectedCoverageDecision?.status === 'post_coverage' ? projectedCoverageDecision.post_coverage_policy : null,
-      post_coverage_customer_charge_amount: projectedCoverageDecision?.status === 'post_coverage' ? projectedPostCoverageChargeAmount : 0,
+      coverage_status: projectedCharge?.coverage_status || null,
+      coverage_reason: projectedBlockReason,
+      hmo_authorization_id: projectedHasHmoSplit ? projectedCharge.hmo_authorization_id : null,
+      hmo_provider_id: projectedHasHmoSplit ? (projectedAuthorization?.provider_id || null) : null,
+      hmo_provider_name: projectedHasHmoSplit ? (projectedAuthorization?.hmo_provider_name || null) : null,
+      hmo_provider_track_id: projectedHasHmoSplit ? (projectedAuthorization?.provider_track_id || null) : null,
+      hmo_student_copay_amount: projectedHasHmoSplit ? projectedChargeAmount : 0,
+      hmo_insurer_claim_amount: projectedHasHmoSplit ? coerceAgorot(projectedCharge.hmo_claim_amount) : 0,
+      post_coverage_policy: projectedPostCoveragePolicy,
+      post_coverage_customer_charge_amount: projectedIsPostCoverage ? projectedChargeAmount : 0,
       instructor_earning_before: lessonEarningAmount,
       instructor_earning_after: projectedShouldInstructorEarn ? inferredLessonEarningAmount : 0,
       instructor_earning_removed: currentShouldInstructorEarn && !projectedShouldInstructorEarn && lessonEarningAmount !== 0 ? lessonEarningAmount : 0,

@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDesiredChargeDescriptors } from '../api/_shared/BillingLedgerService.js';
-import { buildBillingDecision } from '../api/_shared/student-billing.js';
 import { buildAttendanceTransitionAuditChanges } from '../api/_shared/attendance-audit.js';
 
 const BASE_POLICIES = {
@@ -79,34 +78,6 @@ function coverageDecision(overrides = {}) {
 }
 
 describe('finance preview contract - billing descriptors', () => {
-  it('builds billing decision from explicit preview HMO context', async () => {
-    const participant = {
-      participant_status: 'attended',
-      client_profile_id: 'cp-1',
-      student_id: 'st-1',
-    };
-    const instance = {
-      service_id: 'svc-1',
-      datetime_start: '2026-04-14T10:00:00.000Z',
-      status: 'completed',
-    };
-    const decision = await buildBillingDecision({
-      participant,
-      instance,
-      service: service(18000),
-      coverageDecision: coverageDecision(),
-      policies: BASE_POLICIES,
-    });
-
-    assert.equal(decision.shouldCharge, true);
-    assert.equal(decision.usageType, 'hmo_split');
-    assert.equal(decision.chargeAmount, 1000);
-    assert.equal(decision.billingReason, 'covered_hmo_charge');
-    assert.equal(decision.pricingBreakdown.hmo_authorization_id, 'auth-1');
-    assert.equal(decision.pricingBreakdown.student_charge_amount, 1000);
-    assert.equal(decision.pricingBreakdown.insurer_claim_amount, 12000);
-  });
-
   it('builds HMO split charges from assigned track amounts', () => {
     const participant = {
       participant_status: 'attended',
@@ -133,40 +104,6 @@ describe('finance preview contract - billing descriptors', () => {
     assert.equal(hmoEntry.amount, 12000);
     assert.equal(studentEntry.hmoAuthorizationId, 'auth-1');
     assert.equal(hmoEntry.hmoAuthorizationId, 'auth-1');
-  });
-
-  it('reports zero student preview charge when the assigned track is fully paid by HMO', async () => {
-    const participant = {
-      participant_status: 'attended',
-      client_profile_id: 'cp-1',
-      student_id: 'st-1',
-    };
-    const instance = {
-      service_id: 'svc-1',
-      datetime_start: '2026-04-14T10:00:00.000Z',
-      status: 'completed',
-    };
-    const decision = await buildBillingDecision({
-      participant,
-      instance,
-      service: service(18000),
-      coverageDecision: coverageDecision({
-        authorization_id: 'auth-2',
-        authorization: {
-          id: 'auth-2',
-          provider_id: 'hmo-2',
-          provider_track_id: 'track-2',
-          provider_track: { id: 'track-2', payment_mode: 'fully_paid_by_hmo' },
-        },
-        covered_customer_charge_amount: 0,
-        covered_insurer_claim_amount: 9500,
-      }),
-      policies: BASE_POLICIES,
-    });
-
-    assert.equal(decision.chargeAmount, 0);
-    assert.equal(decision.pricingBreakdown.student_charge_amount, 0);
-    assert.equal(decision.pricingBreakdown.insurer_claim_amount, 9500);
   });
 
   it('supports fully paid by HMO track without charging the student balance', () => {
@@ -242,91 +179,6 @@ describe('finance preview contract - billing descriptors', () => {
     assert.equal(result.entries.length, 1);
     assert.equal(result.entries[0].accountType, 'student');
     assert.equal(result.entries[0].amount, 18000);
-  });
-
-  for (const status of ['no_show', 'cancelled_student', 'cancelled_clinic']) {
-    it(`charges ${status} with private student service rate by default for active HMO coverage`, async () => {
-      const participant = {
-        participant_status: status,
-        client_profile_id: 'cp-1',
-        student_id: 'st-1',
-      };
-      const instance = {
-        service_id: 'svc-1',
-        datetime_start: '2026-04-14T10:00:00.000Z',
-        status: status === 'no_show' ? 'completed' : status,
-      };
-      const decision = await buildBillingDecision({
-        participant,
-        instance,
-        service: service(18000),
-        coverageDecision: coverageDecision(),
-        policies: BILLABLE_NON_ATTENDANCE_POLICIES,
-      });
-
-      assert.equal(decision.shouldCharge, true);
-      assert.equal(decision.usageType, 'standard');
-      assert.equal(decision.chargeAmount, 18000);
-      assert.equal(decision.billingReason, 'hmo_non_attendance_service_rate_charge');
-      assert.equal(decision.splitAmounts, null);
-      assert.equal(decision.pricingBreakdown.student_charge_amount, 18000);
-      assert.equal(decision.pricingBreakdown.insurer_claim_amount, 0);
-      assert.equal(decision.pricingBreakdown.hmo_authorization_id, 'auth-1');
-    });
-  }
-
-  it('charges a billable no-show only the copay under copay_only, and claims nothing from the fund', async () => {
-    const participant = {
-      participant_status: 'no_show',
-      client_profile_id: 'cp-1',
-      student_id: 'st-1',
-    };
-    const decision = await buildBillingDecision({
-      participant,
-      instance: {
-        service_id: 'svc-1',
-        datetime_start: '2026-04-14T10:00:00.000Z',
-        status: 'completed',
-      },
-      service: service(18000),
-      coverageDecision: coverageDecision(),
-      policies: {
-        ...BILLABLE_NON_ATTENDANCE_POLICIES,
-        hmoNonAttendanceBillingPolicy: 'copay_only',
-      },
-    });
-
-    assert.equal(decision.billingReason, 'hmo_non_attendance_copay_only');
-    assert.equal(decision.usageType, 'standard');
-    assert.equal(decision.chargeAmount, 1000);
-    assert.equal(decision.pricingBreakdown.insurer_claim_amount, 0);
-  });
-
-  it('uses post-coverage explicit student amount for non-attendance after entitlement exhaustion', async () => {
-    const result = buildDesiredChargeDescriptors({
-      participant: {
-        participant_status: 'cancelled_student',
-        client_profile_id: 'cp-1',
-        student_id: 'st-1',
-      },
-      service: service(18000),
-      coverageDecision: coverageDecision({
-        status: 'post_coverage',
-        reason: 'authorization_exhausted',
-        covered_customer_charge_amount: 1000,
-        covered_insurer_claim_amount: 12000,
-        post_coverage_policy: 'explicit_customer_charge',
-        post_coverage_customer_charge_amount: 4500,
-      }),
-      policies: BILLABLE_NON_ATTENDANCE_POLICIES,
-    });
-
-    assert.equal(result.status, 'debited');
-    assert.equal(result.billingReason, 'post_coverage_explicit_customer_charge');
-    assert.equal(result.entries.length, 1);
-    assert.equal(result.entries[0].accountType, 'student');
-    assert.equal(result.entries[0].amount, 4500);
-    assert.equal(result.entries[0].hmoAuthorizationId, 'auth-1');
   });
 
   it('returns not chargeable for scheduled status (restore baseline)', () => {

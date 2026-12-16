@@ -111,40 +111,68 @@ export function computeLiveCharges(facts, { now = new Date() } = {}) {
   return { charges, months: summarizeChargesByMonth(charges) };
 }
 
+// A charge waiver is only for an absence: a participant moved to any other status loses it.
+const WAIVABLE_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
+
+function definedFields(fields) {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null && value !== ''));
+}
+
 /**
- * One participant's live charge now and after a change that has not been saved: a new participant
- * status, its waiver after the save and the lesson's status. The lesson dialog previews a change
- * with it, so the preview is the charge the wallet will show, not a difference against ledger rows.
- * `before` and `after` are resolveParticipantCharge results, or null when the participant is not in
- * the facts.
+ * The live charge of every participant of one lesson, now and after a change that is not saved:
+ * the lesson's `instance` patch (`datetime_start`, `duration_minutes`, `service_id`, `status`) and
+ * per-participant patches (`{ id, participant_status, charge_waived_at }`; leave `charge_waived_at`
+ * out to keep the stored waiver while the participant stays absent). The lesson dialog and a
+ * correction preview a change with it, so a preview shows the charge the wallet will show.
+ * Returns a Map of participant id to `{ before, after }` (resolveParticipantCharge results).
  */
+export function projectLessonCharges(facts, lessonInstanceId, { instance = {}, participants = [] } = {}, { now = new Date() } = {}) {
+  const instanceId = normalizeString(lessonInstanceId);
+  const patches = new Map((participants || [])
+    .map((patch) => [normalizeString(patch?.id), patch])
+    .filter(([id]) => id));
+  const instancePatch = definedFields({
+    datetime_start: instance?.datetime_start,
+    duration_minutes: instance?.duration_minutes,
+    service_id: instance?.service_id,
+    instance_status: instance?.status,
+  });
+  const lessonRows = (facts?.participants || []).filter((row) => row.lesson_instance_id === instanceId);
+  const projected = {
+    ...facts,
+    participants: (facts?.participants || []).map((row) => {
+      if (row.lesson_instance_id !== instanceId) return row;
+      const next = { ...row, ...instancePatch };
+      const patch = patches.get(row.id);
+      if (!patch) return next;
+      const status = normalizeString(patch.participant_status) || row.participant_status;
+      const waivedAt = Object.hasOwn(patch, 'charge_waived_at')
+        ? patch.charge_waived_at || null
+        : (WAIVABLE_STATUSES.has(status) ? row.charge_waived_at : null);
+      return { ...next, participant_status: status, charge_waived_at: waivedAt };
+    }),
+  };
+  const byParticipant = (charges) => new Map(charges
+    .filter((charge) => charge.lesson_instance_id === instanceId)
+    .map((charge) => [charge.lesson_participant_id, charge]));
+  const before = byParticipant(computeLiveCharges(facts, { now }).charges);
+  const after = byParticipant(computeLiveCharges(projected, { now }).charges);
+  return new Map(lessonRows.map((row) => [row.id, { before: before.get(row.id) || null, after: after.get(row.id) || null }]));
+}
+
+/** One participant's projection (projectLessonCharges); `{ before: null, after: null }` when absent. */
 export function projectParticipantCharge(facts, participantId, {
   participantStatus,
   chargeWaivedAt = null,
   instanceStatus = null,
 } = {}, { now = new Date() } = {}) {
   const id = normalizeString(participantId);
-  const find = (charges) => charges.find((charge) => charge.lesson_participant_id === id) || null;
-  const before = find(computeLiveCharges(facts, { now }).charges);
-  const target = (facts?.participants || []).find((row) => row.id === id);
-  if (!target) return { before, after: null };
-  const projected = {
-    ...facts,
-    participants: facts.participants.map((row) => {
-      if (row.id === id) {
-        return {
-          ...row,
-          participant_status: participantStatus || row.participant_status,
-          charge_waived_at: chargeWaivedAt || null,
-          instance_status: instanceStatus || row.instance_status,
-        };
-      }
-      return row.lesson_instance_id === target.lesson_instance_id && instanceStatus
-        ? { ...row, instance_status: instanceStatus }
-        : row;
-    }),
-  };
-  return { before, after: find(computeLiveCharges(projected, { now }).charges) };
+  const row = (facts?.participants || []).find((candidate) => candidate.id === id);
+  if (!row) return { before: null, after: null };
+  return projectLessonCharges(facts, row.lesson_instance_id, {
+    instance: { status: instanceStatus },
+    participants: [{ id, participant_status: participantStatus, charge_waived_at: chargeWaivedAt || null }],
+  }, { now }).get(id);
 }
 
 const PAYMENT_SOURCE_TYPES = new Set(['manual_payment']);

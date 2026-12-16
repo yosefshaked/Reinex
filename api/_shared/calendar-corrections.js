@@ -3,15 +3,12 @@ import { loadWaivedParticipantIds, loadFinancePolicies } from './employee-financ
 import { resolveCountedLesson } from './pay-calculation.js';
 import { normalizeEntityVersion } from './calendar-editing.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
-import { buildBillingDecision, buildDirectClientBillingDecision } from './student-billing.js';
+import { loadBillingFacts, projectLessonCharges } from './billing-facts.js';
 import { normalizeLessonInstanceStatus } from './lesson-instance-status.js';
 import { coerceAgorot } from './currency.js';
 import { LESSON_PAY_BASES, loadRateHistoryRows } from './rate-history.js';
 import { localDateKey, todayKey } from './local-time.js';
 import { selectInChunks } from './query-chunks.js';
-import { loadServicePriceRows, servicePriceOnDate } from './service-prices.js';
-
-const LESSON_BILLING_USAGE_TYPES = ['lesson_charge', 'reversal', 'manual_adjustment', 'manual_payment'];
 
 // Every read here is scoped to the organisation the request is signed in to; a missing org id is a
 // bug in the caller, never "all organisations".
@@ -103,47 +100,22 @@ function applyParticipantPatches(participants, participantPatches) {
   });
 }
 
-/** The services by id, each with its price on `onDate` (the corrected lesson's date). */
-async function loadServicesMap(tenantClient, orgId, serviceIds = [], { onDate } = {}) {
+/** The services by id, with their payment model (instructor pay reads it). */
+async function loadServicesMap(tenantClient, orgId, serviceIds = []) {
   const ids = Array.from(new Set(asArray(serviceIds).map((value) => normalizeString(value)).filter(Boolean)));
   if (ids.length === 0) {
     return new Map();
   }
 
-  const [{ data, error }, priceRows] = await Promise.all([
-    selectInChunks(() => withOrgScope(tenantClient, 'Services', orgId).select('id, payment_model'), 'id', ids),
-    loadServicePriceRows(tenantClient, orgId),
-  ]);
-
+  const { data, error } = await selectInChunks(
+    () => withOrgScope(tenantClient, 'Services', orgId).select('id, payment_model'),
+    'id',
+    ids,
+  );
   if (error) {
     throw error;
   }
-
-  const priceDate = localDateKey(onDate) || todayKey();
-  return new Map(asArray(data).map((service) => [service.id, {
-    ...service,
-    default_customer_charge_amount: servicePriceOnDate(priceRows, service.id, priceDate),
-  }]));
-}
-
-async function computeParticipantChargeDecision(tenantClient, instance, participant, serviceMap, policies) {
-  if (participant?.student_id) {
-    return buildBillingDecision({
-      participant,
-      instance,
-      tenantClient,
-      orgId: normalizeString(instance?.org_id),
-      service: serviceMap.get(instance?.service_id) || null,
-      policies,
-    });
-  }
-
-  return buildDirectClientBillingDecision({
-    participant,
-    instance,
-    service: serviceMap.get(instance?.service_id) || null,
-    policies,
-  });
+  return new Map(asArray(data).map((service) => [service.id, service]));
 }
 
 function validateCorrectionEffectiveState(instance, participants) {
@@ -204,13 +176,7 @@ async function loadCorrectionContext(tenantClient, orgId, originalInstanceId) {
   }));
   const participantIds = participantRows.map((participant) => participant.id);
 
-  const [{ data: ledgerRows, error: ledgerError }, { data: instanceLocks, error: instanceLocksError }, { data: participantLocks, error: participantLocksError }, { data: latestCorrectionRows, error: latestCorrectionError }, { data: correctionLedgerRows, error: correctionLedgerError }] = await Promise.all([
-    participantIds.length > 0
-      ? withOrgScope(tenantClient, 'ledger_transactions', orgId)
-        .select('id, student_id, client_profile_id, hmo_provider_id, direction, source_type, amount, lesson_participant_id, reverses_transaction_id, metadata')
-        .in('lesson_participant_id', participantIds)
-        .in('source_type', LESSON_BILLING_USAGE_TYPES)
-      : Promise.resolve({ data: [], error: null }),
+  const [{ data: instanceLocks, error: instanceLocksError }, { data: participantLocks, error: participantLocksError }, { data: latestCorrectionRows, error: latestCorrectionError }, { data: correctionLedgerRows, error: correctionLedgerError }] = await Promise.all([
     withOrgScope(tenantClient, 'instance_locks', orgId)
       .select('id, lesson_instance_id, lock_source_type, lock_source_id, lock_reason, created_at, metadata')
       .eq('lesson_instance_id', originalInstanceId),
@@ -230,9 +196,6 @@ async function loadCorrectionContext(tenantClient, orgId, originalInstanceId) {
       .contains('metadata', { source_type: 'calendar_instance_correction', original_instance_id: originalInstanceId }),
   ]);
 
-  if (ledgerError) {
-    throw ledgerError;
-  }
   if (instanceLocksError) {
     throw instanceLocksError;
   }
@@ -265,7 +228,6 @@ async function loadCorrectionContext(tenantClient, orgId, originalInstanceId) {
     instance,
     participants: participantRows,
     latestCorrection: asArray(latestCorrectionRows)[0] || null,
-    ledgerRows: asArray(ledgerRows),
     correctionLedgerRows: asArray(correctionLedgerRows),
     instanceLocks: asArray(instanceLocks),
     participantLocks: asArray(participantLocks),
@@ -329,7 +291,7 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
     context.instance.service_id,
     currentInstance.service_id,
     effectiveInstance.service_id,
-  ], { onDate: effectiveInstance.datetime_start });
+  ]);
   const waivedParticipantIds = await loadWaivedParticipantIds(
     tenantClient,
     orgId,
@@ -354,19 +316,34 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
   const proposedPayout = roundCurrency(proposedPay.payout_amount);
   const currentWorkedMinutes = currentPay.counted ? currentPay.duration_minutes : 0;
   const proposedWorkedMinutes = proposedPay.counted ? proposedPay.duration_minutes : 0;
-  const currentChargeMap = buildChargeMap([...context.ledgerRows, ...context.correctionLedgerRows]);
+  // The client's charge, by the live engine the wallet uses. An earlier correction left the lesson
+  // rows as they were and wrote the difference as an adjustment, so the charge today is the live
+  // charge of the stored lesson plus those adjustments; the corrected charge is the live charge of
+  // the corrected lesson.
+  const correctionAdjustments = buildChargeMap(context.correctionLedgerRows);
+  const clientProfileIds = Array.from(new Set(effectiveParticipants
+    .map((participant) => normalizeString(participant?.client_profile_id))
+    .filter(Boolean)));
+  const chargeProjection = new Map();
+  for (const facts of await Promise.all(clientProfileIds.map((clientProfileId) => (
+    loadBillingFacts(tenantClient, orgId, { clientProfileId })
+  )))) {
+    const projection = projectLessonCharges(facts, originalInstanceId, {
+      instance: effectiveInstance,
+      participants: effectiveParticipants.map((participant) => ({
+        id: participant.id,
+        participant_status: participant.participant_status,
+      })),
+    }, { now });
+    for (const [participantId, charge] of projection) chargeProjection.set(participantId, charge);
+  }
+  const chargedAmount = (charge) => (charge?.counted ? roundCurrency(charge.amount) : 0);
 
-  const participantImpact = await Promise.all(effectiveParticipants.map(async (participant) => {
+  const participantImpact = effectiveParticipants.map((participant) => {
     const originalParticipant = currentParticipants.find((row) => row.id === participant.id) || participant;
-    const currentCharge = roundCurrency(currentChargeMap.get(participant.id) || 0);
-    const proposedDecision = await computeParticipantChargeDecision(
-      tenantClient,
-      effectiveInstance,
-      participant,
-      serviceMap,
-      policies,
-    );
-    const proposedCharge = proposedDecision.shouldCharge ? roundCurrency(proposedDecision.chargeAmount) : 0;
+    const charge = chargeProjection.get(participant.id) || { before: null, after: null };
+    const currentCharge = roundCurrency(chargedAmount(charge.before) + (correctionAdjustments.get(participant.id) || 0));
+    const proposedCharge = chargedAmount(charge.after);
     const delta = roundCurrency(proposedCharge - currentCharge);
     const participantClaimLocks = context.participantLocks.filter((lock) => lock.lesson_participant_id === participant.id && lock.lock_source_type === 'claim_batch');
     const paidClaimBatchIds = participantClaimLocks
@@ -384,11 +361,11 @@ export async function buildInstanceCorrectionPreview(tenantClient, options) {
       proposed_charge: proposedCharge,
       delta_amount: delta,
       billing_mode: participant.student_id ? 'student_commitment' : 'direct_client',
-      billing_status: proposedDecision.billingStatus || null,
-      billing_reason: proposedDecision.billingReason || null,
+      billing_status: charge.after?.blocked ? 'blocked' : (proposedCharge > 0 ? 'charged' : 'not_charged'),
+      billing_reason: charge.after?.blocked || null,
       paid_claim_batch_ids: paidClaimBatchIds,
     };
-  }));
+  });
 
   const paidClaimBatchIds = Array.from(new Set([
     ...context.instanceLocks

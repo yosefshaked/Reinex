@@ -224,6 +224,88 @@
             "wallet.balance": -10000,
             "wallet.unmarked_count": 0
           }
+        },
+        {
+          "id": "correction-preview-unchanged",
+          "action": "apiCall",
+          "description": "A correction that changes nothing shows no charge difference (the charge today is the live one)",
+          "method": "POST",
+          "endpoint": "/api/calendar/corrections",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "preview",
+            "original_instance_id": "{{WALLET_INSTANCE_ID}}",
+            "participant_patches": [
+              {
+                "participant_id": "{{WALLET_PARTICIPANT_ID}}",
+                "participant_status": "attended"
+              }
+            ]
+          },
+          "expectedFields": {
+            "impact_snapshot.billing.affected_participants.length": 0
+          }
+        },
+        {
+          "id": "correction-preview-cancel",
+          "action": "apiCall",
+          "description": "A correction to a clinic cancellation returns the live charge",
+          "method": "POST",
+          "endpoint": "/api/calendar/corrections",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "preview",
+            "original_instance_id": "{{WALLET_INSTANCE_ID}}",
+            "participant_patches": [
+              {
+                "participant_id": "{{WALLET_PARTICIPANT_ID}}",
+                "participant_status": "cancelled_clinic"
+              }
+            ]
+          },
+          "expectedFields": {
+            "impact_snapshot.billing.affected_participants.0.current_charge": 10000,
+            "impact_snapshot.billing.affected_participants.0.proposed_charge": 0,
+            "impact_snapshot.billing.affected_participants.0.delta_amount": -10000
+          }
+        },
+        {
+          "id": "dialog-preview-unchanged",
+          "action": "apiCall",
+          "description": "The lesson dialog's preview reads the live charge before the change",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "preview-participant-status-change",
+            "instance_id": "{{WALLET_INSTANCE_ID}}",
+            "participant_id": "{{WALLET_PARTICIPANT_ID}}",
+            "target_participant_status": "attended"
+          },
+          "expectedFields": {
+            "projected.billing_amount_before": 10000,
+            "projected.billing_amount_after": 10000,
+            "projected.billing_amount_added": 0
+          }
+        },
+        {
+          "id": "dialog-preview-cancel",
+          "action": "apiCall",
+          "description": "The lesson dialog's preview returns the charge on a clinic cancellation",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "preview-participant-status-change",
+            "instance_id": "{{WALLET_INSTANCE_ID}}",
+            "participant_id": "{{WALLET_PARTICIPANT_ID}}",
+            "target_participant_status": "cancelled_clinic"
+          },
+          "expectedFields": {
+            "projected.billing_amount_before": 10000,
+            "projected.billing_amount_after": 0,
+            "projected.billing_amount_reversed": 10000
+          }
         }
       ]
     },

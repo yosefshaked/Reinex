@@ -106,3 +106,34 @@ test('projectParticipantCharge: the charge now and after an unsaved change, by t
 
   assert.deepEqual(projectParticipantCharge(facts, 'missing', { participantStatus: 'attended' }, { now: NOW }), { before: null, after: null });
 });
+
+test('projectLessonCharges: a correction of the whole lesson, by the live engine', async () => {
+  const { projectLessonCharges } = await import('../api/_shared/billing-facts.js');
+  const lesson = {
+    ...facts,
+    authorizations: [],
+    participants: [
+      { ...row('a', '2027-01-10T08:00:00Z', { student: 'st-a', client: 'cp-a' }), lesson_instance_id: 'li-x' },
+      { ...row('b', '2027-01-10T08:00:00Z', { status: 'no_show', student: 'st-b', client: 'cp-b', waived: '2027-01-10T09:00:00Z' }), lesson_instance_id: 'li-x' },
+      row('other', '2027-01-11T08:00:00Z'),
+    ],
+    servicePriceRows: [
+      { service_id: 'svc-1', effective_date: '2000-01-01', amount: 18000 },
+      { service_id: 'svc-2', effective_date: '2000-01-01', amount: 25000 },
+    ],
+  };
+
+  const projection = projectLessonCharges(lesson, 'li-x', {
+    instance: { service_id: 'svc-2' },
+    participants: [{ id: 'b', participant_status: 'attended' }],
+  }, { now: NOW });
+
+  assert.deepEqual([...projection.keys()], ['a', 'b'], 'only the lesson\'s participants');
+  // The service changes for everyone in the lesson.
+  assert.equal(projection.get('a').before.amount, 18000);
+  assert.equal(projection.get('a').after.amount, 25000);
+  // A waiver is only for an absence: marked attended, the participant is charged.
+  assert.equal(projection.get('b').before.counted, false);
+  assert.equal(projection.get('b').after.counted, true);
+  assert.equal(projection.get('b').after.amount, 25000);
+});
