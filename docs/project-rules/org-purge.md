@@ -153,10 +153,10 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 | 9.2 | `public."Settings"` | `org_id → organizations(id)` | Standalone. |
 | 9.3 | `public.ledger_accounts` | `org_id → organizations(id)` | v2 ledger chart-of-accounts. Ledger transactions already deleted. |
 | 9.4 | `public."SettingsHistory"` | `org_id → organizations(id)` | Standalone. |
-| 9.5 | `public.import_commit_ledger` | `workspace_id → import_workspaces(id)`, `candidate_id → import_candidates(id)` (CASCADE) | The import staging tables cascade from the organization, which is only tombstoned, so they are deleted explicitly. |
+| 9.5 | `public.import_commit_ledger` | `workspace_id → import_workspaces(id)`, `candidate_id → import_candidates(id)` (CASCADE) | The import staging tables cascade from the organization, which is only tombstoned, so they are deleted explicitly. **First the org's uploaded import files are removed from managed storage (R2), the prefix `imports/{orgId}/` (`deleteOrgImportFiles` in `api/org-purge/storage-handler.js`); a failure is reported under `import_files.error` and never stops the DB purge.** |
 | 9.6 | `public.import_candidates` | `workspace_id → import_workspaces(id)` (CASCADE) | |
 | 9.7 | `public.import_rows` | `workspace_id → import_workspaces(id)` (CASCADE) | |
-| 9.8 | `public.import_workspaces` | `org_id → organizations(id) ON DELETE CASCADE` | The uploaded source files in R2 are not removed by the purge. |
+| 9.8 | `public.import_workspaces` | `org_id → organizations(id) ON DELETE CASCADE` | Its uploaded source files were removed at 9.5. |
 
 #### Phase 10 — Instructor profiles
 
@@ -619,6 +619,12 @@ This prevents two concurrent execute calls for the same org.
     "files_failed": 0,
     "failed_paths": []
   },
+  "import_files": {
+    "prefix": "imports/<uuid>/",
+    "deleted": 3,
+    "skipped": false,
+    "error": null
+  },
   "audit_log_event_id": "uuid"
 }
 ```
@@ -680,7 +686,7 @@ await client
   .eq('org_id', orgId);
 ```
 
-**Storage failure policy:** Failed storage paths are recorded in the execute response under `storage.failed_paths`. A background reconciliation job (not in scope for v1) sweeps for orphaned storage paths by diffing Storage bucket listing against active `Documents` rows. Failed paths accumulate there naturally.
+**Storage failure policy:** Failed storage paths are recorded in the execute response under `storage.failed_paths`. A background reconciliation job (not in scope for v1) sweeps for orphaned storage paths by diffing Storage bucket listing against active `Documents` rows. Failed paths accumulate there naturally. The import uploads in R2 are removed by prefix at step 9.5; when that fails, `import_files.error` (also in the audit entry) says so and the prefix is removed by hand. `skipped` means managed storage is not configured, so nothing was uploaded.
 
 ---
 

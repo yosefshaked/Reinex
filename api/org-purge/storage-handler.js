@@ -17,6 +17,8 @@
  * @property {string[]} failedPaths  - Paths that could not be deleted (for reconciliation).
  */
 
+import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
+
 const BATCH_SIZE = 1000; // Supabase Storage batch remove limit
 
 /**
@@ -73,4 +75,40 @@ export async function deleteOrgStorageFiles(client, orgId, env) {
     failed: failedPaths.length,
     failedPaths,
   };
+}
+
+/**
+ * @typedef {Object} ImportFilesResult
+ * @property {string}      prefix   - The R2 prefix of the org's import uploads.
+ * @property {number}      deleted  - Number of objects removed.
+ * @property {boolean}     skipped  - True when managed storage is not configured (nothing was ever uploaded).
+ * @property {string|null} error    - The failure message, if the removal failed.
+ */
+
+/**
+ * Deletes the source files the org uploaded to import workspaces. They live in managed storage (R2)
+ * under `imports/{orgId}/` (api/import-workspaces-upload-url). Like the Documents files, a failure
+ * never aborts the DB purge: it is returned for manual reconciliation.
+ *
+ * @param {string} orgId
+ * @param {Record<string, string>} env  Function environment (SYSTEM_R2_*).
+ * @param {{ getDriver?: typeof getStorageDriver }} [deps]
+ * @returns {Promise<ImportFilesResult>}
+ */
+export async function deleteOrgImportFiles(orgId, env, { getDriver = getStorageDriver } = {}) {
+  const prefix = `imports/${orgId}/`;
+  let driver;
+  try {
+    driver = getDriver('managed', null, env);
+  } catch (error) {
+    // No managed storage configured: no import file could have been uploaded.
+    return { prefix, deleted: 0, skipped: true, error: null, reason: error?.message ?? null };
+  }
+  try {
+    const deleted = await driver.deletePrefix(prefix);
+    return { prefix, deleted: Number(deleted) || 0, skipped: false, error: null };
+  } catch (error) {
+    console.error('[storage-handler] import files removal failed', error?.message, 'prefix:', prefix);
+    return { prefix, deleted: 0, skipped: false, error: error?.message ?? 'unknown' };
+  }
 }

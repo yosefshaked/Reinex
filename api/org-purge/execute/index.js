@@ -217,7 +217,7 @@ export default async function executePurge(context, req) {
     // 8. Execute all 14 phases (phases 1–13 hard delete, 8 storage-aware, 14 tombstone).
     context.log?.info?.('[org-purge/execute] starting phase runner', { orgId, planId, adminId: admin.userId });
 
-    const { deletedCounts, tombstonedOrg, phaseErrors, storage } =
+    const { deletedCounts, tombstonedOrg, phaseErrors, storage, importFiles } =
       await executePhases(client, orgId, orgName, env);
 
     // 9. Write the permanent audit_log entry.
@@ -243,6 +243,7 @@ export default async function executePurge(context, req) {
           storage_deleted:      storage.deleted,
           storage_failed:       storage.failed,
           storage_failed_paths: storage.failedPaths,
+          import_files:         importFiles,
           phase_errors:         phaseErrors,
           before_state: {
             original_org_name: orgName,
@@ -263,6 +264,7 @@ export default async function executePurge(context, req) {
       orgId, orgName, durationMs, planId, adminId: admin.userId,
       phaseErrorCount: phaseErrors.length,
       storageFailures: storage.failed,
+      importFilesError: importFiles.error,
     });
 
     return respond(context, 200, {
@@ -282,6 +284,12 @@ export default async function executePurge(context, req) {
         files_deleted:   storage.deleted,
         files_failed:    storage.failed,
         failed_paths:    storage.failedPaths,
+      },
+      import_files: {
+        prefix:  importFiles.prefix,
+        deleted: importFiles.deleted,
+        skipped: importFiles.skipped,
+        error:   importFiles.error,
       },
       phase_errors:      phaseErrors,
       audit_log_event_id: auditLogEventId,

@@ -23,7 +23,7 @@
  */
 
 import { DELETABLE_ENTRIES, TOMBSTONE_ENTRY } from './purge-manifest.js';
-import { deleteOrgStorageFiles } from './storage-handler.js';
+import { deleteOrgImportFiles, deleteOrgStorageFiles } from './storage-handler.js';
 
 /**
  * @typedef {Object} ExecutePhasesResult
@@ -31,6 +31,7 @@ import { deleteOrgStorageFiles } from './storage-handler.js';
  * @property {TombstonedOrg} tombstonedOrg            - Tombstone result for the org row.
  * @property {PhaseError[]}  phaseErrors              - Non-fatal per-table errors logged for diagnostics.
  * @property {import('./storage-handler.js').StorageResult} storage - Storage cleanup result.
+ * @property {import('./storage-handler.js').ImportFilesResult} importFiles - The import uploads (R2) cleanup result.
  *
  * @typedef {Object} TombstonedOrg
  * @property {string} id
@@ -50,20 +51,29 @@ import { deleteOrgStorageFiles } from './storage-handler.js';
  * @param {import('@supabase/supabase-js').SupabaseClient} client  Service-role client.
  * @param {string} orgId     UUID of the org to purge.
  * @param {string} orgName   Live org name captured at prepare time (used for tombstone).
- * @param {Record<string, string>} env  Azure Function environment (for storage bucket name).
+ * @param {Record<string, string>} env  Azure Function environment (for storage bucket name and R2).
+ * @param {{ deleteImportFiles?: typeof deleteOrgImportFiles, deleteStorageFiles?: typeof deleteOrgStorageFiles }} [deps]
  * @returns {Promise<ExecutePhasesResult>}
  */
-export async function executePhases(client, orgId, orgName, env) {
+export async function executePhases(client, orgId, orgName, env, {
+  deleteImportFiles = deleteOrgImportFiles,
+  deleteStorageFiles = deleteOrgStorageFiles,
+} = {}) {
   const deletedCounts = {};
   const phaseErrors = [];
   let storage = { attempted: 0, deleted: 0, failed: 0, failedPaths: [] };
+  let importFiles = { prefix: `imports/${orgId}/`, deleted: 0, skipped: true, error: null };
 
   // ── Phase 1–13 + 14.1–14.3: hard_delete entries ───────────────────────────
   for (const entry of DELETABLE_ENTRIES) {
     // Phase 8.1: run storage cleanup BEFORE deleting DB rows.
     if (entry.phase === 8 && entry.table === 'Documents') {
-      storage = await deleteOrgStorageFiles(client, orgId, env);
+      storage = await deleteStorageFiles(client, orgId, env);
       // Fall through — DB rows are deleted below regardless of storage outcome.
+    }
+    // Phase 9.5: the import uploads (R2) go with the first import table; never aborts the purge.
+    if (entry.table === 'import_commit_ledger') {
+      importFiles = await deleteImportFiles(orgId, env);
     }
 
     try {
@@ -90,7 +100,7 @@ export async function executePhases(client, orgId, orgName, env) {
   // ── Phase 14.4: tombstone the organizations row ────────────────────────────
   const tombstonedOrg = await applyTombstone(client, orgId, orgName, phaseErrors);
 
-  return { deletedCounts, tombstonedOrg, phaseErrors, storage };
+  return { deletedCounts, tombstonedOrg, phaseErrors, storage, importFiles };
 }
 
 /**
