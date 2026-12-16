@@ -92,7 +92,8 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 |---|-------|-----------------|-------|
 | 2.1 | `public.ledger_transactions` | `client_profile_id → client_profiles(id) ON DELETE CASCADE`; `student_id → students(id) ON DELETE CASCADE`; `commitment_id → commitments(id) ON DELETE CASCADE` | Delete explicitly to surface row count before parents are removed. |
 | 2.2 | `public.insurance_submissions` | `lesson_participant_id → lesson_participants(id) ON DELETE RESTRICT`; `hmo_authorization_id → hmo_authorizations(id) ON DELETE RESTRICT` | Must be deleted before participants and authorizations. |
-| 2.3 | `public.finance_corrections` | `employee_id → "Employees"(id)` | No cascade on FK. Delete before employees. |
+| 2.3 | `public.hmo_month_closures` | `hmo_provider_id → hmo_providers(id) ON DELETE RESTRICT` | Must be deleted before the funds. |
+| 2.4 | `public.finance_corrections` | `employee_id → "Employees"(id)` | No cascade on FK. Delete before employees. |
 
 #### Phase 3 — Employee attendance and leave
 
@@ -303,7 +304,7 @@ WHERE kcu.table_schema = 'public'
   AND kcu.table_name NOT IN (
     -- Inline the manifest table list here (or pass as array from JS)
     'instance_locks','participant_locks','calendar_instance_corrections',
-    'ledger_transactions','insurance_submissions','finance_corrections',
+    'ledger_transactions','insurance_submissions','hmo_month_closures','finance_corrections',
     'employee_leave_balance_events','employee_leave_days','employee_leave_entries',
     'employee_attendance_records','lesson_participants',
     'lesson_instances','lesson_template_overrides','lesson_templates',
@@ -493,6 +494,7 @@ This prevents two concurrent execute calls for the same org.
     "calendar_instance_corrections": 12,
     "ledger_transactions": 847,
     "insurance_submissions": 40,
+    "hmo_month_closures": 2,
     "finance_corrections": 14,
     "employee_leave_balance_events": 88,
     "employee_leave_days": 92,

@@ -655,6 +655,254 @@
           }
         }
       ]
+    },
+    {
+      "id": "api-hmo-pipeline-rejection",
+      "name": "API – A line the fund rejected (stage 7 S7, a partly paid month)",
+      "description": "Owner decisions 2026-12-16: a rejected line leaves the expected amount and the client pays the copay by default, or the full price; it is submitted again or closed; the month cannot be closed with a gap while a rejected line is open; a rejection is never voided.",
+      "steps": [
+        {
+          "id": "mark-for-rejection",
+          "action": "apiCall",
+          "description": "Marking the line submitted again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "mark_hmo_submitted",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "lesson_participant_ids": [
+              "{{PREV_PARTICIPANT_ID}}"
+            ]
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "submitted": 1
+          }
+        },
+        {
+          "id": "month-before-rejection",
+          "action": "apiCall",
+          "description": "The line is submitted",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "submitted"
+          },
+          "store": "HMO_REJECTED_ID",
+          "storeField": "lines.0.submission.id"
+        },
+        {
+          "id": "reject",
+          "action": "apiCall",
+          "description": "The fund rejected the line",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "reject_hmo_submission",
+            "submission_id": "{{HMO_REJECTED_ID}}",
+            "reason": "חסר אישור"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "rejected": "{{HMO_REJECTED_ID}}"
+          }
+        },
+        {
+          "id": "reject-again",
+          "action": "apiCall",
+          "description": "A rejected line cannot be rejected again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "reject_hmo_submission",
+            "submission_id": "{{HMO_REJECTED_ID}}",
+            "reason": "שוב"
+          },
+          "expectedStatus": 404,
+          "expectedFields": {
+            "message": "submission_not_found"
+          }
+        },
+        {
+          "id": "month-rejected",
+          "action": "apiCall",
+          "description": "The line is rejected and leaves the expected amount; the client pays the copay",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "rejected",
+            "lines.0.rejection.client_charge": "copay",
+            "lines.0.rejection.reason": "חסר אישור",
+            "lines.0.reasons.length": 0,
+            "totals.rejected.count": 1,
+            "payment.expected": 0,
+            "payment.can_close_with_gap": false
+          }
+        },
+        {
+          "id": "void-rejection",
+          "action": "apiCall",
+          "description": "A rejection is not voided",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "void_hmo_submission",
+            "submission_id": "{{HMO_REJECTED_ID}}"
+          },
+          "expectedStatus": 404,
+          "expectedFields": {
+            "message": "submission_not_found"
+          }
+        },
+        {
+          "id": "close-month-blocked",
+          "action": "apiCall",
+          "description": "The month cannot be closed with a gap now",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "close_hmo_month",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "reason": "קנס"
+          },
+          "expectedStatus": 409,
+          "expectedFields": {
+            "message": "month_close_not_allowed",
+            "open_rejections": 1
+          }
+        },
+        {
+          "id": "charge-full",
+          "action": "apiCall",
+          "description": "The client is charged the full price for the rejected line",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "set_hmo_rejection_charge",
+            "submission_id": "{{HMO_REJECTED_ID}}",
+            "client_charge": "full"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "client_charge": "full"
+          }
+        },
+        {
+          "id": "month-full-charge",
+          "action": "apiCall",
+          "description": "The rejected line now charges the full price",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.rejection.client_charge": "full"
+          }
+        },
+        {
+          "id": "resubmit",
+          "action": "apiCall",
+          "description": "The line is submitted again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "resubmit_hmo_line",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "submission_id": "{{HMO_REJECTED_ID}}"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "status": "resubmitted"
+          }
+        },
+        {
+          "id": "resubmit-again",
+          "action": "apiCall",
+          "description": "A resolved rejection is not submitted twice",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "resubmit_hmo_line",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "submission_id": "{{HMO_REJECTED_ID}}"
+          },
+          "expectedStatus": 404,
+          "expectedFields": {
+            "message": "rejection_not_found"
+          }
+        },
+        {
+          "id": "month-resubmitted",
+          "action": "apiCall",
+          "description": "The line is submitted again and expected",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "submitted",
+            "totals.rejected.count": 0,
+            "payment.expected": 10000
+          },
+          "store": "HMO_RESUBMITTED_ID",
+          "storeField": "lines.0.submission.id"
+        },
+        {
+          "id": "reject-resubmitted",
+          "action": "apiCall",
+          "description": "The fund rejected it again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "reject_hmo_submission",
+            "submission_id": "{{HMO_RESUBMITTED_ID}}",
+            "reason": "נדחה שוב"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "rejected": "{{HMO_RESUBMITTED_ID}}"
+          }
+        },
+        {
+          "id": "close-rejection",
+          "action": "apiCall",
+          "description": "The rejection is closed without another submission",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "close_hmo_rejection",
+            "submission_id": "{{HMO_RESUBMITTED_ID}}",
+            "note": "לא יוגש"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "closed": "{{HMO_RESUBMITTED_ID}}"
+          }
+        },
+        {
+          "id": "month-closed-line",
+          "action": "apiCall",
+          "description": "The line is closed and stays not paid",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "closed",
+            "lines.0.rejection.resolution_note": "לא יוגש",
+            "totals.closed.count": 1,
+            "totals.rejected.count": 0
+          }
+        }
+      ]
     }
   ]
 }

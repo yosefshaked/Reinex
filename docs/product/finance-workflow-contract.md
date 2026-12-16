@@ -99,11 +99,13 @@ Source: `src/features/calendar/components/LessonInstanceDialog.jsx`
 - Preview exposes explicit covered customer vs insurer split details from shared billing metadata, surfaces `post_coverage_charge` when entitlement is exhausted, and shows blocked billing reasons when preview cannot price the lesson.
 
 ### 6) HMO submission pipeline (current behavior)
-Source: `api/_shared/hmo-pipeline.js`, `api/billing` (`view=hmo_month`, `mark_hmo_submitted`, `void_hmo_submission`, `record_hmo_payment`)
+Source: `api/_shared/hmo-pipeline.js`, `api/billing` (`view=hmo_month`, `mark_hmo_submitted`, `void_hmo_submission`, `record_hmo_payment`, `reject_hmo_submission`, `set_hmo_rejection_charge`, `resubmit_hmo_line`, `close_hmo_rejection`, `close_hmo_month`, `reopen_hmo_month`)
 
 - A fund's month is computed live from the charges: each covered line is `unmarked`, an `exception` with its reason, `ready`, or `submitted` (with an anomaly when the lesson changed after it was submitted).
 - Marking lines submitted writes `insurance_submissions` rows for the ready lines only (recomputed on the server, one active row per participant); voiding a submission frees the line and its slot.
 - A payment from a fund is a ledger credit on the fund with its service month; the month's payment status compares it with the submitted amount.
+- A partly paid month (owner decisions 2026-12-16): a line the fund rejected keeps its submission row with the rejection. It leaves the expected amount and frees its slot; the client pays the copay for it, or the regular price when the office chose a full charge. It is submitted again (only if it could be submitted now; the quota is checked again under the lock) or closed, and stays in the history. A rejection is never voided.
+- A month paid less than submitted is closed with its gap and a reason (`hmo_month_closures`) only when no rejected line of the month is open; the closure changes no client charge and can be reopened.
 
 ## Explicit Non-Goals
 - No full generic `tracks/authorizations` migration outside the HMO domain.

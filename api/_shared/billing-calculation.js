@@ -73,27 +73,50 @@ function rowKey(row) {
  *   - `covered`: the lesson takes a slot; `slot` is its number (1 to the authorized lessons);
  *   - `post_coverage`: the quota was used up before it;
  *   - `non_attendance`: a no-show or cancellation inside the authorization; it never takes a slot;
- *   - `blocked` (`reason: 'authorization_conflict'`): more than one active authorization covers it.
+ *   - `blocked` (`reason: 'authorization_conflict'`): more than one active authorization covers it;
+ *   - `rejected`: the fund rejected its submission and it was not submitted again; it takes no slot,
+ *     and `client_charge` ('copay' or 'full') says what the client pays for it.
  * A lesson that has not ended, and one with no authorization on its date, is not in the Map.
  *
  * Slots go first to lines already submitted against the authorization (a submitted line keeps its
- * slot), then to lessons marked attended, then to past unmarked ones, each by date.
+ * slot), then to lessons marked attended, then to past unmarked ones, each by date. A submission is
+ * active unless it was rejected (`rejected_at`); `submissions` hold no voided row.
  */
 export function assignHmoCoverage({ rows = [], authorizations = [], submissions = [], now = new Date() } = {}) {
   const result = new Map();
   const submittedByAuthorization = new Map();
+  const activeParticipants = new Set();
+  const rejectedByParticipant = new Map();
   for (const submission of submissions || []) {
     const authorizationId = text(submission?.hmo_authorization_id);
     const participantId = text(submission?.lesson_participant_id);
     if (!authorizationId || !participantId) continue;
+    if (submission?.rejected_at) {
+      // The latest rejection of the participant, by submission time.
+      const previous = rejectedByParticipant.get(participantId);
+      if (!previous || text(previous.submitted_at) <= text(submission.submitted_at)) rejectedByParticipant.set(participantId, submission);
+      continue;
+    }
+    activeParticipants.add(participantId);
     if (!submittedByAuthorization.has(authorizationId)) submittedByAuthorization.set(authorizationId, new Set());
     submittedByAuthorization.get(authorizationId).add(participantId);
   }
+  const authorizationById = new Map((authorizations || []).map((authorization) => [text(authorization?.id), authorization]));
 
   const candidatesByAuthorization = new Map();
   for (const row of rows || []) {
     const participantId = rowKey(row);
     if (!participantId) continue;
+    const rejection = activeParticipants.has(participantId) ? null : rejectedByParticipant.get(participantId);
+    if (rejection) {
+      const authorization = authorizationById.get(text(rejection.hmo_authorization_id)) || null;
+      result.set(participantId, {
+        status: 'rejected',
+        authorization,
+        client_charge: text(rejection.client_charge) === 'full' ? 'full' : 'copay',
+      });
+      continue;
+    }
     const dateKey = localDateKey(row?.instance?.datetime_start);
     const studentId = text(row?.participant?.student_id);
     const serviceId = text(row?.instance?.service_id);
@@ -208,8 +231,11 @@ export function resolveParticipantCharge({
   base.hmo_claimable = hmoClaimable;
   base.hmo_claim_amount = hmoClaimable ? coerceAgorot(authorization?.covered_insurer_claim_amount) : 0;
   // The fund's amount for the slot the lesson takes, whatever its status: what a submitted line was
-  // billed for, even when the lesson changed after its submission (the HMO pipeline's anomaly).
-  base.hmo_slot_claim_amount = coverageStatus === 'covered' ? coerceAgorot(authorization?.covered_insurer_claim_amount) : 0;
+  // billed for, even when the lesson changed after its submission (the HMO pipeline's anomaly), and
+  // what a rejected line had been billed for.
+  base.hmo_slot_claim_amount = coverageStatus === 'covered' || coverageStatus === 'rejected'
+    ? coerceAgorot(authorization?.covered_insurer_claim_amount)
+    : 0;
 
   if (!ended || status === 'scheduled') return base;
 
@@ -236,6 +262,8 @@ export function resolveParticipantCharge({
     return withPrice(hmoPolicy === 'copay_only' ? copay() : privatePrice(priceInput));
   }
   if (coverageStatus === 'covered') return withPrice(copay());
+  // A line the fund rejected: the copay by default, the regular price when the office chose so.
+  if (coverageStatus === 'rejected') return withPrice(coverage?.client_charge === 'full' ? privatePrice(priceInput) : copay());
   if (coverageStatus === 'post_coverage') {
     const postPolicy = text(authorization?.post_coverage_policy) || 'manual_block';
     if (postPolicy === 'explicit_customer_charge') {

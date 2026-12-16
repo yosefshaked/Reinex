@@ -5,7 +5,8 @@
  * and that the engine gets what it needs from outside the period: an HMO authorization's earlier
  * lessons count its slots, and a line already submitted to the fund keeps its slot. Also the HMO
  * pipeline month (stage 7 S7): its stages, marking lines submitted (two marks at once), a payment for
- * the service month and voiding a mark.
+ * the service month, voiding a mark, and a partly paid month: a rejected line, submitting it again
+ * (the quota checked under the lock, two at once) and closing the month with its gap.
  *
  * Required env vars: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY. Seeds a new org on
  * each run and refuses any Supabase URL that is not on this machine.
@@ -19,7 +20,16 @@ import { createClient } from '@supabase/supabase-js';
 
 import { computeClientWallets, computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 import { fetchClientWallet, fetchClientsOverview } from '../../api/_shared/student-billing.js';
-import { fetchHmoMonth, markHmoLinesSubmitted, voidHmoSubmission } from '../../api/_shared/hmo-pipeline.js';
+import {
+  closeHmoMonthWithGap,
+  closeHmoRejection,
+  fetchHmoMonth,
+  markHmoLinesSubmitted,
+  rejectHmoSubmission,
+  reopenHmoMonth,
+  resubmitHmoLine,
+  voidHmoSubmission,
+} from '../../api/_shared/hmo-pipeline.js';
 import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
@@ -299,7 +309,8 @@ describe('the HMO pipeline month (local stack)', () => {
 
     const month = await view();
     assert.equal(stageOf(month)[seed.first.id], 'submitted');
-    assert.deepEqual(month.payment, { expected: 10000, received: 0, gap: 10000, status: 'not_paid' });
+    assert.equal(month.payment.expected, 10000);
+    assert.equal(month.payment.status, 'not_paid');
   });
 
   it('a payment for the service month; voiding a mark puts its line back to ready', async () => {
@@ -309,7 +320,8 @@ describe('the HMO pipeline month (local stack)', () => {
       sourceType: 'hmo_invoice_payment', serviceMonth: '2027-01-01', effectiveAt: '2027-03-10T08:00:00Z',
     });
     let month = await view();
-    assert.deepEqual(month.payment, { expected: 10000, received: 5000, gap: 5000, status: 'partly_paid' });
+    assert.equal(month.payment.status, 'partly_paid');
+    assert.equal(month.payment.gap, 5000);
 
     const second = month.lines.find((line) => line.lesson_participant_id === seed.second.id);
     assert.ok(await voidHmoSubmission(admin, { orgId: seed.org.orgId, submissionId: second.submission.id }));
@@ -317,5 +329,83 @@ describe('the HMO pipeline month (local stack)', () => {
     month = await view();
     assert.equal(stageOf(month)[seed.second.id], 'ready');
     assert.equal(month.payment.status, 'paid');
+  });
+
+  it('a rejected line leaves the expected amount and frees its slot; the quota is checked again on resubmit', async () => {
+    const orgId = seed.org.orgId;
+    const first = (await view()).lines.find((line) => line.lesson_participant_id === seed.first.id);
+    assert.ok(await rejectHmoSubmission(admin, { orgId, submissionId: first.submission.id, reason: 'חסר אישור', now: NOW }));
+    assert.equal(await rejectHmoSubmission(admin, { orgId, submissionId: first.submission.id, reason: 'שוב', now: NOW }), null, 'already rejected');
+    assert.equal(await voidHmoSubmission(admin, { orgId, submissionId: first.submission.id }), null, 'a rejection is not voided');
+
+    let month = await view();
+    assert.equal(stageOf(month)[seed.first.id], 'rejected');
+    assert.equal(month.payment.expected, 0);
+    const facts = await loadBillingFacts(admin, orgId, { from: JANUARY.from, to: JANUARY.to });
+    const charge = computeLiveCharges(facts, { now: NOW }).charges.find((row) => row.lesson_participant_id === seed.first.id);
+    assert.equal(charge.coverage_status, 'rejected');
+    assert.equal(charge.amount, 4500, 'the client pays the copay');
+
+    // The freed slots go to the other two lessons; once both are submitted the rejected line has none.
+    await markHmoLinesSubmitted(admin, {
+      orgId, providerId: seed.provider.id, month: '2027-01', participantIds: [seed.second.id, seed.third.id], now: NOW,
+    });
+    const blocked = await resubmitHmoLine(admin, { orgId, providerId: seed.provider.id, month: '2027-01', submissionId: first.submission.id, now: NOW });
+    assert.deepEqual(blocked, { status: 'not_allowed', reasons: ['quota_used'] });
+    // The RPC checks the quota itself too, whatever the API checked before.
+    const { data: direct, error } = await admin.rpc('resubmit_insurance_submission', {
+      p_org_id: orgId, p_submission_id: first.submission.id, p_actor_user_id: null,
+    });
+    assert.ifError(error);
+    assert.equal(direct.outcome, 'quota_used');
+
+    month = await view();
+    const third = month.lines.find((line) => line.lesson_participant_id === seed.third.id);
+    assert.ok(await voidHmoSubmission(admin, { orgId, submissionId: third.submission.id }));
+    const resubmit = () => resubmitHmoLine(admin, { orgId, providerId: seed.provider.id, month: '2027-01', submissionId: first.submission.id, now: NOW });
+    const results = await Promise.all([resubmit(), resubmit()]);
+    assert.deepEqual(results.map((result) => result.status).sort(), ['not_allowed', 'resubmitted']);
+
+    month = await view();
+    assert.equal(stageOf(month)[seed.first.id], 'submitted');
+    const { data: rows } = await admin.from('insurance_submissions').select('resolution, rejected_at')
+      .eq('org_id', orgId).eq('lesson_participant_id', seed.first.id);
+    assert.deepEqual(rows.map((row) => row.resolution).sort(), ['resubmitted', null].sort());
+  });
+
+  it('closing the month with its gap waits for every rejected line; one closure at a time', async () => {
+    const orgId = seed.org.orgId;
+    let month = await view();
+    const second = month.lines.find((line) => line.lesson_participant_id === seed.second.id);
+    await rejectHmoSubmission(admin, { orgId, submissionId: second.submission.id, reason: 'קנס', clientCharge: 'full', now: NOW });
+    const close = () => closeHmoMonthWithGap(admin, { orgId, providerId: seed.provider.id, month: '2027-01', reason: 'קנס', now: NOW });
+
+    month = await view();
+    assert.equal(month.payment.status, 'paid', 'one active line of 5000, and 5000 received');
+    assert.equal((await close()).status, 'not_allowed');
+
+    // Pay less than the active lines: resubmit nothing, add the third lesson back.
+    await markHmoLinesSubmitted(admin, {
+      orgId, providerId: seed.provider.id, month: '2027-01', participantIds: [seed.third.id], now: NOW,
+    });
+    month = await view();
+    assert.equal(month.payment.status, 'partly_paid');
+    assert.equal(month.payment.can_close_with_gap, false, 'the rejected line is still open');
+    assert.equal((await close()).status, 'not_allowed');
+
+    assert.ok(await closeHmoRejection(admin, { orgId, submissionId: second.submission.id, note: 'לא יוגש', now: NOW }));
+    month = await view();
+    assert.equal(stageOf(month)[seed.second.id], 'closed');
+    assert.equal(month.payment.can_close_with_gap, true);
+
+    const results = await Promise.all([close(), close()]);
+    assert.deepEqual(results.map((result) => result.status).sort(), ['closed', 'not_allowed']);
+    month = await view();
+    assert.equal(month.payment.status, 'closed_with_gap');
+    assert.equal(month.payment.closure.gap_amount, 5000);
+
+    assert.ok(await reopenHmoMonth(admin, { orgId, closureId: month.payment.closure.id, now: NOW }));
+    month = await view();
+    assert.equal(month.payment.status, 'partly_paid');
   });
 });

@@ -1,5 +1,15 @@
 /* eslint-env node */
-import { fetchHmoMonth, markHmoLinesSubmitted, voidHmoSubmission } from '../_shared/hmo-pipeline.js';
+import {
+  closeHmoMonthWithGap,
+  closeHmoRejection,
+  fetchHmoMonth,
+  markHmoLinesSubmitted,
+  rejectHmoSubmission,
+  reopenHmoMonth,
+  resubmitHmoLine,
+  setHmoRejectionClientCharge,
+  voidHmoSubmission,
+} from '../_shared/hmo-pipeline.js';
 import { currentMonthKey as orgCurrentMonthKey, isMonthKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -212,6 +222,72 @@ export default async function (context, req) {
       const voided = await voidHmoSubmission(supabase, { orgId, submissionId, actorUserId: userId });
       if (!voided) return respond(context, 404, { message: 'submission_not_found' });
       return respond(context, 200, { voided: voided.id });
+    }
+
+    // A partly paid month (owner decisions 2026-12-16): a line the fund rejected, and how it ends.
+    if (method === 'POST' && action === 'reject_hmo_submission') {
+      const submissionId = normalizeString(body?.submission_id);
+      const reason = normalizeString(body?.reason);
+      const clientCharge = normalizeString(body?.client_charge) || 'copay';
+      if (!submissionId) return respond(context, 400, { message: 'missing_submission_id' });
+      if (!['copay', 'full'].includes(clientCharge)) return respond(context, 400, { message: 'invalid_client_charge' });
+      const rejected = await rejectHmoSubmission(supabase, { orgId, submissionId, reason, clientCharge, actorUserId: userId });
+      if (!rejected) return respond(context, 404, { message: 'submission_not_found' });
+      return respond(context, 200, { rejected: rejected.id });
+    }
+
+    if (method === 'POST' && action === 'set_hmo_rejection_charge') {
+      const submissionId = normalizeString(body?.submission_id);
+      const clientCharge = normalizeString(body?.client_charge);
+      if (!submissionId) return respond(context, 400, { message: 'missing_submission_id' });
+      if (!['copay', 'full'].includes(clientCharge)) return respond(context, 400, { message: 'invalid_client_charge' });
+      const updated = await setHmoRejectionClientCharge(supabase, { orgId, submissionId, clientCharge });
+      if (!updated) return respond(context, 404, { message: 'rejection_not_found' });
+      return respond(context, 200, updated);
+    }
+
+    if (method === 'POST' && action === 'resubmit_hmo_line') {
+      const month = normalizeString(body?.month);
+      const providerId = normalizeString(body?.hmo_provider_id);
+      const submissionId = normalizeString(body?.submission_id);
+      if (!providerId) return respond(context, 400, { message: 'missing_hmo_provider_id' });
+      if (!isMonthKey(month)) return respond(context, 400, { message: 'invalid_month' });
+      if (!submissionId) return respond(context, 400, { message: 'missing_submission_id' });
+      const result = await resubmitHmoLine(supabase, { orgId, providerId, month, submissionId, actorUserId: userId });
+      if (result.status === 'not_found') return respond(context, 404, { message: 'rejection_not_found' });
+      if (result.status === 'not_allowed') return respond(context, 409, { message: 'resubmit_not_allowed', reasons: result.reasons });
+      return respond(context, 200, result);
+    }
+
+    if (method === 'POST' && action === 'close_hmo_rejection') {
+      const submissionId = normalizeString(body?.submission_id);
+      if (!submissionId) return respond(context, 400, { message: 'missing_submission_id' });
+      const closed = await closeHmoRejection(supabase, { orgId, submissionId, note: normalizeString(body?.note), actorUserId: userId });
+      if (!closed) return respond(context, 404, { message: 'rejection_not_found' });
+      return respond(context, 200, { closed: closed.id });
+    }
+
+    if (method === 'POST' && action === 'close_hmo_month') {
+      const month = normalizeString(body?.month);
+      const providerId = normalizeString(body?.hmo_provider_id);
+      const reason = normalizeString(body?.reason);
+      if (!providerId) return respond(context, 400, { message: 'missing_hmo_provider_id' });
+      if (!isMonthKey(month)) return respond(context, 400, { message: 'invalid_month' });
+      if (!reason) return respond(context, 400, { message: 'missing_reason' });
+      const result = await closeHmoMonthWithGap(supabase, { orgId, providerId, month, reason, actorUserId: userId });
+      if (result.status === 'not_found') return respond(context, 404, { message: 'hmo_provider_not_found' });
+      if (result.status === 'not_allowed') {
+        return respond(context, 409, { message: 'month_close_not_allowed', payment: result.payment, open_rejections: result.open_rejections });
+      }
+      return respond(context, 201, result);
+    }
+
+    if (method === 'POST' && action === 'reopen_hmo_month') {
+      const closureId = normalizeString(body?.closure_id);
+      if (!closureId) return respond(context, 400, { message: 'missing_closure_id' });
+      const reopened = await reopenHmoMonth(supabase, { orgId, closureId, actorUserId: userId });
+      if (!reopened) return respond(context, 404, { message: 'closure_not_found' });
+      return respond(context, 200, { reopened: reopened.id });
     }
 
     // Money received from a fund, for a service month (the month of lessons it pays for).

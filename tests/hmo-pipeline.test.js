@@ -46,10 +46,16 @@ function facts(overrides = {}) {
   };
 }
 
-function month(input, { provider = PROVIDER, payments = [] } = {}) {
+function month(input, { provider = PROVIDER, payments = [], closure = null } = {}) {
   const { charges } = computeLiveCharges(input, { now: NOW });
-  return buildHmoMonth({ facts: input, charges, provider, month: '2027-01', payments });
+  return buildHmoMonth({ facts: input, charges, provider, month: '2027-01', payments, closure });
 }
+
+function submission(id, participantId, overrides = {}) {
+  return { id, lesson_participant_id: participantId, hmo_authorization_id: 'auth-1', submitted_at: '2027-02-02T08:00:00Z', ...overrides };
+}
+
+const REJECTED = { rejected_at: '2027-03-01T08:00:00Z', rejection_reason: 'חסר אישור', client_charge: 'copay', resolution: null };
 
 const stages = (result) => Object.fromEntries(result.lines.map((line) => [line.lesson_participant_id, line.stage]));
 
@@ -80,7 +86,13 @@ test('stages: ready within the quota, an exception after it, unmarked apart, a n
   assert.equal(first.authorization_reference, '88231');
   assert.equal(first.instructor_name, 'יוסי מזרחי');
   assert.deepEqual(result.totals, {
-    ready: { count: 2, amount: 56000 }, submitted: { count: 0, amount: 0 }, exceptions: 1, unmarked: 1, anomalies: 0,
+    ready: { count: 2, amount: 56000 },
+    submitted: { count: 0, amount: 0 },
+    exceptions: 1,
+    unmarked: 1,
+    anomalies: 0,
+    rejected: { count: 0, amount: 0 },
+    closed: { count: 0, amount: 0 },
   });
 });
 
@@ -120,7 +132,9 @@ test('a submitted line keeps its amount; one marked absent after its submission 
   assert.deepEqual(changed.anomaly, { reason: 'status_changed', participant_status: 'no_show' });
   assert.equal(changed.claim_amount, 28000, 'what the fund was billed for');
   assert.equal(result.totals.anomalies, 1);
-  assert.deepEqual(result.payment, { expected: 56000, received: 28000, gap: 28000, status: 'partly_paid' });
+  assert.deepEqual(result.payment, {
+    expected: 56000, received: 28000, gap: 28000, status: 'partly_paid', can_close_with_gap: true, closure: null,
+  });
 });
 
 test('payment status: nothing submitted, not paid, paid in full', () => {
@@ -131,4 +145,117 @@ test('payment status: nothing submitted, not paid, paid in full', () => {
   assert.equal(month(facts({ participants: [lesson('a', '2027-01-05')] })).payment.status, 'nothing_submitted');
   assert.equal(month(submitted).payment.status, 'not_paid');
   assert.equal(month(submitted, { payments: [{ amount: 28000 }] }).payment.status, 'paid');
+});
+
+// ------------------------------------------------------------------ a partly paid month (owner decisions 2026-12-16)
+
+test('a rejected line leaves the expected amount, frees its slot and charges the client the copay', () => {
+  const input = facts({
+    participants: [lesson('a', '2027-01-05'), lesson('b', '2027-01-12'), lesson('c', '2027-01-19')],
+    authorizations: [authorization({ authorized_lessons: 2 })],
+    submissions: [submission('sub-a', 'a', REJECTED), submission('sub-b', 'b')],
+  });
+  const { charges } = computeLiveCharges(input, { now: NOW });
+  const charge = (id) => charges.find((row) => row.lesson_participant_id === id);
+  assert.equal(charge('a').coverage_status, 'rejected');
+  assert.equal(charge('a').amount, 4500, 'the copay by default');
+  assert.equal(charge('a').hmo_slot, null, 'no slot');
+  assert.equal(charge('c').coverage_status, 'covered', 'the freed slot goes to the next lesson');
+
+  const result = month(input, { payments: [{ amount: 28000 }] });
+  assert.deepEqual(stages(result), { a: 'rejected', b: 'submitted', c: 'ready' });
+  const rejected = result.lines.find((line) => line.lesson_participant_id === 'a');
+  assert.equal(rejected.claim_amount, 28000, 'what the fund was billed for');
+  assert.equal(rejected.client_amount, 4500);
+  assert.deepEqual(rejected.rejection, {
+    id: 'sub-a', submitted_at: '2027-02-02T08:00:00Z', rejected_at: '2027-03-01T08:00:00Z', reason: 'חסר אישור',
+    client_charge: 'copay', resolution: null, resolution_note: null,
+  });
+  assert.deepEqual(rejected.reasons, [], 'it can be submitted again: the slot of the rejection is free');
+  assert.deepEqual(result.totals.rejected, { count: 1, amount: 28000 });
+  assert.equal(result.payment.expected, 28000, 'only the active submission');
+  assert.equal(result.payment.status, 'paid');
+});
+
+test('a rejected line charged in full costs the client the regular price', () => {
+  const input = facts({
+    participants: [lesson('a', '2027-01-05')],
+    submissions: [submission('sub-a', 'a', { ...REJECTED, client_charge: 'full' })],
+  });
+  const { charges } = computeLiveCharges(input, { now: NOW });
+  assert.equal(charges[0].amount, 18000);
+  assert.equal(month(input).lines[0].client_amount, 18000);
+});
+
+test('a rejected line whose slot was taken by a new submission cannot be submitted again', () => {
+  const result = month(facts({
+    participants: [lesson('a', '2027-01-05'), lesson('b', '2027-01-12'), lesson('c', '2027-01-19')],
+    authorizations: [authorization({ authorized_lessons: 2 })],
+    submissions: [submission('sub-a', 'a', REJECTED), submission('sub-b', 'b'), submission('sub-c', 'c')],
+  }));
+  const rejected = result.lines.find((line) => line.lesson_participant_id === 'a');
+  assert.equal(rejected.stage, 'rejected');
+  assert.deepEqual(rejected.reasons, ['quota_used']);
+});
+
+test('a rejected line marked absent since cannot be submitted again', () => {
+  const result = month(facts({
+    participants: [lesson('a', '2027-01-05', { status: 'no_show' })],
+    submissions: [submission('sub-a', 'a', REJECTED)],
+  }));
+  assert.equal(result.lines[0].stage, 'rejected');
+  assert.deepEqual(result.lines[0].reasons, ['not_attended']);
+});
+
+test('a resubmitted line is submitted again; a closed rejection is closed', () => {
+  const result = month(facts({
+    participants: [lesson('a', '2027-01-05'), lesson('b', '2027-01-12')],
+    submissions: [
+      submission('sub-a1', 'a', { ...REJECTED, resolution: 'resubmitted' }),
+      submission('sub-a2', 'a', { submitted_at: '2027-03-02T08:00:00Z' }),
+      submission('sub-b', 'b', { ...REJECTED, resolution: 'closed', resolution_note: 'לא היה אישור' }),
+    ],
+  }));
+  assert.deepEqual(stages(result), { a: 'submitted', b: 'closed' });
+  const resubmitted = result.lines.find((line) => line.lesson_participant_id === 'a');
+  assert.equal(resubmitted.submission.id, 'sub-a2');
+  assert.equal(resubmitted.rejection, null);
+  assert.equal(result.lines.find((line) => line.lesson_participant_id === 'b').rejection.resolution_note, 'לא היה אישור');
+  assert.deepEqual(result.totals.closed, { count: 1, amount: 28000 });
+  assert.deepEqual(result.totals.rejected, { count: 0, amount: 0 });
+});
+
+test('closing with a gap: not while a rejected line is open, then closed_with_gap', () => {
+  const participants = [lesson('a', '2027-01-05'), lesson('b', '2027-01-12')];
+  const open = month(facts({
+    participants,
+    submissions: [submission('sub-a', 'a'), submission('sub-b', 'b', REJECTED)],
+  }), { payments: [{ amount: 20000 }] });
+  assert.equal(open.payment.status, 'partly_paid');
+  assert.equal(open.payment.can_close_with_gap, false, 'a rejected line is still open');
+
+  const resolved = facts({
+    participants,
+    submissions: [submission('sub-a', 'a'), submission('sub-b', 'b', { ...REJECTED, resolution: 'closed' })],
+  });
+  const before = month(resolved, { payments: [{ amount: 20000 }] });
+  assert.equal(before.payment.can_close_with_gap, true);
+  assert.equal(before.payment.gap, 8000);
+
+  const after = month(resolved, {
+    payments: [{ amount: 20000 }],
+    closure: { id: 'cl-1', gap_amount: 8000, reason: 'קנס', closed_at: '2027-04-01T08:00:00Z' },
+  });
+  assert.equal(after.payment.status, 'closed_with_gap');
+  assert.equal(after.payment.can_close_with_gap, false);
+  assert.deepEqual(after.payment.closure, { id: 'cl-1', gap_amount: 8000, reason: 'קנס', closed_at: '2027-04-01T08:00:00Z' });
+});
+
+test('a fully paid month cannot be closed with a gap', () => {
+  const result = month(facts({
+    participants: [lesson('a', '2027-01-05')],
+    submissions: [submission('sub-a', 'a')],
+  }), { payments: [{ amount: 28000 }] });
+  assert.equal(result.payment.status, 'paid');
+  assert.equal(result.payment.can_close_with_gap, false);
 });

@@ -2215,9 +2215,12 @@ CREATE INDEX IF NOT EXISTS hmo_authorizations_student_service_status_idx
 -- -----------------------------------------------------------------
 -- The fact that a lesson participant was submitted to the fund: against which authorization, when
 -- and by whom. Everything else (amount, instructor, stage) is read live from the lesson
--- (api/_shared/hmo-pipeline.js). A resubmission is a new row; a mark made by mistake is voided
--- (voided_at), never deleted, so one participant has at most one active row. migrations/0014 copied
--- the submitted claim batch items here.
+-- (api/_shared/hmo-pipeline.js). A mark made by mistake is voided (voided_at), never deleted. A line
+-- the fund rejected keeps its row with rejected_at (migrations/0016): it is no longer active, leaves
+-- the expected amount and frees its slot; client_charge is what the client pays for it ('copay' by
+-- default, or 'full'); resolution is 'resubmitted' (a new active row is the new submission) or
+-- 'closed'. One participant has at most one active row (not voided, not rejected). migrations/0014
+-- copied the submitted claim batch items here.
 CREATE TABLE IF NOT EXISTS public.insurance_submissions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id uuid NOT NULL REFERENCES public.organizations(id),
@@ -2227,14 +2230,50 @@ CREATE TABLE IF NOT EXISTS public.insurance_submissions (
   created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
   voided_at timestamptz NULL,
   voided_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  rejected_at timestamptz NULL,
+  rejected_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  rejection_reason text NULL,
+  client_charge text NOT NULL DEFAULT 'copay',
+  resolution text NULL,
+  resolved_at timestamptz NULL,
+  resolved_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  resolution_note text NULL,
+  CONSTRAINT insurance_submissions_client_charge_check CHECK (client_charge IN ('copay', 'full')),
+  CONSTRAINT insurance_submissions_resolution_check CHECK (
+    resolution IS NULL OR (resolution IN ('resubmitted', 'closed') AND rejected_at IS NOT NULL)
+  )
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS insurance_submissions_active_uidx
   ON public.insurance_submissions (org_id, lesson_participant_id)
-  WHERE voided_at IS NULL;
+  WHERE voided_at IS NULL AND rejected_at IS NULL;
 CREATE INDEX IF NOT EXISTS insurance_submissions_authorization_idx
   ON public.insurance_submissions (org_id, hmo_authorization_id);
+
+-- -----------------------------------------------------------------
+-- public.hmo_month_closures (a fund's month closed with a gap; stage 7 S7)
+-- -----------------------------------------------------------------
+-- The office closes a fund's service month that was paid less than submitted: the gap and the
+-- reason. Allowed only when no rejected line of the month is open (api/_shared/hmo-pipeline.js). A
+-- closure is reopened by voiding it; one active closure per fund and month.
+CREATE TABLE IF NOT EXISTS public.hmo_month_closures (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  hmo_provider_id uuid NOT NULL REFERENCES public.hmo_providers(id) ON DELETE RESTRICT,
+  service_month date NOT NULL,
+  gap_amount integer NOT NULL CHECK (gap_amount >= 0),
+  reason text NOT NULL,
+  closed_at timestamptz NOT NULL DEFAULT now(),
+  closed_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  voided_at timestamptz NULL,
+  voided_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  CONSTRAINT hmo_month_closures_month_check CHECK (extract(day FROM service_month) = 1)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS hmo_month_closures_active_uidx
+  ON public.hmo_month_closures (org_id, hmo_provider_id, service_month)
+  WHERE voided_at IS NULL;
 
 -- -----------------------------------------------------------------
 -- public.commitments
@@ -4575,6 +4614,7 @@ ALTER TABLE public.client_settings_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.service_price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hmo_track_price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.insurance_submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hmo_month_closures ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.money_change_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
 
@@ -4628,6 +4668,7 @@ BEGIN
     'service_price_history',
     'hmo_track_price_history',
     'insurance_submissions',
+    'hmo_month_closures',
     'money_change_history',
     'Documents'
   ]
@@ -4726,6 +4767,7 @@ GRANT ALL ON TABLE public.client_settings_history TO app_user;
 GRANT ALL ON TABLE public.service_price_history TO app_user;
 GRANT ALL ON TABLE public.hmo_track_price_history TO app_user;
 GRANT ALL ON TABLE public.insurance_submissions TO app_user;
+GRANT ALL ON TABLE public.hmo_month_closures TO app_user;
 GRANT ALL ON TABLE public.money_change_history TO app_user;
 GRANT ALL ON TABLE public."Documents" TO app_user;
 
@@ -5003,6 +5045,7 @@ DECLARE
     'service_price_history',
     'hmo_track_price_history',
     'insurance_submissions',
+    'hmo_month_closures',
     'money_change_history',
     'Documents'
   ];
@@ -7102,15 +7145,23 @@ AS $function$
   SELECT jsonb_build_object(
     'participants', COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.datetime_start, r.id) FROM all_rows AS r), '[]'::jsonb),
     'authorizations', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at) FROM auths AS a), '[]'::jsonb),
-    -- The lines submitted to the fund (insurance_submissions, not voided): each keeps its slot.
+    -- The lines submitted to the fund (insurance_submissions, not voided). An active one keeps its
+    -- slot; a rejected one (rejected_at) frees it and charges the client by client_charge.
     'submissions', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
         'id', sub.id,
         'lesson_participant_id', sub.lesson_participant_id,
         'hmo_authorization_id', sub.hmo_authorization_id,
         'submitted_at', sub.submitted_at,
-        'created_by', sub.created_by
-      ))
+        'created_by', sub.created_by,
+        'rejected_at', sub.rejected_at,
+        'rejected_by', sub.rejected_by,
+        'rejection_reason', sub.rejection_reason,
+        'client_charge', sub.client_charge,
+        'resolution', sub.resolution,
+        'resolved_at', sub.resolved_at,
+        'resolution_note', sub.resolution_note
+      ) ORDER BY sub.submitted_at, sub.id)
       FROM public.insurance_submissions AS sub
       WHERE sub.org_id = p_org_id
         AND sub.voided_at IS NULL
@@ -7225,7 +7276,7 @@ BEGIN
     FROM requested AS r
     JOIN public.lesson_participants AS lp ON lp.id = r.lesson_participant_id AND lp.org_id = p_org_id
     JOIN public.hmo_authorizations AS a ON a.id = r.hmo_authorization_id AND a.org_id = p_org_id
-    ON CONFLICT (org_id, lesson_participant_id) WHERE voided_at IS NULL DO NOTHING
+    ON CONFLICT (org_id, lesson_participant_id) WHERE voided_at IS NULL AND rejected_at IS NULL DO NOTHING
     RETURNING id, lesson_participant_id
   )
   SELECT COALESCE(jsonb_agg(jsonb_build_object('id', i.id, 'lesson_participant_id', i.lesson_participant_id)), '[]'::jsonb)
@@ -7233,6 +7284,74 @@ BEGIN
   FROM inserted AS i;
 
   RETURN jsonb_build_object('inserted', v_inserted);
+END;
+$function$;
+
+-- =================================================================
+-- Submitting a rejected HMO line again (stage 7 S7, owner decisions 2026-12-16;
+-- api/_shared/hmo-pipeline.js). The API checks first that the line can be submitted now; under the
+-- same per-organisation lock as the marks, this checks that the rejected row is still open, that the
+-- participant has no active row and that the authorization has a free slot, then writes the new
+-- active row and resolves the rejection as 'resubmitted' in one transaction. Outcomes: 'resubmitted'
+-- (with submission_id), 'not_open', 'already_active', 'quota_used'. Trusts p_org_id and
+-- p_actor_user_id: server only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.resubmit_insurance_submission(
+  p_org_id uuid,
+  p_submission_id uuid,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_rejected public.insurance_submissions%ROWTYPE;
+  v_slots integer;
+  v_used integer;
+  v_new_id uuid;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('insurance_submissions:' || p_org_id::text, 0));
+
+  SELECT * INTO v_rejected
+  FROM public.insurance_submissions
+  WHERE id = p_submission_id AND org_id = p_org_id
+    AND voided_at IS NULL AND rejected_at IS NOT NULL AND resolution IS NULL
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'not_open');
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.insurance_submissions
+    WHERE org_id = p_org_id AND lesson_participant_id = v_rejected.lesson_participant_id
+      AND voided_at IS NULL AND rejected_at IS NULL
+  ) THEN
+    RETURN jsonb_build_object('outcome', 'already_active');
+  END IF;
+
+  SELECT a.authorized_lessons INTO v_slots
+  FROM public.hmo_authorizations AS a
+  WHERE a.id = v_rejected.hmo_authorization_id AND a.org_id = p_org_id;
+  SELECT count(*) INTO v_used
+  FROM public.insurance_submissions
+  WHERE org_id = p_org_id AND hmo_authorization_id = v_rejected.hmo_authorization_id
+    AND voided_at IS NULL AND rejected_at IS NULL;
+  IF COALESCE(v_slots, 0) <= v_used THEN
+    RETURN jsonb_build_object('outcome', 'quota_used');
+  END IF;
+
+  INSERT INTO public.insurance_submissions (org_id, lesson_participant_id, hmo_authorization_id, created_by)
+  VALUES (p_org_id, v_rejected.lesson_participant_id, v_rejected.hmo_authorization_id, p_actor_user_id)
+  RETURNING id INTO v_new_id;
+
+  UPDATE public.insurance_submissions
+  SET resolution = 'resubmitted', resolved_at = now(), resolved_by = p_actor_user_id
+  WHERE id = v_rejected.id;
+
+  RETURN jsonb_build_object('outcome', 'resubmitted', 'submission_id', v_new_id);
 END;
 $function$;
 
@@ -7489,6 +7608,8 @@ REVOKE ALL ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text)
 GRANT EXECUTE ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) TO service_role;
 REVOKE ALL ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

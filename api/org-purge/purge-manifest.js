@@ -97,7 +97,14 @@ export const PURGE_MANIFEST = [
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
+    // A month closed with a gap references its fund (RESTRICT): before hmo_providers.
     phase: 2, step: '2.3',
+    table: 'hmo_month_closures',     pgName: 'hmo_month_closures',
+    schemaQuoted: 'public.hmo_month_closures',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
+    phase: 2, step: '2.4',
     table: 'finance_corrections',    pgName: 'finance_corrections',
     schemaQuoted: 'public.finance_corrections',
     strategy: 'hard_delete', orgIdColumn: 'org_id',

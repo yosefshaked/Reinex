@@ -8,8 +8,12 @@
  *   - `unmarked`: a past lesson nobody marked; it is never submitted until it is marked attended;
  *   - `exception`: marked attended but the fund cannot be billed, with its reasons;
  *   - `ready`: covered by a valid authorization, nothing missing;
- *   - `submitted`: marked as submitted; `anomaly` says the lesson changed after its submission.
+ *   - `submitted`: marked as submitted; `anomaly` says the lesson changed after its submission;
+ *   - `rejected`: the fund rejected it and it is still open (owner decisions 2026-12-16): it leaves
+ *     the expected amount and frees its slot; it is submitted again or closed;
+ *   - `closed`: a rejected line closed without a new submission (it stays not paid).
  * A no-show or a cancellation is never submitted and is not a line, unless it was submitted first.
+ * A month paid less than submitted is closed with its gap only when no rejected line is open.
  */
 import { coerceAgorot } from './currency.js';
 import { computeLiveCharges, loadBillingFacts } from './billing-facts.js';
@@ -70,19 +74,53 @@ function anomalyOf({ charge, submission }) {
   return null;
 }
 
+/** Why a rejected line cannot be submitted again now; empty when it can. */
+function resubmitReasons({ charge, authorization, client, provider, activeCountByAuthorization }) {
+  const reasons = [];
+  if (charge.status !== ATTENDED) reasons.push('not_attended');
+  if (!authorization) {
+    reasons.push('authorization_inactive');
+    return reasons;
+  }
+  const date = charge.lesson_date;
+  if (text(authorization.status) !== 'active') reasons.push('authorization_inactive');
+  else if (text(authorization.valid_from) && date < text(authorization.valid_from)) reasons.push('not_yet_valid');
+  else if (text(authorization.expires_at) && date > text(authorization.expires_at)) reasons.push('expired');
+  const slots = Math.max(0, Math.round(Number(authorization.authorized_lessons) || 0));
+  if ((activeCountByAuthorization.get(text(authorization.id)) || 0) >= slots) reasons.push('quota_used');
+  const requiresReference = Boolean(provider?.requires_authorization_reference || authorization?.provider_requires_authorization_reference);
+  if (requiresReference && !text(authorization.authorization_reference)) reasons.push('missing_authorization_reference');
+  if (!text(client?.identity_number)) reasons.push('missing_identity_number');
+  return reasons;
+}
+
 /**
  * The month of one fund. `facts` and `charges` are the organisation's for the month
  * (loadBillingFacts with from/to, computeLiveCharges); `provider` is the fund's row; `payments` are
- * its received payments for the month (`{ amount }`, reversals already removed).
+ * its received payments for the month (`{ amount }`, reversals already removed); `closure` is the
+ * month's active closure with a gap, if any.
  */
-export function buildHmoMonth({ facts, charges, provider, month, payments = [] }) {
+export function buildHmoMonth({ facts, charges, provider, month, payments = [], closure = null }) {
   const providerId = text(provider?.id);
   const authorizations = facts?.authorizations || [];
   const authorizationById = new Map(authorizations.map((row) => [text(row.id), row]));
   const providerAuthorizationsOf = (studentId, serviceId) => authorizations.filter((row) => (
     text(row.provider_id) === providerId && text(row.student_id) === text(studentId) && text(row.service_id) === text(serviceId)
   ));
-  const submissionByParticipant = new Map((facts?.submissions || []).map((row) => [text(row.lesson_participant_id), row]));
+  const submissionByParticipant = new Map();
+  const rejectionByParticipant = new Map();
+  const activeCountByAuthorization = new Map();
+  for (const row of facts?.submissions || []) {
+    const participantId = text(row.lesson_participant_id);
+    if (row.rejected_at) {
+      const previous = rejectionByParticipant.get(participantId);
+      if (!previous || text(previous.submitted_at) <= text(row.submitted_at)) rejectionByParticipant.set(participantId, row);
+    } else {
+      submissionByParticipant.set(participantId, row);
+      const authorizationId = text(row.hmo_authorization_id);
+      activeCountByAuthorization.set(authorizationId, (activeCountByAuthorization.get(authorizationId) || 0) + 1);
+    }
+  }
   const participantById = new Map((facts?.participants || []).map((row) => [text(row.id), row]));
   const clientById = new Map((facts?.clients || []).map((row) => [text(row.id), row]));
 
@@ -91,7 +129,9 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [] }
     const participantId = text(charge.lesson_participant_id);
     const row = participantById.get(participantId) || {};
     const submission = submissionByParticipant.get(participantId) || null;
-    const submittedAuthorization = submission ? authorizationById.get(text(submission.hmo_authorization_id)) : null;
+    const rejection = submission ? null : (rejectionByParticipant.get(participantId) || null);
+    const submittedRow = submission || rejection;
+    const submittedAuthorization = submittedRow ? authorizationById.get(text(submittedRow.hmo_authorization_id)) : null;
     const coveringAuthorization = authorizationById.get(text(charge.hmo_authorization_id)) || null;
     const providerAuthorizations = providerAuthorizationsOf(charge.student_id, charge.service_id);
 
@@ -109,6 +149,13 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [] }
     if (submission) {
       stage = 'submitted';
       anomaly = anomalyOf({ charge, submission });
+    } else if (rejection) {
+      stage = text(rejection.resolution) === 'closed' ? 'closed' : 'rejected';
+      if (stage === 'rejected') {
+        reasons = resubmitReasons({
+          charge, authorization: submittedAuthorization, client: clientById.get(text(charge.client_profile_id)), provider, activeCountByAuthorization,
+        });
+      }
     } else if (charge.unmarked) {
       stage = 'unmarked';
     } else if (charge.status === ATTENDED) {
@@ -136,13 +183,25 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [] }
       stage,
       reasons,
       anomaly,
-      claim_amount: stage === 'submitted' ? coerceAgorot(charge.hmo_slot_claim_amount) : coerceAgorot(charge.hmo_claim_amount),
+      claim_amount: ['submitted', 'rejected', 'closed'].includes(stage) ? coerceAgorot(charge.hmo_slot_claim_amount) : coerceAgorot(charge.hmo_claim_amount),
+      client_amount: charge.counted ? coerceAgorot(charge.amount) : 0,
       hmo_authorization_id: authorization?.id || null,
       authorization_reference: text(authorization?.authorization_reference) || null,
       authorized_lessons: authorization?.authorized_lessons ?? null,
       slot: charge.coverage_status === 'covered' ? charge.hmo_slot : null,
       submission: submission
         ? { id: submission.id || null, submitted_at: submission.submitted_at || null, created_by: submission.created_by || null }
+        : null,
+      rejection: rejection
+        ? {
+          id: rejection.id || null,
+          submitted_at: rejection.submitted_at || null,
+          rejected_at: rejection.rejected_at || null,
+          reason: text(rejection.rejection_reason) || null,
+          client_charge: text(rejection.client_charge) === 'full' ? 'full' : 'copay',
+          resolution: text(rejection.resolution) || null,
+          resolution_note: text(rejection.resolution_note) || null,
+        }
         : null,
     });
   }
@@ -161,6 +220,10 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [] }
     else if (received >= expected) paymentStatus = 'paid';
     else paymentStatus = 'partly_paid';
   }
+  const openRejections = count('rejected');
+  if (closure && paymentStatus !== 'paid') paymentStatus = 'closed_with_gap';
+  // Closing with a gap is not a shortcut around a rejected line: every one must be resolved first.
+  const canCloseWithGap = !closure && expected > received && openRejections === 0;
 
   return {
     provider: { id: providerId, name: provider?.name || null, requires_authorization_reference: Boolean(provider?.requires_authorization_reference) },
@@ -172,8 +235,19 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [] }
       exceptions: count('exception'),
       unmarked: count('unmarked'),
       anomalies: lines.filter((line) => line.anomaly).length,
+      rejected: { count: openRejections, amount: sum('rejected') },
+      closed: { count: count('closed'), amount: sum('closed') },
     },
-    payment: { expected, received, gap: expected - received, status: paymentStatus },
+    payment: {
+      expected,
+      received,
+      gap: expected - received,
+      status: paymentStatus,
+      can_close_with_gap: canCloseWithGap,
+      closure: closure
+        ? { id: closure.id || null, gap_amount: coerceAgorot(closure.gap_amount), reason: text(closure.reason) || null, closed_at: closure.closed_at || null }
+        : null,
+    },
   };
 }
 
@@ -211,18 +285,31 @@ async function loadMonthPayments(client, orgId, providerId, serviceMonth) {
   return payments.filter((row) => !cancelled.has(row.id));
 }
 
+/** The fund's active closure with a gap for a service month ('YYYY-MM-01'), or null. */
+async function loadMonthClosure(client, orgId, providerId, serviceMonth) {
+  const { data, error } = await withOrgScope(client, 'hmo_month_closures', orgId)
+    .select('id, gap_amount, reason, closed_at, closed_by')
+    .eq('hmo_provider_id', providerId)
+    .eq('service_month', serviceMonth)
+    .is('voided_at', null)
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
 /** The month view of one fund, or null when the fund is not in the organisation. */
 export async function fetchHmoMonth(client, { orgId, providerId, month, now = new Date() }) {
   const range = monthRange(month);
   if (!range) throw new Error('invalid_month');
   const provider = await loadProvider(client, orgId, normalizeString(providerId));
   if (!provider) return null;
-  const [facts, payments] = await Promise.all([
+  const [facts, payments, closure] = await Promise.all([
     loadBillingFacts(client, orgId, { from: range.from, to: range.to }),
     loadMonthPayments(client, orgId, provider.id, range.from),
+    loadMonthClosure(client, orgId, provider.id, range.from),
   ]);
   const { charges } = computeLiveCharges(facts, { now });
-  return { ...buildHmoMonth({ facts, charges, provider, month, payments }), payments };
+  return { ...buildHmoMonth({ facts, charges, provider, month, payments, closure }), payments };
 }
 
 /**
@@ -249,11 +336,135 @@ export async function markHmoLinesSubmitted(client, { orgId, providerId, month, 
   return { submitted: inserted.length, skipped: [...skipped, ...ready.map((line) => line.lesson_participant_id).filter((id) => !insertedIds.has(id))] };
 }
 
-/** Voids a submission marked by mistake; the row stays, so the history keeps it. */
+/**
+ * Voids an active submission marked by mistake; the row stays, so the history keeps it. A rejected
+ * one is not voided: the fund's rejection is resolved (submitted again or closed) instead.
+ */
 export async function voidHmoSubmission(client, { orgId, submissionId, actorUserId, now = new Date() }) {
   const { data, error } = await withOrgScope(client, 'insurance_submissions', orgId)
     .update({ voided_at: now.toISOString(), voided_by: actorUserId || null })
     .eq('id', normalizeString(submissionId))
+    .is('voided_at', null)
+    .is('rejected_at', null)
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+/**
+ * The fund rejected a submitted line. The row stays, with the rejection: it is no longer active, so
+ * the line leaves the expected amount and its slot is free. `clientCharge` is what the client pays
+ * for the lesson: 'copay' (the default) or 'full' (the regular price). Returns null when the
+ * submission is not active in the organisation.
+ */
+export async function rejectHmoSubmission(client, { orgId, submissionId, reason, clientCharge = 'copay', actorUserId, now = new Date() }) {
+  const { data, error } = await withOrgScope(client, 'insurance_submissions', orgId)
+    .update({
+      rejected_at: now.toISOString(),
+      rejected_by: actorUserId || null,
+      rejection_reason: text(reason) || null,
+      client_charge: clientCharge === 'full' ? 'full' : 'copay',
+    })
+    .eq('id', normalizeString(submissionId))
+    .is('voided_at', null)
+    .is('rejected_at', null)
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+/**
+ * A rejected line, still open, is submitted again ("הוגש מחדש"): the line of the month must be
+ * `rejected` with no reason against it now (the month is computed again here). The RPC writes the
+ * new active row and resolves the rejection in one transaction, and checks the authorization's quota
+ * under the organisation's lock. Returns `{ status }`: 'resubmitted', 'not_found' or 'not_allowed'
+ * (with `reasons`).
+ */
+export async function resubmitHmoLine(client, { orgId, providerId, month, submissionId, actorUserId, now = new Date() }) {
+  const view = await fetchHmoMonth(client, { orgId, providerId, month, now });
+  if (!view) return { status: 'not_found' };
+  const id = normalizeString(submissionId);
+  const line = view.lines.find((candidate) => candidate.rejection?.id === id);
+  if (!line) return { status: 'not_found' };
+  if (line.stage !== 'rejected') return { status: 'not_allowed', reasons: ['not_open'] };
+  if (line.reasons.length > 0) return { status: 'not_allowed', reasons: line.reasons };
+  const { data, error } = await client.rpc('resubmit_insurance_submission', {
+    p_org_id: orgId,
+    p_submission_id: id,
+    p_actor_user_id: actorUserId || null,
+  });
+  if (error) throw error;
+  const outcome = text(data?.outcome);
+  if (outcome === 'resubmitted') return { status: 'resubmitted', submission_id: data.submission_id || null };
+  return { status: 'not_allowed', reasons: [outcome || 'not_open'] };
+}
+
+/**
+ * What the client pays for a rejected line that was not submitted again: 'copay' or 'full'. Returns
+ * null when the row is not a rejection that still decides the client's charge.
+ */
+export async function setHmoRejectionClientCharge(client, { orgId, submissionId, clientCharge }) {
+  const { data, error } = await withOrgScope(client, 'insurance_submissions', orgId)
+    .update({ client_charge: clientCharge === 'full' ? 'full' : 'copay' })
+    .eq('id', normalizeString(submissionId))
+    .is('voided_at', null)
+    .not('rejected_at', 'is', null)
+    .or('resolution.is.null,resolution.eq.closed')
+    .select('id, client_charge')
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+/** A rejected line, still open, is closed without a new submission; it stays not paid. */
+export async function closeHmoRejection(client, { orgId, submissionId, note, actorUserId, now = new Date() }) {
+  const { data, error } = await withOrgScope(client, 'insurance_submissions', orgId)
+    .update({ resolution: 'closed', resolved_at: now.toISOString(), resolved_by: actorUserId || null, resolution_note: text(note) || null })
+    .eq('id', normalizeString(submissionId))
+    .is('voided_at', null)
+    .not('rejected_at', 'is', null)
+    .is('resolution', null)
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+/**
+ * Closes a fund's month paid less than submitted, with the gap and the reason. Allowed only when the
+ * month computed now can close (`can_close_with_gap`: a gap, no open rejected line, no closure yet).
+ * Returns `{ status }`: 'closed' (with the closure), 'not_found' or 'not_allowed'.
+ */
+export async function closeHmoMonthWithGap(client, { orgId, providerId, month, reason, actorUserId, now = new Date() }) {
+  const view = await fetchHmoMonth(client, { orgId, providerId, month, now });
+  if (!view) return { status: 'not_found' };
+  if (!view.payment.can_close_with_gap) return { status: 'not_allowed', payment: view.payment, open_rejections: view.totals.rejected.count };
+  const { data, error } = await withOrgScope(client, 'hmo_month_closures', orgId)
+    .insert({
+      org_id: orgId,
+      hmo_provider_id: view.provider.id,
+      service_month: monthRange(month).from,
+      gap_amount: view.payment.gap,
+      reason: text(reason),
+      closed_by: actorUserId || null,
+    })
+    .select('id, gap_amount, reason, closed_at')
+    .single();
+  if (error) {
+    // Another office user closed the month a moment ago (the active-closure unique index).
+    if (error.code === '23505') return { status: 'not_allowed', payment: view.payment, open_rejections: 0 };
+    throw error;
+  }
+  return { status: 'closed', closure: data };
+}
+
+/** Reopens a month closed with a gap; the closure row stays, voided. */
+export async function reopenHmoMonth(client, { orgId, closureId, actorUserId, now = new Date() }) {
+  const { data, error } = await withOrgScope(client, 'hmo_month_closures', orgId)
+    .update({ voided_at: now.toISOString(), voided_by: actorUserId || null })
+    .eq('id', normalizeString(closureId))
     .is('voided_at', null)
     .select('id')
     .maybeSingle();

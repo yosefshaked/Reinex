@@ -86,3 +86,9 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   paid claim and their `blocked_by_paid_claim` column, and the claim dashboard tasks, are deleted;
   `hmo_invoice_batch_items`, `hmo_invoice_batches` and `claim_batches` are dropped. Run it before
   `setup-sql.js`, which re-creates the lesson RPCs without the `claim_batch` checks.
+- `0016_hmo_rejections.sql` - a partly paid HMO month: `insurance_submissions` keeps a fund's
+  rejection on the row (`rejected_at`, `rejected_by`, `rejection_reason`, the client's charge
+  `client_charge`, and how it ended: `resolution` 'resubmitted' or 'closed', with who, when and a
+  note); the active-row unique index also excludes rejected rows; `hmo_month_closures` holds a fund's
+  month closed with a gap. Run it before `setup-sql.js`, which adds the closures' active index, RLS,
+  grants and the RPC `resubmit_insurance_submission`.
