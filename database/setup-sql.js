@@ -2011,6 +2011,11 @@ CREATE TABLE IF NOT EXISTS public.hmo_providers (
   CONSTRAINT hmo_providers_claim_payment_matching_mode_check CHECK (claim_payment_matching_mode IN ('batch_amount', 'line_amount', 'unit_count', 'manual_reconciliation'))
 );
 
+-- A fund that needs the authorization number on every submitted line (Meuhedet): a covered line
+-- without one is an exception in the HMO pipeline (stage 7 S7).
+ALTER TABLE public.hmo_providers
+  ADD COLUMN IF NOT EXISTS requires_authorization_reference boolean NOT NULL DEFAULT false;
+
 ALTER TABLE public.hmo_providers
   ADD COLUMN IF NOT EXISTS claim_submission_mode text NOT NULL DEFAULT 'amount',
   ADD COLUMN IF NOT EXISTS claim_payment_timing text NOT NULL DEFAULT 'after_submission',
@@ -2234,6 +2239,32 @@ CREATE INDEX IF NOT EXISTS hmo_authorizations_student_service_status_idx
   ON public.hmo_authorizations (org_id, student_id, service_id, status);
 
 -- -----------------------------------------------------------------
+-- public.insurance_submissions (a line submitted to an HMO; stage 7 S7)
+-- -----------------------------------------------------------------
+-- The fact that a lesson participant was submitted to the fund: against which authorization, when
+-- and by whom. Everything else (amount, instructor, stage) is read live from the lesson
+-- (api/_shared/hmo-pipeline.js). A resubmission is a new row; a mark made by mistake is voided
+-- (voided_at), never deleted, so one participant has at most one active row. migrations/0014 copied
+-- the submitted claim batch items here.
+CREATE TABLE IF NOT EXISTS public.insurance_submissions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  lesson_participant_id uuid NOT NULL REFERENCES public.lesson_participants(id) ON DELETE RESTRICT,
+  hmo_authorization_id uuid NOT NULL REFERENCES public.hmo_authorizations(id) ON DELETE RESTRICT,
+  submitted_at timestamptz NOT NULL DEFAULT now(),
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  voided_at timestamptz NULL,
+  voided_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS insurance_submissions_active_uidx
+  ON public.insurance_submissions (org_id, lesson_participant_id)
+  WHERE voided_at IS NULL;
+CREATE INDEX IF NOT EXISTS insurance_submissions_authorization_idx
+  ON public.insurance_submissions (org_id, hmo_authorization_id);
+
+-- -----------------------------------------------------------------
 -- public.commitments
 -- -----------------------------------------------------------------
 
@@ -2376,6 +2407,16 @@ CREATE INDEX IF NOT EXISTS ledger_transactions_created_at_idx
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_transactions_idempotency_uidx
   ON public.ledger_transactions (org_id, (metadata->>'idempotency_key'))
   WHERE metadata->>'idempotency_key' IS NOT NULL;
+-- The month of lessons an HMO payment pays for (stage 7 S7), as the first day of that month; the user
+-- picks a month and a year. Required by the API for a payment from a fund, empty on every other row.
+-- effective_at keeps the date the money arrived.
+ALTER TABLE public.ledger_transactions
+  ADD COLUMN IF NOT EXISTS service_month date NULL;
+ALTER TABLE public.ledger_transactions
+  DROP CONSTRAINT IF EXISTS ledger_transactions_service_month_first_day_check;
+ALTER TABLE public.ledger_transactions
+  ADD CONSTRAINT ledger_transactions_service_month_first_day_check
+  CHECK (service_month IS NULL OR service_month = date_trunc('month', service_month)::date);
 
 -- Trigger: validate that ledger transaction commitment belongs to the same student
 CREATE OR REPLACE FUNCTION public.validate_ledger_commitment_ownership()
@@ -4658,6 +4699,7 @@ ALTER TABLE public."SettingsHistory" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.client_settings_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.service_price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hmo_track_price_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.insurance_submissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.money_change_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
 
@@ -4711,6 +4753,7 @@ BEGIN
     'client_settings_history',
     'service_price_history',
     'hmo_track_price_history',
+    'insurance_submissions',
     'money_change_history',
     'Documents'
   ]
@@ -4809,6 +4852,7 @@ GRANT ALL ON TABLE public."SettingsHistory" TO app_user;
 GRANT ALL ON TABLE public.client_settings_history TO app_user;
 GRANT ALL ON TABLE public.service_price_history TO app_user;
 GRANT ALL ON TABLE public.hmo_track_price_history TO app_user;
+GRANT ALL ON TABLE public.insurance_submissions TO app_user;
 GRANT ALL ON TABLE public.money_change_history TO app_user;
 GRANT ALL ON TABLE public."Documents" TO app_user;
 
@@ -5085,6 +5129,7 @@ DECLARE
     'client_settings_history',
     'service_price_history',
     'hmo_track_price_history',
+    'insurance_submissions',
     'money_change_history',
     'Documents'
   ];
@@ -7249,7 +7294,8 @@ AS $function$
       AND (p_to IS NULL OR f.lesson_date <= p_to)
   ),
   auths AS (
-    SELECT a.*, t.default_post_coverage_policy AS track_post_coverage_policy, hp.name AS hmo_provider_name
+    SELECT a.*, t.default_post_coverage_policy AS track_post_coverage_policy, hp.name AS hmo_provider_name,
+      COALESCE(hp.requires_authorization_reference, false) AS provider_requires_authorization_reference
     FROM public.hmo_authorizations AS a
     LEFT JOIN public.hmo_provider_tracks AS t
       ON t.id = a.provider_track_id
@@ -7282,21 +7328,19 @@ AS $function$
   SELECT jsonb_build_object(
     'participants', COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.datetime_start, r.id) FROM all_rows AS r), '[]'::jsonb),
     'authorizations', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at) FROM auths AS a), '[]'::jsonb),
+    -- The lines submitted to the fund (insurance_submissions, not voided): each keeps its slot.
     'submissions', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
-        'lesson_participant_id', bi.lesson_participant_id,
-        'hmo_authorization_id', bi.hmo_authorization_id,
-        'submitted_at', b.submitted_at
+        'id', sub.id,
+        'lesson_participant_id', sub.lesson_participant_id,
+        'hmo_authorization_id', sub.hmo_authorization_id,
+        'submitted_at', sub.submitted_at,
+        'created_by', sub.created_by
       ))
-      FROM public.hmo_invoice_batch_items AS bi
-      JOIN public.hmo_invoice_batches AS b
-        ON b.id = bi.batch_id
-       AND b.org_id = p_org_id
-      WHERE bi.org_id = p_org_id
-        AND bi.lesson_participant_id IS NOT NULL
-        AND bi.status NOT IN ('draft', 'cancelled')
-        AND b.status NOT IN ('draft', 'cancelled')
-        AND bi.hmo_authorization_id IN (SELECT a.id FROM auths AS a)
+      FROM public.insurance_submissions AS sub
+      WHERE sub.org_id = p_org_id
+        AND sub.voided_at IS NULL
+        AND sub.hmo_authorization_id IN (SELECT a.id FROM auths AS a)
     ), '[]'::jsonb),
     'client_prices', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
@@ -7351,6 +7395,7 @@ AS $function$
         'first_name', cp.first_name,
         'middle_name', cp.middle_name,
         'last_name', cp.last_name,
+        'identity_number', cp.identity_number,
         'student_id', (SELECT st2.id FROM public.students AS st2 WHERE st2.org_id = p_org_id AND st2.client_profile_id = cp.id ORDER BY st2.created_at LIMIT 1)
       ) ORDER BY cp.last_name, cp.first_name, cp.id)
       FROM public.client_profiles AS cp

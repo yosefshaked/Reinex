@@ -2,8 +2,8 @@
 
 ## Resume here
 - **Stage:** S0 to S6 are done (S5 on 2026-12-13, S6 on 2026-12-16). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S7, the first item: the HMO pipeline (its mockup was approved with the S6 screens). S6 is done (2026-12-16).
-- **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0013 have run on the local tester database and on the isolated stack.
+- **Next subtask:** S7, the pipeline API: the month view per fund (stages, exception reasons, the unmarked list, received against expected per service month) and the actions (mark submitted, void a mark, record a payment with its service month). The data is in place (`migrations/0014`, 2026-12-16).
+- **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0014 have run on the local tester database and on the isolated stack.
 - **Failing tests:** none. `npm run test:billing-scale` passes on a local stack since the S6 screens (2026-12-13); it needs a database, so it stays out of `test:finance-calendar`.
 - **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration`, `npm run test:money-history-integration`, `npm run test:charge-waiver-integration`, `npm run test:hmo-track-prices-integration` and `npm run test:billing-facts-integration`.
 - **Blockers:** none.
@@ -187,7 +187,8 @@ Each subtask is one commit, and the tests run before the next one starts.
 - [x] A waived absence asks no instructor pay choice, in the calendar's absence form and in "לא לחייב": it pays nothing (payroll PD4, PD20), so the choice had no effect. Proven by `tests/lesson-dialog-model.test.js`.
 
 ### S7: the HMO pipeline (after the mockup is approved)
-- [ ] A mockup of the month view: grouped by student, date or weekday; the stages; exceptions with their reasons; the unmarked list; the instructor's name for Clalit.
+- [x] A mockup of the month view: grouped by student, date or weekday; the stages; exceptions with their reasons; the unmarked list; the instructor's name for Clalit (approved with the S6 screens, 2026-12-13; artboards "HmoMonth" and "HmoReceived").
+- [x] The data (2026-12-16, `migrations/0014`): `insurance_submissions` (participant, authorization, submission date, submitter; a mistaken mark is voided, one active row per participant) receives the submitted batch items; the engine reads the submissions from it; `ledger_transactions.service_month`; `hmo_providers.requires_authorization_reference` for a fund that needs the authorization number (Meuhedet), so a new fund needs no schema change. Proven by `tests/integration/billing-facts.test.js` (a submitted line keeps its slot).
 - [ ] `service_month` on HMO payments in `ledger_transactions` (a month-and-year picker); mark as submitted per line or in bulk; the received amount per provider and month, with paid in full, partly paid or not paid, the expected-vs-received gap and a drill-down; a reminder after 60 days.
 - [ ] An anomaly appears when a participant changes after its submission (read from the change history).
 - [ ] The old claim batch tables (`hmo_invoice_batches`, `hmo_invoice_batch_items`, `claim_batches`), the claim batches, the `claim_batch` locks and the claim dashboard tasks are removed in S7 itself, with all their code and UI and no compatibility path; a migration first copies the submitted items into `insurance_submissions` (owner decision 2026-12-13).

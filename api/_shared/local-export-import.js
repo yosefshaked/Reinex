@@ -37,6 +37,7 @@ const EXPORTABLE_TABLES = [
   { name: 'ledger_transactions', references: { client_profile_id: 'client_profiles', student_id: 'students', commitment_id: 'commitments', lesson_instance_id: 'lesson_instances', lesson_participant_id: 'lesson_participants', ledger_account_id: 'ledger_accounts', hmo_provider_id: 'hmo_providers', hmo_authorization_id: 'hmo_authorizations', service_id: 'Services', reverses_transaction_id: 'ledger_transactions', source_ref: '*', source_id: '*' } },
   { name: 'hmo_invoice_batches', references: { hmo_provider_id: 'hmo_providers' }, userColumnsToCurrentUser: ['submitted_by'] },
   { name: 'hmo_invoice_batch_items', references: { batch_id: 'hmo_invoice_batches', ledger_transaction_id: 'ledger_transactions', lesson_participant_id: 'lesson_participants', hmo_authorization_id: 'hmo_authorizations', hmo_provider_id: 'hmo_providers' } },
+  { name: 'insurance_submissions', references: { lesson_participant_id: 'lesson_participants', hmo_authorization_id: 'hmo_authorizations' }, userColumnsToCurrentUser: ['created_by', 'voided_by'] },
   { name: 'instance_locks', references: { lesson_instance_id: 'lesson_instances' } },
   { name: 'participant_locks', references: { lesson_participant_id: 'lesson_participants' } },
   { name: 'calendar_instance_corrections', references: { lesson_instance_id: 'lesson_instances' }, userColumnsToCurrentUser: ['corrected_by'] },

@@ -90,6 +90,13 @@ export const PURGE_MANIFEST = [
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
+    // A submitted HMO line references a participant and an authorization (RESTRICT): first.
+    phase: 2, step: '2.2',
+    table: 'insurance_submissions',  pgName: 'insurance_submissions',
+    schemaQuoted: 'public.insurance_submissions',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
     phase: 2, step: '2.3',
     table: 'hmo_invoice_batch_items', pgName: 'hmo_invoice_batch_items',
     schemaQuoted: 'public.hmo_invoice_batch_items',

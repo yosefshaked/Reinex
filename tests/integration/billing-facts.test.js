@@ -168,20 +168,14 @@ describe('live charges from billing_charge_facts (local stack)', () => {
 
   it('a January line already submitted to the fund keeps its slot, and December goes past the quota', async () => {
     const { orgId } = seed.org;
-    const [account] = await insertRows('ledger_accounts', [{
-      org_id: orgId, account_type: 'hmo_provider', hmo_provider_id: seed.provider.id,
+    await insertRows('insurance_submissions', [{
+      org_id: orgId, lesson_participant_id: seed.hmoJanuary.id, hmo_authorization_id: seed.authorization.id,
+      submitted_at: '2027-02-01T08:00:00Z',
     }]);
-    const [line] = await insertRows('ledger_transactions', [{
-      org_id: orgId, ledger_account_id: account.id, amount: 5000, direction: 'DEBIT', source_type: 'lesson_charge',
-      transaction_type: 'DEBIT', usage_type: 'standard', lesson_participant_id: seed.hmoJanuary.id,
-      hmo_authorization_id: seed.authorization.id, hmo_provider_id: seed.provider.id, effective_at: '2027-01-10T08:00:00Z',
-    }]);
-    const [batch] = await insertRows('hmo_invoice_batches', [{
-      org_id: orgId, hmo_provider_id: seed.provider.id, status: 'submitted', submitted_at: '2027-02-01T08:00:00Z',
-    }]);
-    await insertRows('hmo_invoice_batch_items', [{
-      org_id: orgId, batch_id: batch.id, ledger_transaction_id: line.id, amount: 5000, status: 'submitted',
-      lesson_participant_id: seed.hmoJanuary.id, hmo_authorization_id: seed.authorization.id, hmo_provider_id: seed.provider.id,
+    // A voided mark (made by mistake) holds no slot: only the active row counts.
+    await insertRows('insurance_submissions', [{
+      org_id: orgId, lesson_participant_id: seed.hmoNovember.id, hmo_authorization_id: seed.authorization.id,
+      submitted_at: '2027-02-01T08:00:00Z', voided_at: '2027-02-02T08:00:00Z',
     }]);
 
     const january = (await chargesOf(seed.org, { clientProfileId: seed.hmo.client_profile_id, ...JANUARY })).charges[0];

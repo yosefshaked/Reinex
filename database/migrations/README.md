@@ -75,3 +75,8 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   (a version from 2000-01-01 with today's amounts) and the track columns are dropped. An
   authorization amount equal to its track's becomes empty, so it follows the track from now on; one
   that differs stays its own.
+- `0014_insurance_submissions.sql` - the HMO pipeline's `insurance_submissions` (one active row per
+  submitted participant; a mistaken mark is voided) receives every submitted claim batch item, the
+  latest per participant; `ledger_transactions.service_month` (first day of the month) is filled for
+  HMO payments recorded against a batch; `hmo_providers.requires_authorization_reference` is added.
+  The batch tables stay until their code is removed.

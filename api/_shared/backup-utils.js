@@ -151,6 +151,8 @@ export const EXPORT_TABLES = [
   'ledger_accounts',
   'hmo_invoice_batches',
   'hmo_invoice_batch_items',
+  // After lesson_participants and hmo_authorizations, which it references.
+  'insurance_submissions',
   'import_workspaces',
   'import_rows',
   'import_candidates',
