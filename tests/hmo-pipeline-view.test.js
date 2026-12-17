@@ -16,15 +16,15 @@ import {
   describeRejection,
   describeResubmitBlock,
   describeStepDetail,
+  describeTableHint,
   filterCounts,
   filterLines,
   describePayment,
   describeStage,
   exportRows,
-  groupLines,
-  maskIdentityNumber,
   paymentAfter,
   readyLineIds,
+  sortLines,
   stageTone,
 } from '../src/features/finance/lib/hmo-pipeline-view.js';
 
@@ -38,9 +38,7 @@ function line(id, overrides = {}) {
   };
 }
 
-test('the identity number is masked on screen and whole in the export', () => {
-  assert.equal(maskIdentityNumber('012344521'), '0••••4521');
-  assert.equal(maskIdentityNumber(''), '');
+test('the export has the whole identity number', () => {
   const [row] = exportRows([line('a')]);
   assert.equal(row['ת.ז.'], '012344521');
   assert.equal(row['סכום'], 280);
@@ -63,7 +61,7 @@ test('stages, tones and notes', () => {
   assert.equal(stageTone(line('a')), 'ok');
   const quota = line('b', { stage: 'exception', reasons: ['quota_used', 'missing_identity_number'] });
   assert.equal(stageTone(quota), 'warning');
-  assert.equal(describeLineNote(quota), 'האישור נוצל במלואו (12/12). חסר מספר תעודת זהות.');
+  assert.equal(describeLineNote(quota), 'האישור נוצל במלואו (12/12). חסר מספר זהות.');
   const changed = line('c', {
     stage: 'submitted', anomaly: { reason: 'status_changed', participant_status: 'no_show' },
     submission: { id: 's', submitted_at: '2027-02-02T08:00:00Z' },
@@ -74,25 +72,25 @@ test('stages, tones and notes', () => {
   assert.equal(describeLineNote(line('d', { stage: 'unmarked' })), '');
 });
 
-test('grouping by student, date and weekday', () => {
+test('the lines in one list, ordered by student, date or weekday', () => {
   const lines = [
     line('a'),
     line('b', { lesson_date: '2027-01-12', datetime_start: '2027-01-12T08:00:00Z', stage: 'unmarked' }),
     line('c', { client_profile_id: 'cp-2', client_name: 'איתי שרון', identity_number: '', lesson_date: '2027-01-07', datetime_start: '2027-01-07T08:00:00Z' }),
   ];
-  const byStudent = groupLines(lines, 'student');
-  assert.deepEqual(byStudent.map((group) => group.title), ['נועה לוי', 'איתי שרון']);
-  // An unmarked lesson is counted but not summed: it is not claimed until it is marked.
-  assert.equal(byStudent[0].subtitle, `ת.ז. 0••••4521 · 2 שיעורים · ${formatCurrency(28000)}`);
-  assert.equal(byStudent[1].subtitle, `שיעור אחד · ${formatCurrency(28000)}`);
-
-  const byDate = groupLines(lines, 'date');
-  assert.deepEqual(byDate.map((group) => group.key), ['2027-01-05', '2027-01-07', '2027-01-12']);
-
+  const ids = (list) => list.map((item) => item.lesson_participant_id);
+  assert.deepEqual(ids(sortLines(lines, 'student')), ['c', 'a', 'b'], 'by name, then date');
+  assert.deepEqual(ids(sortLines(lines, 'date')), ['a', 'c', 'b']);
   // 5.1.2027 and 12.1.2027 are Tuesdays, 7.1.2027 a Thursday.
-  const byWeekday = groupLines(lines, 'weekday');
-  assert.deepEqual(byWeekday.map((group) => group.title), ['יום שלישי', 'יום חמישי']);
-  assert.deepEqual(byWeekday[0].lines.map((item) => item.lesson_participant_id), ['a', 'b']);
+  assert.deepEqual(ids(sortLines(lines, 'weekday')), ['a', 'b', 'c']);
+  assert.deepEqual(ids(lines), ['a', 'b', 'c'], 'the input is not reordered');
+});
+
+test('the hint under the lines that need attention', () => {
+  const month = { totals: { submitted: { count: 39 } }, progress: { next: { action: 'submit_ready' } } };
+  assert.equal(describeTableHint(month, 'attention'), 'השורות שהוגשו ב"הוגש · 39". אחרי ההגשה, הצעד הבא יהיה רישום התשלום מהקופה.');
+  assert.equal(describeTableHint(month, 'all'), '');
+  assert.equal(describeTableHint({ totals: { submitted: { count: 0 } }, progress: { next: { action: 'done' } } }, 'attention'), '');
 });
 
 test('the ready lines are the ones a bulk mark submits', () => {
@@ -129,11 +127,12 @@ test('the steps and the next step of a month', () => {
     lines: [line('x', { stage: 'exception', reasons: ['missing_identity_number'] })],
   };
   assert.equal(describeStepDetail('prepare', month), 'כל השיעורים סומנו');
-  assert.equal(describeStepDetail('submit', month), '39 הוגשו · 3 מוכנות · חריג אחד');
+  assert.equal(describeStepDetail('submit', month), '39 הוגשו · 3 מוכנות · 1 חריג');
   assert.equal(describeStepDetail('payment', month), `צפוי ${ils(1092000)} · לא התקבל`);
   assert.equal(describeStepDetail('closed', month), 'אחרי תשלום מלא, או סגירה עם הפרש');
   assert.deepEqual(describeNextStep(month), {
-    text: `הצעד הבא: לסמן 3 שורות כהוגשו (${ils(84000)}). חריג אחד מחכה לטיפול: חסר מספר תעודת זהות.`,
+    lead: 'הצעד הבא:',
+    text: `לסמן 3 שורות כהוגשו (${ils(84000)}). חריג אחד מחכה לטיפול: חסר מספר זהות.`,
     action: 'submit',
     label: 'סימון 3 כהוגשו',
   });
@@ -166,12 +165,20 @@ test('a rejected line: its note, what the client pays, and why it cannot be subm
   });
   assert.equal(describeRejection(rejected), `נדחה ב-12.01: "הוגש בטעות". הלקוח משלם חיוב מלא ${ils(18000)}`);
   assert.equal(
+    describeRejection({ ...rejected, rejection: { ...rejected.rejection, rejected_by_name: 'מיכל' } }),
+    `נדחה ב-12.01 (מיכל): "הוגש בטעות". הלקוח משלם חיוב מלא ${ils(18000)}`,
+  );
+  assert.equal(describeAuthorization({ ...rejected, slot: null }), '#90112 · —', 'a rejected line has no slot');
+  assert.equal(
     describeResubmitBlock(rejected),
     'אי אפשר להגיש מחדש: האישור #90112 נוצל במלואו (12/12). אם הקופה תגדיל את המכסה או תוציא אישור חדש לתאריך, השורה תיפתח להגשה.',
   );
   assert.equal(describeResubmitBlock({ ...rejected, reasons: [] }), '');
-  const closed = { ...rejected, stage: 'closed', client_amount: 4500, rejection: { reason: 'קנס', client_charge: 'copay' } };
-  assert.equal(describeRejection(closed), `נדחה: "קנס". נסגר ללא הגשה. הלקוח משלם השתתפות עצמית ${ils(4500)}.`);
+  const closed = {
+    ...rejected, stage: 'closed', client_amount: 4500,
+    rejection: { reason: 'קנס על איחור בהגשה', client_charge: 'copay', resolved_at: '2027-01-15T08:00:00Z', resolved_by_name: 'מיכל' },
+  };
+  assert.equal(describeRejection(closed), `נדחה "קנס על איחור בהגשה", נסגר ב-15.01 (מיכל). הלקוח משלם השתתפות עצמית ${ils(4500)}.`);
   assert.equal(
     describeCloseGapWait({ payment: { status: 'partly_paid' }, totals: { rejected: { count: 2 } } }),
     'סגירת החודש עם הפרש: אחרי טיפול ב-2 השורות שנדחו',

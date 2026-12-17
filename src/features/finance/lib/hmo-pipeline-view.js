@@ -7,7 +7,7 @@ import { DAY_OPTIONS } from '../../../lib/day-of-week.js';
 import { formatCurrency, toShekel } from '../../../lib/currency.js';
 import { weekdayOfDateKey } from '../../../lib/local-time.js';
 import { formatDayMonth } from './pay-summary.js';
-import { describeParticipantStatus, formatLineDate } from './wallet-statement.js';
+import { describeParticipantStatus } from './wallet-statement.js';
 
 export const GROUPINGS = [
   { value: 'student', label: 'תלמיד' },
@@ -24,19 +24,12 @@ const STAGE_LABELS = {
   closed: 'נסגר ללא הגשה',
 };
 
-const LESSON_COUNT = (count) => (count === 1 ? 'שיעור אחד' : `${count} שיעורים`);
-
-/** "012344521" → "0••••4521": enough to tell two clients apart on screen. */
-export function maskIdentityNumber(value) {
-  const digits = `${value || ''}`.trim();
-  if (digits.length < 6) return digits;
-  return `${digits[0]}••••${digits.slice(-4)}`;
-}
-
 /** "#88231 · 3/12", "#88231" or "—". */
 export function describeAuthorization(line) {
   const reference = line?.authorization_reference ? `#${line.authorization_reference}` : '';
   const slot = line?.slot && line?.authorized_lessons ? `${line.slot}/${line.authorized_lessons}` : '';
+  // A rejected or closed line has no slot: the authorization is shown with a dash in its place.
+  if (reference && !slot && ['rejected', 'closed'].includes(line?.stage)) return `${reference} · —`;
   return [reference, slot].filter(Boolean).join(' · ') || '—';
 }
 
@@ -64,7 +57,7 @@ function describeReason(reason, line) {
     case 'authorization_inactive': return 'אין אישור פעיל בתאריך השיעור.';
     case 'authorization_conflict': return 'שני אישורי קופה פעילים באותו תאריך.';
     case 'missing_authorization_reference': return 'חסר מספר אישור, והקופה דורשת אותו.';
-    case 'missing_identity_number': return 'חסר מספר תעודת זהות.';
+    case 'missing_identity_number': return 'חסר מספר זהות.';
     case 'not_attended': return 'השיעור כבר לא מסומן כ"נוכח".';
     default: return '';
   }
@@ -87,48 +80,19 @@ export function describeLineNote(line) {
   return '';
 }
 
-function groupKeyOf(line, grouping) {
-  if (grouping === 'date') return line.lesson_date || '';
-  if (grouping === 'weekday') return String(weekdayOfDateKey(line.lesson_date));
-  return line.client_profile_id || line.student_id || '';
-}
-
-function groupTitleOf(line, grouping) {
-  if (grouping === 'date') return formatLineDate(line.lesson_date);
-  if (grouping === 'weekday') return DAY_OPTIONS.find((option) => option.jsDay === weekdayOfDateKey(line.lesson_date))?.fullLabel || '';
-  return line.client_name || 'ללא שם';
-}
+const byTime = (left, right) => `${left.datetime_start || ''}`.localeCompare(`${right.datetime_start || ''}`);
+const byName = (left, right) => `${left.client_name || ''}`.localeCompare(`${right.client_name || ''}`, 'he');
+const weekdayOrder = (line) => DAY_OPTIONS.find((option) => option.jsDay === weekdayOfDateKey(line.lesson_date))?.order || 0;
 
 /**
- * The lines in groups, in the server's order inside each group. A group's subtitle names the
- * masked identity number (by student), the number of lessons and the amount to claim.
+ * The lines in one flat list, in the order the grouping asks: by student (name, then date), by date,
+ * or by weekday (then date). Every row keeps its lesson date.
  */
-export function groupLines(lines = [], grouping = 'student') {
-  const groups = new Map();
-  for (const line of lines || []) {
-    const key = groupKeyOf(line, grouping);
-    if (!groups.has(key)) groups.set(key, { key, title: groupTitleOf(line, grouping), lines: [], identity: line.identity_number || '' });
-    groups.get(key).lines.push(line);
-  }
-  const list = [...groups.values()];
-  if (grouping === 'date') list.sort((left, right) => left.key.localeCompare(right.key));
-  if (grouping === 'weekday') {
-    const order = (key) => DAY_OPTIONS.find((option) => String(option.jsDay) === key)?.order || 0;
-    list.sort((left, right) => order(left.key) - order(right.key));
-  }
-  for (const group of list) {
-    if (grouping !== 'student') {
-      group.lines.sort((left, right) => `${left.datetime_start || ''}`.localeCompare(`${right.datetime_start || ''}`)
-        || `${left.client_name || ''}`.localeCompare(`${right.client_name || ''}`, 'he'));
-    }
-    const amount = group.lines.reduce((total, line) => total + (line.stage === 'unmarked' ? 0 : line.claim_amount || 0), 0);
-    group.subtitle = [
-      grouping === 'student' && group.identity ? `ת.ז. ${maskIdentityNumber(group.identity)}` : '',
-      LESSON_COUNT(group.lines.length),
-      formatCurrency(amount),
-    ].filter(Boolean).join(' · ');
-  }
-  return list;
+export function sortLines(lines = [], grouping = 'student') {
+  const list = [...(lines || [])];
+  if (grouping === 'date') return list.sort((left, right) => byTime(left, right) || byName(left, right));
+  if (grouping === 'weekday') return list.sort((left, right) => weekdayOrder(left) - weekdayOrder(right) || byTime(left, right) || byName(left, right));
+  return list.sort((left, right) => byName(left, right) || `${left.client_profile_id || ''}`.localeCompare(`${right.client_profile_id || ''}`) || byTime(left, right));
 }
 
 /** The ready lines: the ones a bulk mark submits. */
@@ -214,7 +178,7 @@ export function describeStepDetail(key, month) {
   if (key === 'submit') {
     const parts = [`${totals.submitted?.count || 0} הוגשו`];
     if (totals.ready?.count) parts.push(plural(totals.ready.count, 'אחת מוכנה', 'מוכנות'));
-    if (totals.exceptions) parts.push(plural(totals.exceptions, 'חריג אחד', 'חריגים'));
+    if (totals.exceptions) parts.push(`${totals.exceptions} ${totals.exceptions === 1 ? 'חריג' : 'חריגים'}`);
     return parts.join(' · ');
   }
   if (key === 'payment') {
@@ -237,7 +201,8 @@ function firstExceptionReason(lines) {
 /**
  * The next step of a fund's month: one sentence and the one action it leads to (`action` is
  * 'submit', 'show_attention', 'show_rejected', 'payment', or null). `secondary` is
- * 'close_with_gap' when the month can also be closed with its gap.
+ * 'close_with_gap' when the month can also be closed with its gap. `lead` ("הצעד הבא:") is shown in bold
+ * before the text, when there is a step to take.
  */
 export function describeNextStep(month) {
   const next = month?.progress?.next;
@@ -248,21 +213,21 @@ export function describeNextStep(month) {
     : '';
   switch (next.action) {
     case 'mark_unmarked':
-      return { text: `הצעד הבא: לסמן ביומן ${plural(next.count, 'שיעור אחד שעבר', 'שיעורים שעברו')}.${exceptions}`, action: 'show_attention', label: 'הצגת השיעורים' };
+      return { lead: 'הצעד הבא:', text: `לסמן ביומן ${plural(next.count, 'שיעור אחד שעבר', 'שיעורים שעברו')}.${exceptions}`, action: 'show_attention', label: 'הצגת השיעורים' };
     case 'submit_ready':
       return {
-        text: `הצעד הבא: לסמן ${plural(next.count, 'שורה אחת', 'שורות')} כהוגשו (${formatCurrency(next.amount || 0)}).${exceptions}`,
+        lead: 'הצעד הבא:', text: `לסמן ${plural(next.count, 'שורה אחת', 'שורות')} כהוגשו (${formatCurrency(next.amount || 0)}).${exceptions}`,
         action: 'submit',
         label: `סימון ${next.count} כהוגשו`,
       };
     case 'handle_rejections':
       return {
-        text: `הצעד הבא: לטפל ב${plural(next.count, 'שורה שנדחתה', 'שורות שנדחו')}: להגיש מחדש או לסגור.${exceptions}`,
+        lead: 'הצעד הבא:', text: `לטפל ב${plural(next.count, 'שורה שנדחתה', 'שורות שנדחו')}: להגיש מחדש או לסגור.${exceptions}`,
         action: 'show_rejected',
         label: 'הצגת השורות שנדחו',
       };
     case 'record_payment':
-      return { text: `הצעד הבא: לרשום את התשלום מ${fund} כשהוא מגיע (צפוי ${formatCurrency(next.amount || 0)}).${exceptions}`, action: 'payment', label: 'רישום תשלום' };
+      return { lead: 'הצעד הבא:', text: `לרשום את התשלום מ${fund} כשהוא מגיע (צפוי ${formatCurrency(next.amount || 0)}).${exceptions}`, action: 'payment', label: 'רישום תשלום' };
     case 'payment_gap':
       return {
         text: `חסרים ${formatCurrency(next.amount || 0)}. אפשר לרשום תשלום נוסף, או לסגור את החודש עם הפרש.${exceptions}`,
@@ -316,16 +281,37 @@ export function describeRejectionCharge(line) {
   return `${full ? 'חיוב מלא' : 'השתתפות עצמית'} ${formatCurrency(line?.client_amount || 0)}`;
 }
 
-/** The sentence under a rejected or closed line. */
+const by = (name) => (name ? ` (${name})` : '');
+
+/**
+ * The sentence under a rejected or closed line, with who did it:
+ * "נדחה ב-12.01 (מיכל): "חסר מספר הפניה". הלקוח משלם השתתפות עצמית ₪45" or
+ * "נדחה "קנס", נסגר ב-15.01 (מיכל). הלקוח משלם השתתפות עצמית ₪45."
+ */
 export function describeRejection(line) {
   const rejection = line?.rejection;
   if (!rejection) return '';
-  const reason = rejection.reason ? `: "${rejection.reason}"` : '';
   if (line.stage === 'closed') {
-    const closedOn = rejection.resolution_note ? ` ("${rejection.resolution_note}")` : '';
-    return `נדחה${reason}. נסגר ללא הגשה${closedOn}. הלקוח משלם ${describeRejectionCharge(line)}.`;
+    const reason = rejection.reason ? ` "${rejection.reason}"` : '';
+    const closedOn = rejection.resolved_at ? ` ב-${shortDate(rejection.resolved_at)}` : '';
+    const note = rejection.resolution_note ? `: "${rejection.resolution_note}"` : '';
+    return `נדחה${reason}, נסגר${closedOn}${by(rejection.resolved_by_name)}${note}. הלקוח משלם ${describeRejectionCharge(line)}.`;
   }
-  return `נדחה ב-${shortDate(rejection.rejected_at)}${reason}. הלקוח משלם ${describeRejectionCharge(line)}`;
+  const reason = rejection.reason ? `: "${rejection.reason}"` : '';
+  return `נדחה ב-${shortDate(rejection.rejected_at)}${by(rejection.rejected_by_name)}${reason}. הלקוח משלם ${describeRejectionCharge(line)}`;
+}
+
+/**
+ * The hint under the lines while they are filtered on what needs attention: where the submitted
+ * lines are, and what comes after submitting. '' when there is nothing to say.
+ */
+export function describeTableHint(month, filter) {
+  if (filter !== 'attention') return '';
+  const submitted = month?.totals?.submitted?.count || 0;
+  const parts = [];
+  if (submitted > 0) parts.push(`השורות שהוגשו ב"הוגש · ${submitted}".`);
+  if (month?.progress?.next?.action === 'submit_ready') parts.push('אחרי ההגשה, הצעד הבא יהיה רישום התשלום מהקופה.');
+  return parts.join(' ');
 }
 
 const OPENS_LATER = new Set(['quota_used', 'not_yet_valid', 'expired', 'authorization_inactive']);

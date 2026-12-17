@@ -173,7 +173,8 @@ test('a rejected line leaves the expected amount, frees its slot and charges the
   assert.equal(rejected.regular_amount, 18000, 'what the client pays on a full charge');
   assert.deepEqual(rejected.rejection, {
     id: 'sub-a', submitted_at: '2027-02-02T08:00:00Z', rejected_at: '2027-03-01T08:00:00Z', reason: 'חסר אישור',
-    client_charge: 'copay', resolution: null, resolution_note: null, resubmit_authorization_id: 'auth-1',
+    client_charge: 'copay', resolution: null, resolution_note: null,
+    rejected_by: null, resolved_at: null, resolved_by: null, resubmit_authorization_id: 'auth-1',
   });
   assert.deepEqual(rejected.reasons, [], 'it can be submitted again: the slot of the rejection is free');
   assert.deepEqual(result.totals.rejected, { count: 1, amount: 28000 });

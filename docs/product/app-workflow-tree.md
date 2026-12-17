@@ -273,16 +273,16 @@ Financials (no page title: the tabs, and beside them the page's month [הקוד�
     └── The chosen fund's month
         ├── Four steps: הכנה › הגשה › תשלום › סגור, the current one highlighted, each with what is left
         ├── "הצעד הבא": one sentence and one button (סימון N כהוגשו / רישום תשלום / הצגת השורות שנדחו / הצגת השיעורים); [סגירת החודש עם הפרש] beside it when the month can close, [פתיחת החודש מחדש] when it is closed
-        ├── Filters: דורש טיפול (the default when anything needs it) / הוגש / הכול, with counts; grouping: תלמיד / תאריך / יום בשבוע
+        ├── Filters: דורש טיפול (the default when anything needs it) / הוגש / הכול, with counts; [קיבוץ: ... ▾] orders the one list by תלמיד / תאריך / יום בשבוע
         ├── [רישום תשלום] → payment dialog (amount, date, reference; preview of the month after it); [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
-        ├── [סגירת החודש עם הפרש] → submitted, received, gap and a required reason (only when no rejected line is open; until then "סגירת החודש עם הפרש: אחרי טיפול ב-N השורות שנדחו")
-        └── Line: date, service, instructor, authorization (#number · slot), amount, stage
+        ├── [סגירת החודש עם הפרש] → submitted, received, gap and a required reason (only when no rejected line is open; until then "סגירת החודש עם הפרש: אחרי טיפול ב-N השורות שנדחו" beside the button, disabled)
+        └── Line (one flat list, each row with its lesson date): date, student · service, instructor, authorization (#number · slot), amount, stage; under the lines, while filtered on דורש טיפול, where the submitted lines are
             ├── לא סומן → link to the lesson in the calendar
-            ├── חריג → the reasons under the line
+            ├── חריג → the reasons under the line · [פתיחת הכרטיס] → the student's page
             ├── הוגש · השתנה → what changed after the submission
             ├── הוגש → ⋯ → נדחה ע"י הקופה… (optional reason; the client pays the copay or the full price) / ביטול סימון (סומן בטעות)
-            ├── נדחה → the reason and what the client pays (· שינוי); [הוגש מחדש] when it can be submitted now, else why not; [סגירה ללא הגשה…] (optional note)
-            └── נסגר ללא הגשה → the reason and what the client pays (· שינוי)
+            ├── נדחה → when and by whom, the reason and what the client pays (· שינוי); [הוגש מחדש] when it can be submitted now, else why not; [סגירה ללא הגשה…] (optional note)
+            └── נסגר ללא הגשה → the reason, when and by whom it was closed, and what the client pays (· שינוי)
 ```
 
 ---

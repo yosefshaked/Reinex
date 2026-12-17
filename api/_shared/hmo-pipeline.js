@@ -15,6 +15,7 @@
  * A no-show or a cancellation is never submitted and is not a line, unless it was submitted first.
  * A month paid less than submitted is closed with its gap only when no rejected line is open.
  */
+import { buildAccountDisplayName } from './account-profile.js';
 import { coerceAgorot } from './currency.js';
 import { currentMonthKey, diffDays, localDateKey, localMonthKey, todayKey } from './local-time.js';
 import { computeLiveCharges, loadBillingFacts } from './billing-facts.js';
@@ -220,6 +221,9 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
           client_charge: text(rejection.client_charge) === 'full' ? 'full' : 'copay',
           resolution: text(rejection.resolution) || null,
           resolution_note: text(rejection.resolution_note) || null,
+          rejected_by: rejection.rejected_by || null,
+          resolved_at: rejection.resolved_at || null,
+          resolved_by: rejection.resolved_by || null,
           // The authorization a new submission would go against; null when it cannot be submitted.
           resubmit_authorization_id: resubmitAuthorization && reasons.length === 0 ? resubmitAuthorization.id || null : null,
         }
@@ -379,7 +383,30 @@ export async function fetchHmoMonth(client, { orgId, providerId, month, now = ne
     loadMonthClosures(client, orgId, provider.id, range.from),
   ]);
   const { charges } = computeLiveCharges(facts, { now });
-  return { ...buildHmoMonth({ facts, charges, provider, month, payments, closure: closures[0] || null }), payments };
+  const view = buildHmoMonth({ facts, charges, provider, month, payments, closure: closures[0] || null });
+  return { ...view, lines: await withRejectionActorNames(client, view.lines), payments };
+}
+
+/**
+ * Adds who rejected a line and who closed it (`rejected_by_name`, `resolved_by_name`) from their
+ * profiles. The user ids come from the organisation's own submissions.
+ */
+async function withRejectionActorNames(client, lines) {
+  const ids = [...new Set(lines.flatMap((line) => [line.rejection?.rejected_by, line.rejection?.resolved_by]).filter(Boolean))];
+  if (ids.length === 0) return lines;
+  const { data, error } = await selectInChunks(() => client.from('profiles').select('id, first_name, last_name'), 'id', ids);
+  if (error) throw error;
+  const names = new Map((data || []).map((row) => [text(row.id), buildAccountDisplayName({ profile: row })]));
+  return lines.map((line) => (line.rejection
+    ? {
+      ...line,
+      rejection: {
+        ...line.rejection,
+        rejected_by_name: names.get(text(line.rejection.rejected_by)) || null,
+        resolved_by_name: names.get(text(line.rejection.resolved_by)) || null,
+      },
+    }
+    : line));
 }
 
 const WAITING_ORDER = { true: 1, false: 0 };

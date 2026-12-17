@@ -7165,6 +7165,7 @@ AS $function$
         'client_charge', sub.client_charge,
         'resolution', sub.resolution,
         'resolved_at', sub.resolved_at,
+        'resolved_by', sub.resolved_by,
         'resolution_note', sub.resolution_note
       ) ORDER BY sub.submitted_at, sub.id)
       FROM public.insurance_submissions AS sub

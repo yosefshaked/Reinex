@@ -23,13 +23,14 @@ import {
   describeResubmitBlock,
   describeStage,
   describeStepDetail,
+  describeTableHint,
   exportRows,
   filterCounts,
   filterLines,
   GROUPINGS,
-  groupLines,
   LINE_FILTERS,
   readyLineIds,
+  sortLines,
   stageTone,
   STEP_TITLES,
 } from '@/features/finance/lib/hmo-pipeline-view.js';
@@ -43,7 +44,7 @@ import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 
-const GRID = 'grid grid-cols-[1.5rem_4rem_minmax(0,1fr)_6rem_5.5rem] items-center gap-2 md:grid-cols-[1.5rem_5rem_minmax(0,1fr)_9rem_8rem_6rem_7rem_2rem]';
+const GRID = 'grid grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_5.5rem_5.5rem] items-center gap-2 md:grid-cols-[1.5rem_4rem_minmax(0,1fr)_8rem_8rem_6rem_7rem_2rem]';
 
 const ROW_TONES = {
   ok: '',
@@ -253,7 +254,8 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
 
   const lines = useMemo(() => month?.lines || [], [month]);
   const visibleLines = useMemo(() => filterLines(lines, filter), [filter, lines]);
-  const groups = useMemo(() => groupLines(visibleLines, grouping), [visibleLines, grouping]);
+  const rows = useMemo(() => sortLines(visibleLines, grouping), [visibleLines, grouping]);
+  const tableHint = describeTableHint(month, filter);
   const counts = filterCounts(lines);
   const nextStep = describeNextStep(month);
   const closeGapWait = describeCloseGapWait(month);
@@ -448,7 +450,10 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
 
             {nextStep && (
               <div className="flex flex-wrap items-center gap-3 rounded-xl bg-indigo-50 px-3 py-2.5 text-sm text-indigo-950" data-testid="hmo-next-step">
-                <span className="min-w-0 flex-1">{nextStep.text}</span>
+                <span className="min-w-0 flex-1">
+                  {nextStep.lead && <span className="font-bold">{`${nextStep.lead} `}</span>}
+                  {nextStep.text}
+                </span>
                 {canAct && nextStep.secondary === 'close_with_gap' && (
                   <Button type="button" variant="outline" size="sm" onClick={() => setCloseGapOpen(true)}>סגירת החודש עם הפרש</Button>
                 )}
@@ -468,7 +473,12 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                 )}
               </div>
             )}
-            {closeGapWait && <div className="text-xs text-amber-800">{closeGapWait}</div>}
+            {closeGapWait && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-amber-800">
+                <span>{closeGapWait}</span>
+                {canAct && <Button type="button" variant="outline" size="sm" disabled>סגירת החודש עם הפרש</Button>}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
               {filterOptions.map((option) => (
@@ -483,18 +493,18 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                 </button>
               ))}
               <span className="flex-1" />
-              <span>קיבוץ:</span>
-              {GROUPINGS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => setGrouping(option.value)}
-                  className={`rounded-full px-2.5 py-0.5 text-xs ${grouping === option.value ? 'bg-slate-100 font-semibold text-slate-900' : 'text-slate-600 hover:bg-slate-50'}`}
-                  aria-pressed={grouping === option.value}
-                >
-                  {option.label}
-                </button>
-              ))}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="rounded-lg px-2 py-1 text-sm text-slate-700 hover:bg-slate-50">
+                    {`קיבוץ: ${GROUPINGS.find((option) => option.value === grouping)?.label || ''} ▾`}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {GROUPINGS.map((option) => (
+                    <DropdownMenuItem key={option.value} onSelect={() => setGrouping(option.value)}>{option.label}</DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         )}
@@ -504,7 +514,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
             <div className={`${GRID} bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-500`}>
               <span />
               <span>תאריך</span>
-              <span>{grouping === 'student' ? 'שירות' : 'שם'}</span>
+              <span>תלמיד · שירות</span>
               <span className="hidden md:block">מדריך</span>
               <span className="hidden md:block">אישור</span>
               <span>סכום</span>
@@ -512,104 +522,109 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
               <span className="hidden md:block" />
             </div>
 
-            {groups.length === 0 && !loading && (
+            {rows.length === 0 && !loading && (
               <div className="px-4 py-8 text-center text-sm text-slate-500">
                 {lines.length === 0 ? 'אין שיעורים של הגורם המממן בחודש הזה.' : 'אין שורות בסינון הזה.'}
               </div>
             )}
 
-            {groups.map((group) => (
-              <div key={group.key} className="border-t border-slate-200">
-                <div className="px-4 pb-1 pt-2.5 text-sm font-bold text-slate-900">
-                  {group.title}
-                  <span className="ms-1 text-xs font-normal text-slate-500">{`· ${group.subtitle}`}</span>
-                </div>
-                {group.lines.map((line) => {
-                  const tone = stageTone(line);
-                  const note = describeLineNote(line);
-                  const isReady = line.stage === 'ready';
-                  const isRejection = line.stage === 'rejected' || line.stage === 'closed';
-                  const block = describeResubmitBlock(line);
-                  return (
-                    <div key={line.lesson_participant_id} className={ROW_TONES[tone]} data-testid={`hmo-line-${line.lesson_participant_id}`}>
-                      <div className={`${GRID} px-4 py-2 text-sm text-slate-900`}>
-                        <Checkbox
-                          checked={isReady && selected.has(line.lesson_participant_id)}
-                          disabled={!isReady || !canAct}
-                          onCheckedChange={() => toggle(line.lesson_participant_id)}
-                          aria-label="בחירה להגשה"
-                        />
-                        <span>{formatDayMonth(line.lesson_date)}</span>
-                        <span className="truncate">{grouping === 'student' ? line.service_name || '' : line.client_name}</span>
-                        <span className="hidden truncate md:block">{line.instructor_name || ''}</span>
-                        <span className="hidden text-slate-600 md:block">{describeAuthorization(line)}</span>
-                        <span>{formatCurrency(line.claim_amount || 0)}</span>
-                        <span className={`text-xs ${STAGE_TEXT[tone]}`}>
-                          {line.stage === 'unmarked' ? (
-                            <Link
-                              to={`/calendar?date=${line.lesson_date}&lesson=${line.lesson_instance_id}`}
-                              className="underline decoration-dotted"
-                              title="סימון ביומן"
-                            >
-                              {describeStage(line)}
-                            </Link>
-                          ) : describeStage(line)}
-                        </span>
-                        <span className="hidden md:block">
-                          {canAct && line.stage === 'submitted' && (
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="פעולות">
-                                  <MoreHorizontal className="h-4 w-4" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => setRejectLine(line)}>{`נדחה ע"י הקופה…`}</DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => setVoidLine(line)}>ביטול סימון (סומן בטעות)</DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          )}
-                        </span>
+            {rows.map((line) => {
+              const tone = stageTone(line);
+              const note = describeLineNote(line);
+              const isReady = line.stage === 'ready';
+              const isRejection = line.stage === 'rejected' || line.stage === 'closed';
+              const block = describeResubmitBlock(line);
+              return (
+                <div key={line.lesson_participant_id} className={`border-t border-slate-100 ${ROW_TONES[tone]}`} data-testid={`hmo-line-${line.lesson_participant_id}`}>
+                  <div className={`${GRID} px-4 py-2 text-sm text-slate-900`}>
+                    <Checkbox
+                      checked={isReady && selected.has(line.lesson_participant_id)}
+                      disabled={!isReady || !canAct}
+                      onCheckedChange={() => toggle(line.lesson_participant_id)}
+                      aria-label="בחירה להגשה"
+                    />
+                    <span>{formatDayMonth(line.lesson_date)}</span>
+                    <span className="truncate">{[line.client_name, line.service_name].filter(Boolean).join(' · ')}</span>
+                    <span className="hidden truncate md:block">{line.instructor_name || ''}</span>
+                    <span className="hidden text-slate-600 md:block">{describeAuthorization(line)}</span>
+                    <span>{formatCurrency(line.claim_amount || 0)}</span>
+                    <span className={`text-xs ${STAGE_TEXT[tone]}`}>
+                      {line.stage === 'unmarked' ? (
+                        <Link
+                          to={`/calendar?date=${line.lesson_date}&lesson=${line.lesson_instance_id}`}
+                          className="underline decoration-dotted"
+                          title="סימון ביומן"
+                        >
+                          {describeStage(line)}
+                        </Link>
+                      ) : describeStage(line)}
+                    </span>
+                    <span className="hidden md:block">
+                      {canAct && line.stage === 'submitted' && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="פעולות">
+                              <MoreHorizontal className="h-4 w-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => setRejectLine(line)}>{`נדחה ע"י הקופה…`}</DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => setVoidLine(line)}>ביטול סימון (סומן בטעות)</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                    </span>
+                  </div>
+                  {note && (
+                  <div className={`px-4 pb-2 ps-[7rem] text-xs ${NOTE_TEXT[tone] || 'text-slate-600'}`}>
+                    {note}
+                    {line.stage === 'exception' && line.student_id && (
+                      <>
+                        {' · '}
+                        <Link to={`/students/${line.student_id}`} className="text-indigo-700 underline decoration-dotted">פתיחת הכרטיס</Link>
+                      </>
+                    )}
+                  </div>
+                )}
+                  {isRejection && (
+                    <div className="space-y-1.5 px-4 pb-2.5 ps-[7rem] text-xs">
+                      <div className={line.stage === 'closed' ? 'text-slate-500' : 'text-amber-900'}>
+                        {describeRejection(line)}
+                        {canAct && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button type="button" className="ms-1 text-indigo-700 underline decoration-dotted">· שינוי</button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start">
+                              <DropdownMenuItem onSelect={() => setRejectionCharge(line, 'copay')}>
+                                {`השתתפות עצמית${line.copay_amount !== null ? ` · ${formatCurrency(line.copay_amount)}` : ''}`}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => setRejectionCharge(line, 'full')}>
+                                {`חיוב מלא${line.regular_amount !== null ? ` · ${formatCurrency(line.regular_amount)}` : ''}`}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
                       </div>
-                      {note && <div className={`px-4 pb-2 ps-[7.5rem] text-xs ${NOTE_TEXT[tone] || 'text-slate-600'}`}>{note}</div>}
-                      {isRejection && (
-                        <div className="space-y-1.5 px-4 pb-2.5 ps-[7.5rem] text-xs">
-                          <div className={line.stage === 'closed' ? 'text-slate-500' : 'text-amber-900'}>
-                            {describeRejection(line)}
-                            {canAct && (
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <button type="button" className="ms-1 text-indigo-700 underline decoration-dotted">· שינוי</button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="start">
-                                  <DropdownMenuItem onSelect={() => setRejectionCharge(line, 'copay')}>
-                                    {`השתתפות עצמית${line.copay_amount !== null ? ` · ${formatCurrency(line.copay_amount)}` : ''}`}
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem onSelect={() => setRejectionCharge(line, 'full')}>
-                                    {`חיוב מלא${line.regular_amount !== null ? ` · ${formatCurrency(line.regular_amount)}` : ''}`}
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            )}
-                          </div>
-                          {block && <div className="text-slate-600">{block}</div>}
-                          {canAct && line.stage === 'rejected' && (
-                            <div className="flex gap-2">
-                              {!block && (
-                                <Button type="button" size="sm" className="h-7" onClick={() => resubmit(line)} disabled={saving}>הוגש מחדש</Button>
-                              )}
-                              <Button type="button" variant="outline" size="sm" className="h-7" onClick={() => setCloseLine(line)} disabled={saving}>
-                                סגירה ללא הגשה…
-                              </Button>
-                            </div>
+                      {block && <div className="text-slate-600">{block}</div>}
+                      {canAct && line.stage === 'rejected' && (
+                        <div className="flex gap-2">
+                          {!block && (
+                            <Button type="button" size="sm" className="h-7" onClick={() => resubmit(line)} disabled={saving}>הוגש מחדש</Button>
                           )}
+                          <Button type="button" variant="outline" size="sm" className="h-7" onClick={() => setCloseLine(line)} disabled={saving}>
+                            סגירה ללא הגשה…
+                          </Button>
                         </div>
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            ))}
+                  )}
+                </div>
+              );
+            })}
+            {tableHint && rows.length > 0 && (
+              <div className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500">{tableHint}</div>
+            )}
           </div>
         )}
       </div>
