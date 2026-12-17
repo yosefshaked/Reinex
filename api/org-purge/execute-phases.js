@@ -113,12 +113,13 @@ async function applyTombstone(client, orgId, originalName, phaseErrors) {
   const tombstoneName = `PURGED: ${originalName}`;
   const tombstoneSlug = `purged-${orgId}`;
 
+  const now = new Date().toISOString();
   const { error } = await client
     .from(TOMBSTONE_ENTRY.pgName)
     .update({
       name:                  tombstoneName,
       slug:                  tombstoneSlug,
-      setup_completed:       false,
+      purged_at:             now,
       verified_at:           null,
       permissions:           {},
       logo_url:              null,
@@ -128,7 +129,7 @@ async function applyTombstone(client, orgId, originalName, phaseErrors) {
       policy_links:          null,
       legal_settings:        null,
       metadata:              null,
-      updated_at:            new Date().toISOString(),
+      updated_at:            now,
     })
     .eq('id', orgId);
 

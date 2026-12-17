@@ -211,7 +211,7 @@ UPDATE public.organizations
 SET
   name                 = 'PURGED: ' || name,
   slug                 = 'purged-' || id::text,
-  setup_completed      = false,
+  purged_at            = now(),
   verified_at          = NULL,
   permissions          = '{}'::jsonb,
   logo_url             = NULL,
@@ -666,7 +666,7 @@ The org's files live in managed storage (R2), under two prefixes:
 
 Not deleted:
 - documents in the org's own storage (BYOS, `storage_provider = 'byos'`): they belong to the customer, as in `api/storage-cleanup-expired`; the count is `storage.byos_files_kept`;
-- the backups (`backups/{orgId}/`): the purge requires a recent one (check C7).
+- the backups (`backups/{orgId}/`): the purge requires a recent one (check C7). They stay 30 days after the purge, so a purge made by mistake can be restored, and then the nightly backup run (`api/backup`) deletes them; a purged org (`organizations.purged_at` set) gets no new backups (owner decision 2026-12-17). The rule is `isBackupFileExpired` in [`api/_shared/backup-history.js`](../../api/_shared/backup-history.js).
 
 ---
 

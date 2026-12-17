@@ -1,8 +1,17 @@
 /* eslint-env node */
+import { utcDateKey } from './local-time.js';
 
 export const BACKUP_HISTORY_LIMIT = 100;
 export const BACKUP_FILE_PREFIX = 'backups/';
 export const BACKUP_FILE_SUFFIX = '.enc';
+/** A live org keeps the backups of the last 14 days. */
+export const BACKUP_RETENTION_DAYS = 14;
+/**
+ * A purged org keeps its last backups for 30 days after the purge, so a purge made by mistake can be
+ * restored, and then they are deleted (owner decision 2026-12-17).
+ */
+export const PURGED_ORG_BACKUP_RETENTION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function normalizeBackupHistory(history) {
   return Array.isArray(history) ? history.filter((entry) => entry && typeof entry === 'object') : [];
@@ -104,4 +113,26 @@ export async function appendBackupHistory(supabase, orgId, entry, { limit = BACK
   }
 
   return updated;
+}
+
+/**
+ * Whether the nightly backup run deletes this backup file. A file of a purged org (its id in
+ * purgedAtByOrg, with organizations.purged_at) is deleted 30 days after the purge, whatever its date;
+ * any other backup is deleted when it is older than 14 days. A key that is not a managed backup file
+ * is never deleted here.
+ */
+export function isBackupFileExpired(key, { now = Date.now(), purgedAtByOrg = new Map() } = {}) {
+  const match = /^backups\/([^/]+)\/(\d{4}-\d{2}-\d{2})\.enc$/i.exec(key || '');
+  if (!match) {
+    return false;
+  }
+  const [, orgId, fileDate] = match;
+  const purgedAt = purgedAtByOrg.get(orgId);
+  if (purgedAt) {
+    const purgedAtMs = new Date(purgedAt).getTime();
+    if (Number.isFinite(purgedAtMs)) {
+      return now - purgedAtMs >= PURGED_ORG_BACKUP_RETENTION_DAYS * DAY_MS;
+    }
+  }
+  return fileDate < utcDateKey(new Date(now - BACKUP_RETENTION_DAYS * DAY_MS));
 }

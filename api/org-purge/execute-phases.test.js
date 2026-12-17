@@ -4,6 +4,7 @@
  * in managed storage (R2) go first, and a failure stops the purge before any row is deleted.
  */
 import assert from 'node:assert/strict';
+import { SETUP_SQL_SCRIPT } from '../../database/setup-sql.js';
 import { test } from 'node:test';
 
 import { executePhases } from './execute-phases.js';
@@ -23,7 +24,8 @@ function fakeClient(log, { documents = [], documentsError = null } = {}) {
         delete() {
           return { eq: async () => { log.push(`delete:${table}`); return { count: 0, error: null }; } };
         },
-        update() {
+        update(values) {
+          log.updates = [...(log.updates || []), { table, values }];
           return { eq: async () => { log.push(`tombstone:${table}`); return { error: null }; } };
         },
       };
@@ -101,4 +103,30 @@ test('a storage failure stops the purge before any row is deleted', async () => 
   assert.equal(result.aborted, true);
   assert.equal(result.tombstonedOrg, null);
   assert.deepEqual(log, [], 'no delete and no tombstone');
+});
+
+function organizationsColumns() {
+  const created = /CREATE TABLE IF NOT EXISTS public\.organizations \(([\s\S]*?)\n\);/.exec(SETUP_SQL_SCRIPT)[1];
+  const columns = new Set(
+    created.split('\n').map((line) => line.trim()).filter((line) => /^[a-z_]+ /.test(line)).map((line) => line.split(' ')[0]),
+  );
+  for (const [, name] of SETUP_SQL_SCRIPT.matchAll(/ALTER TABLE public\.organizations\s+ADD COLUMN IF NOT EXISTS ([a-z_]+)/g)) columns.add(name);
+  for (const [, name] of SETUP_SQL_SCRIPT.matchAll(/ALTER TABLE public\.organizations DROP COLUMN IF EXISTS ([a-z_]+)/g)) columns.delete(name);
+  return columns;
+}
+
+test('the tombstone writes only columns the organizations table has, and marks the purge time', async () => {
+  const log = [];
+  const before = Date.now();
+  await executePhases(fakeClient(log), ORG, 'חווה', {}, {
+    deleteManagedFiles: async () => ({ prefixes: [], deleted: 0, byosFilesKept: 0, skipped: false, error: null }),
+  });
+  const tombstone = log.updates.find((update) => update.table === 'organizations').values;
+  const columns = organizationsColumns();
+  for (const key of Object.keys(tombstone)) {
+    assert.ok(columns.has(key), `organizations has no column ${key}`);
+  }
+  assert.equal(tombstone.slug, `purged-${ORG}`);
+  assert.ok(new Date(tombstone.purged_at).getTime() >= before);
+  assert.deepEqual(tombstone.backup_history, []);
 });

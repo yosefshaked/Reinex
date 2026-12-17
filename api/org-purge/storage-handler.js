@@ -9,7 +9,8 @@
  * Managed storage holds the org's files under two prefixes:
  *   managed/{orgId}/  the documents (api/documents);
  *   imports/{orgId}/  the files uploaded to import workspaces (api/import-workspaces-upload-url).
- * The backups (backups/{orgId}/) are not touched: the purge requires a recent one (check C7).
+ * The backups (backups/{orgId}/) are not touched here: the purge requires a recent one (check C7), and
+ * the nightly backup run (api/backup) deletes them 30 days after organizations.purged_at.
  * A document kept in the org's own storage (BYOS, `storage_provider = 'byos'`) belongs to the
  * customer and is not deleted, as in api/storage-cleanup-expired; it is counted in the result.
  *

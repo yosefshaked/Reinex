@@ -4197,6 +4197,11 @@ $$;
 -- Remove deprecated setup_completed column (replaced by verified_at)
 ALTER TABLE public.organizations DROP COLUMN IF EXISTS setup_completed;
 
+-- When the org was purged (api/org-purge, the tombstone). A purged org gets no new backups, and its
+-- last backups are deleted 30 days after this time (owner decision 2026-12-17).
+ALTER TABLE public.organizations
+  ADD COLUMN IF NOT EXISTS purged_at timestamptz NULL;
+
 -- Enable RLS on control tables
 ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
