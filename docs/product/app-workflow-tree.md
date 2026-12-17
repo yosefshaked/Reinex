@@ -268,17 +268,20 @@ Financials
 │   ├── Search, and the filters all / with a balance due / with unmarked lessons
 │   └── Client row (click) → the student's or one-time customer's כספים tab
 └── Tab: גורמים מממנים (the HMO pipeline; the page's month is the service month)
-    ├── Fund selector
-    ├── Cards: מוכן להגשה, הוגש, חריגים, לא סומנו; the month's payment (שולם במלואו / שולם חלקית · חסרים ₪X / טרם שולם)
-    ├── Grouping: תלמיד / תאריך / יום בשבוע
-    ├── [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
-    ├── [התקבל מ...] → payment dialog (amount, date, reference; preview of the month after it)
-    ├── [סימון N כהוגשו] → marks the selected ready lines submitted
-    └── Line: date, service, instructor, authorization (#number · slot), amount, stage
-        ├── לא סומן → link to the lesson in the calendar
-        ├── חריג → the reasons under the line
-        ├── הוגש · השתנה → what changed after the submission
-        └── הוגש → ⋯ → ביטול סימון ההגשה
+    ├── Funds rail (side): each fund with lessons in the month, its lesson count, a four-step progress bar and its next action ("הבא: N מוכנות להגשה", "שולם חלקית · N נדחו, לא טופלו", "הוגש · ממתין לתשלום", "שולם במלואו ✓"); what needs the office first, then what waits for the fund, then done (greyed); "ללא שיעורים החודש: ..." below
+    └── The chosen fund's month
+        ├── Four steps: הכנה › הגשה › תשלום › סגור, the current one highlighted, each with what is left
+        ├── "הצעד הבא": one sentence and one button (סימון N כהוגשו / התקבל מ... / הצגת השורות שנדחו / הצגת השיעורים); [סגירת החודש עם הפרש] beside it when the month can close, [פתיחת החודש מחדש] when it is closed
+        ├── Filters: דורש טיפול (the default when anything needs it) / הוגש / הכול, with counts; grouping: תלמיד / תאריך / יום בשבוע
+        ├── [התקבל מ...] → payment dialog (amount, date, reference; preview of the month after it); [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
+        ├── [סגירת החודש עם הפרש] → submitted, received, gap and a required reason (only when no rejected line is open; until then "סגירת החודש עם הפרש: אחרי טיפול ב-N השורות שנדחו")
+        └── Line: date, service, instructor, authorization (#number · slot), amount, stage
+            ├── לא סומן → link to the lesson in the calendar
+            ├── חריג → the reasons under the line
+            ├── הוגש · השתנה → what changed after the submission
+            ├── הוגש → ⋯ → נדחה ע"י הקופה… (optional reason; the client pays the copay or the full price) / ביטול סימון (סומן בטעות)
+            ├── נדחה → the reason and what the client pays (· שינוי); [הוגש מחדש] when it can be submitted now, else why not; [סגירה ללא הגשה…] (optional note)
+            └── נסגר ללא הגשה → the reason and what the client pays (· שינוי)
 ```
 
 ---

@@ -261,6 +261,11 @@ export function resolveParticipantCharge({
     const hmoPolicy = text(policy.hmoNonAttendanceBillingPolicy);
     return withPrice(hmoPolicy === 'copay_only' ? copay() : privatePrice(priceInput));
   }
+  if (coverageStatus === 'covered' || coverageStatus === 'rejected') {
+    // Both prices a fund line can charge the client, for the HMO pipeline's rejection choice.
+    charged.copay_amount = copay().amount;
+    charged.regular_amount = privatePrice(priceInput).amount;
+  }
   if (coverageStatus === 'covered') return withPrice(copay());
   // A line the fund rejected: the copay by default, the regular price when the office chose so.
   if (coverageStatus === 'rejected') return withPrice(coverage?.client_charge === 'full' ? privatePrice(priceInput) : copay());

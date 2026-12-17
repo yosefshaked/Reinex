@@ -1,22 +1,36 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2, MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button.jsx';
 import { Checkbox } from '@/components/ui/checkbox.jsx';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.jsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
+import { Label } from '@/components/ui/label.jsx';
+import { Textarea } from '@/components/ui/textarea.jsx';
+import HmoCloseGapDialog from '@/features/finance/components/HmoCloseGapDialog.jsx';
+import HmoFundsRail from '@/features/finance/components/HmoFundsRail.jsx';
 import HmoPaymentDialog from '@/features/finance/components/HmoPaymentDialog.jsx';
+import HmoRejectDialog from '@/features/finance/components/HmoRejectDialog.jsx';
 import {
+  defaultFilter,
   describeAuthorization,
+  describeCloseGapWait,
   describeLineNote,
-  describePayment,
+  describeNextStep,
+  describeRejection,
+  describeResubmitBlock,
   describeStage,
+  describeStepDetail,
   exportRows,
+  filterCounts,
+  filterLines,
   GROUPINGS,
   groupLines,
+  LINE_FILTERS,
   readyLineIds,
   stageTone,
+  STEP_TITLES,
 } from '@/features/finance/lib/hmo-pipeline-view.js';
 import { formatDayMonth, formatMonthKey } from '@/features/finance/lib/pay-summary.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
@@ -30,12 +44,14 @@ const GRID = 'grid grid-cols-[1.5rem_4rem_minmax(0,1fr)_6rem_5.5rem] items-cente
 
 const ROW_TONES = {
   ok: '',
+  muted: 'bg-slate-50',
   warning: 'bg-amber-50',
   alert: 'bg-red-50',
 };
 
 const STAGE_TEXT = {
   ok: 'text-emerald-700',
+  muted: 'text-slate-500',
   warning: 'text-amber-800',
   alert: 'text-red-700',
 };
@@ -43,6 +59,25 @@ const STAGE_TEXT = {
 const NOTE_TEXT = {
   warning: 'text-amber-800',
   alert: 'text-red-700',
+};
+
+const STEP_BOX = {
+  done: 'border border-emerald-200 bg-emerald-50',
+  current: 'border-2 border-indigo-600 bg-indigo-50',
+  todo: 'border border-slate-200 bg-slate-50',
+};
+
+const STEP_TITLE = {
+  done: 'text-emerald-700',
+  current: 'font-bold text-indigo-800',
+  todo: 'text-slate-500',
+};
+
+const REJECTION_ERRORS = {
+  quota_used: 'האישור נוצל במלואו.',
+  already_active: 'השיעור כבר מוגש.',
+  authorization_inactive: 'אין אישור פעיל בתאריך השיעור.',
+  not_open: 'השורה כבר טופלה.',
 };
 
 async function downloadWorkbook(rows, fileName) {
@@ -63,52 +98,106 @@ async function downloadWorkbook(rows, fileName) {
   URL.revokeObjectURL(url);
 }
 
-function SummaryCard({ label, value, tone = 'neutral' }) {
-  const toneClass = tone === 'warning' ? 'bg-amber-50 text-amber-900' : 'bg-slate-50 text-slate-900';
+/** A rejected line closed without a new submission: an optional note. */
+function CloseRejectionDialog({ open, onOpenChange, line, onConfirm }) {
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (open) setNote('');
+  }, [open]);
+  const confirm = async () => {
+    setSaving(true);
+    try {
+      await onConfirm(note.trim());
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
-    <div className={`rounded-xl px-3 py-2.5 ${toneClass}`}>
-      <div className={`text-xs ${tone === 'warning' ? 'text-amber-800' : 'text-slate-500'}`}>{label}</div>
-      <div className="text-lg font-bold">{value}</div>
-    </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md" dir="rtl">
+        <DialogHeader className="text-right">
+          <DialogTitle>סגירה ללא הגשה</DialogTitle>
+          <DialogDescription>
+            {`${line?.client_name || ''} · ${formatDayMonth(line?.lesson_date)}. השורה נשארת לא משולמת, והלקוח ממשיך לשלם כפי שנבחר.`}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-1.5">
+          <Label htmlFor="hmo-close-rejection-note">הערה (לא חובה)</Label>
+          <Textarea id="hmo-close-rejection-note" value={note} onChange={(event) => setNote(event.target.value)} rows={2} disabled={saving} />
+        </div>
+        <DialogFooter className="gap-2 sm:justify-start">
+          <Button type="button" onClick={confirm} disabled={saving}>
+            {saving && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+            סגירה
+          </Button>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>ביטול</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function StepsBar({ month }) {
+  const steps = month?.progress?.steps || [];
+  if (steps.length === 0) return null;
+  return (
+    <ol className="grid grid-cols-2 gap-2 md:grid-cols-4" aria-label="התקדמות החודש">
+      {steps.map((step, index) => (
+        <li key={step.key} className={`rounded-xl px-3 py-2 ${STEP_BOX[step.status]}`} aria-current={step.status === 'current' ? 'step' : undefined}>
+          <div className={`text-xs ${STEP_TITLE[step.status]}`}>{`${index + 1} · ${STEP_TITLES[step.key]}${step.status === 'done' ? ' ✓' : ''}`}</div>
+          <div className="mt-0.5 text-xs text-slate-700">{describeStepDetail(step.key, month)}</div>
+        </li>
+      ))}
+    </ol>
   );
 }
 
 /**
- * The HMO pipeline (stage 7 S7): one fund's lessons of one service month, live. Ready lines are
- * marked submitted (one by one or all at once), the fund's payment is recorded for the month, and
- * a line changed after its submission is flagged. Nothing here is locked.
+ * The HMO pipeline (stage 7 S7). On the side, every fund of the month with its progress, ordered by
+ * what needs the office; in the panel, the chosen fund's month: four steps, the one next step, and
+ * the lines filtered on what needs attention. Ready lines are marked submitted, a submitted line can
+ * be marked rejected by the fund, and a rejected line is submitted again or closed. The fund's payment
+ * is recorded for the month, and a month paid less is closed with its gap once no rejected line is open.
  */
 export default function HmoPipelineWorkspace({ monthKey }) {
   const { session } = useAuth();
   const { activeOrg, activeOrgId } = useOrg();
   const canAct = isAdminOrOffice(normalizeMembershipRole(activeOrg?.membership?.role));
 
-  const [providers, setProviders] = useState([]);
+  const [funds, setFunds] = useState(null);
+  const [fundsLoading, setFundsLoading] = useState(false);
   const [providerId, setProviderId] = useState('');
   const [month, setMonth] = useState(null);
   const [loading, setLoading] = useState(false);
   const [grouping, setGrouping] = useState('student');
+  const [filter, setFilter] = useState('attention');
   const [selected, setSelected] = useState(() => new Set());
   const [saving, setSaving] = useState(false);
   const [voidLine, setVoidLine] = useState(null);
+  const [rejectLine, setRejectLine] = useState(null);
+  const [closeLine, setCloseLine] = useState(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [closeGapOpen, setCloseGapOpen] = useState(false);
+  const [reopenOpen, setReopenOpen] = useState(false);
+  const filterKey = useRef('');
 
-  useEffect(() => {
-    if (!activeOrgId || !session) return;
-    let cancelled = false;
-    authenticatedFetch('settings/medical-providers', { session, params: { org_id: activeOrgId } })
-      .then((payload) => {
-        if (cancelled) return;
-        const active = (payload?.providers || []).filter((provider) => provider?.is_active !== false);
-        setProviders(active);
-        setProviderId((current) => (active.some((provider) => provider.id === current) ? current : active[0]?.id || ''));
-      })
-      .catch((error) => {
-        console.error('Failed to load the funds', error);
-        toast.apiError(error, { fallback: 'טעינת הגורמים המממנים נכשלה.' });
-      });
-    return () => { cancelled = true; };
-  }, [activeOrgId, session]);
+  const loadFunds = useCallback(async () => {
+    if (!activeOrgId || !session || !monthKey) return;
+    setFundsLoading(true);
+    try {
+      const payload = await authenticatedFetch('billing', { session, params: { org_id: activeOrgId, view: 'hmo_funds', month: monthKey } });
+      setFunds(payload || null);
+      const list = payload?.funds || [];
+      setProviderId((current) => (list.some((fund) => fund.provider.id === current) ? current : list[0]?.provider.id || ''));
+    } catch (error) {
+      console.error('Failed to load the funds of the month', error);
+      toast.apiError(error, { fallback: 'טעינת הגורמים המממנים נכשלה.' });
+      setFunds(null);
+    } finally {
+      setFundsLoading(false);
+    }
+  }, [activeOrgId, monthKey, session]);
 
   const loadMonth = useCallback(async () => {
     if (!activeOrgId || !providerId || !monthKey) {
@@ -123,6 +212,12 @@ export default function HmoPipelineWorkspace({ monthKey }) {
       });
       setMonth(payload || null);
       setSelected(new Set(readyLineIds(payload?.lines)));
+      // A fund's month opens on what needs attention; an action inside it keeps the chosen filter.
+      const key = `${providerId}:${monthKey}`;
+      if (filterKey.current !== key) {
+        filterKey.current = key;
+        setFilter(defaultFilter(payload?.lines));
+      }
     } catch (error) {
       console.error('Failed to load the HMO month', error);
       toast.apiError(error, { fallback: 'טעינת חודש הגורם המממן נכשלה.' });
@@ -133,13 +228,24 @@ export default function HmoPipelineWorkspace({ monthKey }) {
   }, [activeOrgId, monthKey, providerId, session]);
 
   useEffect(() => {
+    void loadFunds();
+  }, [loadFunds]);
+
+  useEffect(() => {
     void loadMonth();
   }, [loadMonth]);
 
+  const reload = useCallback(async () => {
+    await Promise.all([loadMonth(), loadFunds()]);
+  }, [loadFunds, loadMonth]);
+
   const lines = useMemo(() => month?.lines || [], [month]);
-  const groups = useMemo(() => groupLines(lines, grouping), [lines, grouping]);
-  const payment = describePayment(month?.payment);
-  const providerName = month?.provider?.name || providers.find((provider) => provider.id === providerId)?.name || '';
+  const visibleLines = useMemo(() => filterLines(lines, filter), [filter, lines]);
+  const groups = useMemo(() => groupLines(visibleLines, grouping), [visibleLines, grouping]);
+  const counts = filterCounts(lines);
+  const nextStep = describeNextStep(month);
+  const closeGapWait = describeCloseGapWait(month);
+  const providerName = month?.provider?.name || funds?.funds?.find((fund) => fund.provider.id === providerId)?.provider.name || '';
   const selectedReady = readyLineIds(lines).filter((id) => selected.has(id));
 
   const toggle = (id) => setSelected((previous) => {
@@ -161,7 +267,7 @@ export default function HmoPipelineWorkspace({ monthKey }) {
       const skipped = result?.skipped?.length || 0;
       toast.success(result?.submitted === 1 ? 'שורה אחת סומנה כהוגשה.' : `${result?.submitted || 0} שורות סומנו כהוגשו.`);
       if (skipped > 0) toast(skipped === 1 ? 'שורה אחת לא סומנה: היא כבר לא מוכנה להגשה.' : `${skipped} שורות לא סומנו: הן כבר לא מוכנות להגשה.`);
-      await loadMonth();
+      await reload();
     } catch (error) {
       toast.apiError(error, { fallback: 'הסימון כהוגש נכשל.' });
     } finally {
@@ -176,10 +282,94 @@ export default function HmoPipelineWorkspace({ monthKey }) {
     try {
       await post({ action: 'void_hmo_submission', submission_id: line.submission.id });
       toast.success('סימון ההגשה בוטל.');
-      await loadMonth();
+      await reload();
     } catch (error) {
       toast.apiError(error, { fallback: 'ביטול סימון ההגשה נכשל.' });
     }
+  };
+
+  const confirmReject = async ({ reason, clientCharge }) => {
+    const line = rejectLine;
+    if (!line?.submission?.id) return;
+    try {
+      await post({ action: 'reject_hmo_submission', submission_id: line.submission.id, reason, client_charge: clientCharge });
+      toast.success('השורה סומנה כנדחתה.');
+      setRejectLine(null);
+      await reload();
+    } catch (error) {
+      toast.apiError(error, { fallback: 'סימון השורה כנדחתה נכשל.' });
+    }
+  };
+
+  const resubmit = async (line) => {
+    setSaving(true);
+    try {
+      await post({ action: 'resubmit_hmo_line', hmo_provider_id: providerId, month: monthKey, submission_id: line.rejection.id });
+      toast.success('השורה הוגשה מחדש.');
+      await reload();
+    } catch (error) {
+      const reason = (error?.data?.reasons || [])[0];
+      toast.apiError(error, { fallback: REJECTION_ERRORS[reason] ? `ההגשה מחדש נכשלה: ${REJECTION_ERRORS[reason]}` : 'ההגשה מחדש נכשלה.' });
+      await reload();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmCloseRejection = async (note) => {
+    const line = closeLine;
+    if (!line?.rejection?.id) return;
+    try {
+      await post({ action: 'close_hmo_rejection', submission_id: line.rejection.id, note });
+      toast.success('השורה נסגרה ללא הגשה.');
+      setCloseLine(null);
+      await reload();
+    } catch (error) {
+      toast.apiError(error, { fallback: 'סגירת השורה נכשלה.' });
+    }
+  };
+
+  const setRejectionCharge = async (line, clientCharge) => {
+    try {
+      await post({ action: 'set_hmo_rejection_charge', submission_id: line.rejection.id, client_charge: clientCharge });
+      toast.success(clientCharge === 'full' ? 'הלקוח יחויב במחיר המלא.' : 'הלקוח ישלם השתתפות עצמית.');
+      await reload();
+    } catch (error) {
+      toast.apiError(error, { fallback: 'שינוי החיוב נכשל.' });
+    }
+  };
+
+  const confirmCloseGap = async (reason) => {
+    try {
+      await post({ action: 'close_hmo_month', hmo_provider_id: providerId, month: monthKey, reason });
+      toast.success('החודש נסגר עם הפרש.');
+      setCloseGapOpen(false);
+      await reload();
+    } catch (error) {
+      toast.apiError(error, { fallback: 'סגירת החודש נכשלה.' });
+      await reload();
+    }
+  };
+
+  const confirmReopen = async () => {
+    setReopenOpen(false);
+    const closureId = month?.payment?.closure?.id;
+    if (!closureId) return;
+    try {
+      await post({ action: 'reopen_hmo_month', closure_id: closureId });
+      toast.success('החודש נפתח מחדש.');
+      await reload();
+    } catch (error) {
+      toast.apiError(error, { fallback: 'פתיחת החודש מחדש נכשלה.' });
+    }
+  };
+
+  const runNextStep = () => {
+    if (!nextStep?.action) return;
+    if (nextStep.action === 'submit') void markSubmitted();
+    else if (nextStep.action === 'payment') setPaymentOpen(true);
+    else if (nextStep.action === 'show_rejected') setFilter('rejected');
+    else setFilter('attention');
   };
 
   const exportMonth = async () => {
@@ -196,148 +386,210 @@ export default function HmoPipelineWorkspace({ monthKey }) {
     }
   };
 
-  if (providers.length === 0 && !loading) {
-    return (
-      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
-        לא הוגדרו גורמים מממנים פעילים. אפשר להוסיף אותם בהגדרות.
-      </div>
-    );
-  }
+  const filterOptions = filter === 'rejected'
+    ? [...LINE_FILTERS, { value: 'rejected', label: 'נדחו' }]
+    : LINE_FILTERS;
 
   return (
-    <div className="space-y-3" dir="rtl">
-      <div className="flex flex-wrap items-center gap-2">
-        <Select value={providerId} onValueChange={setProviderId}>
-          <SelectTrigger className="w-48" aria-label="גורם מממן"><SelectValue placeholder="גורם מממן" /></SelectTrigger>
-          <SelectContent>
-            {providers.map((provider) => (
-              <SelectItem key={provider.id} value={provider.id}>{provider.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <span className="text-sm text-slate-600">{`חודש שירות: ${formatMonthKey(monthKey)}`}</span>
-        {loading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
-      </div>
+    <div className="flex flex-col gap-3 lg:flex-row" dir="rtl">
+      <HmoFundsRail
+        funds={funds?.funds || []}
+        withoutLessons={funds?.without_lessons || []}
+        selectedId={providerId}
+        onSelect={setProviderId}
+        monthLabel={formatMonthKey(monthKey)}
+        loading={fundsLoading}
+      />
 
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-          <SummaryCard label="מוכן להגשה" value={`${month?.totals?.ready?.count || 0} · ${formatCurrency(month?.totals?.ready?.amount || 0)}`} />
-          <SummaryCard label="הוגש" value={`${month?.totals?.submitted?.count || 0} · ${formatCurrency(month?.totals?.submitted?.amount || 0)}`} />
-          <SummaryCard label="חריגים" value={month?.totals?.exceptions || 0} tone="warning" />
-          <SummaryCard label="לא סומנו" value={month?.totals?.unmarked || 0} tone="warning" />
-        </div>
-
-        {payment && (
-          <div className={`flex flex-wrap items-center gap-3 rounded-xl px-3 py-2 text-sm ${payment.tone === 'ok' ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}`}>
-            <span className="font-semibold">{payment.label}</span>
-            <span className="text-xs">{payment.sums}</span>
-            {month?.totals?.anomalies > 0 && (
-              <span className="text-xs text-red-700">{month.totals.anomalies === 1 ? 'שורה אחת השתנתה אחרי ההגשה' : `${month.totals.anomalies} שורות השתנו אחרי ההגשה`}</span>
-            )}
+      <div className="min-w-0 flex-1 space-y-3">
+        {!providerId && !fundsLoading && (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
+            בחודש הזה אין שיעורים של גורמים מממנים פעילים.
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-          <span>קיבוץ:</span>
-          {GROUPINGS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              onClick={() => setGrouping(option.value)}
-              className={`rounded-full px-3 py-1 ${grouping === option.value ? 'bg-indigo-50 font-semibold text-indigo-800' : 'border border-slate-200 hover:bg-slate-50'}`}
-              aria-pressed={grouping === option.value}
-            >
-              {option.label}
-            </button>
-          ))}
-          <span className="flex-1" />
-          <Button type="button" variant="outline" size="sm" onClick={exportMonth}>ייצוא לאקסל</Button>
-          {canAct && (
-            <Button type="button" variant="outline" size="sm" onClick={() => setPaymentOpen(true)} disabled={!month}>
-              {`התקבל מ${providerName}`}
-            </Button>
-          )}
-          {canAct && readyLineIds(lines).length > 0 && (
-            <Button type="button" size="sm" onClick={markSubmitted} disabled={saving || selectedReady.length === 0}>
-              {saving && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
-              {`סימון ${selectedReady.length} כהוגשו`}
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className={`${GRID} bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-500`}>
-          <span />
-          <span>תאריך</span>
-          <span>{grouping === 'student' ? 'שירות' : 'שם'}</span>
-          <span className="hidden md:block">מדריך</span>
-          <span className="hidden md:block">אישור</span>
-          <span>סכום</span>
-          <span>מצב</span>
-          <span className="hidden md:block" />
-        </div>
-
-        {groups.length === 0 && !loading && (
-          <div className="px-4 py-8 text-center text-sm text-slate-500">אין שיעורים של הגורם המממן בחודש הזה.</div>
-        )}
-
-        {groups.map((group) => (
-          <div key={group.key} className="border-t border-slate-200">
-            <div className="px-4 pb-1 pt-2.5 text-sm font-bold text-slate-900">
-              {group.title}
-              <span className="ms-1 text-xs font-normal text-slate-500">{`· ${group.subtitle}`}</span>
+        {providerId && (
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-bold text-slate-900">{`${providerName} · ${formatMonthKey(monthKey)}`}</h2>
+              {loading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+              <span className="flex-1" />
+              {canAct && nextStep?.action !== 'payment' && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setPaymentOpen(true)} disabled={!month}>
+                  {`התקבל מ${providerName}`}
+                </Button>
+              )}
+              <Button type="button" variant="ghost" size="sm" onClick={exportMonth}>ייצוא לאקסל</Button>
             </div>
-            {group.lines.map((line) => {
-              const tone = stageTone(line);
-              const note = describeLineNote(line);
-              const isReady = line.stage === 'ready';
-              return (
-                <div key={line.lesson_participant_id} className={ROW_TONES[tone]} data-testid={`hmo-line-${line.lesson_participant_id}`}>
-                  <div className={`${GRID} px-4 py-2 text-sm text-slate-900`}>
-                    <Checkbox
-                      checked={isReady && selected.has(line.lesson_participant_id)}
-                      disabled={!isReady || !canAct}
-                      onCheckedChange={() => toggle(line.lesson_participant_id)}
-                      aria-label="בחירה להגשה"
-                    />
-                    <span>{formatDayMonth(line.lesson_date)}</span>
-                    <span className="truncate">{grouping === 'student' ? line.service_name || '' : line.client_name}</span>
-                    <span className="hidden truncate md:block">{line.instructor_name || ''}</span>
-                    <span className="hidden text-slate-600 md:block">{describeAuthorization(line)}</span>
-                    <span>{formatCurrency(line.claim_amount || 0)}</span>
-                    <span className={`text-xs ${STAGE_TEXT[tone]}`}>
-                      {line.stage === 'unmarked' ? (
-                        <Link
-                          to={`/calendar?date=${line.lesson_date}&lesson=${line.lesson_instance_id}`}
-                          className="underline decoration-dotted"
-                          title="סימון ביומן"
-                        >
-                          {describeStage(line)}
-                        </Link>
-                      ) : describeStage(line)}
-                    </span>
-                    <span className="hidden md:block">
-                      {canAct && line.stage === 'submitted' && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="פעולות">
-                              <MoreHorizontal className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => setVoidLine(line)}>ביטול סימון ההגשה</DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      )}
-                    </span>
-                  </div>
-                  {note && <div className={`px-4 pb-2 ps-[7.5rem] text-xs ${NOTE_TEXT[tone] || 'text-slate-600'}`}>{note}</div>}
-                </div>
-              );
-            })}
+
+            <StepsBar month={month} />
+
+            {nextStep && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-indigo-50 px-3 py-2.5 text-sm text-indigo-950" data-testid="hmo-next-step">
+                <span className="min-w-0 flex-1">{nextStep.text}</span>
+                {canAct && nextStep.secondary === 'close_with_gap' && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setCloseGapOpen(true)}>סגירת החודש עם הפרש</Button>
+                )}
+                {canAct && month?.payment?.closure && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setReopenOpen(true)}>פתיחת החודש מחדש</Button>
+                )}
+                {canAct && nextStep.action && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={runNextStep}
+                    disabled={saving || (nextStep.action === 'submit' && selectedReady.length === 0)}
+                  >
+                    {saving && nextStep.action === 'submit' && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+                    {nextStep.action === 'submit' ? `סימון ${selectedReady.length} כהוגשו` : nextStep.label}
+                  </Button>
+                )}
+              </div>
+            )}
+            {closeGapWait && <div className="text-xs text-amber-800">{closeGapWait}</div>}
+
+            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+              {filterOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setFilter(option.value)}
+                  className={`rounded-full px-3 py-1 ${filter === option.value ? 'bg-indigo-50 font-semibold text-indigo-800' : 'border border-slate-200 hover:bg-slate-50'}`}
+                  aria-pressed={filter === option.value}
+                >
+                  {counts[option.value] === undefined ? option.label : `${option.label} · ${counts[option.value]}`}
+                </button>
+              ))}
+              <span className="flex-1" />
+              <span>קיבוץ:</span>
+              {GROUPINGS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setGrouping(option.value)}
+                  className={`rounded-full px-2.5 py-0.5 text-xs ${grouping === option.value ? 'bg-slate-100 font-semibold text-slate-900' : 'text-slate-600 hover:bg-slate-50'}`}
+                  aria-pressed={grouping === option.value}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
-        ))}
+        )}
+
+        {providerId && (
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <div className={`${GRID} bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-500`}>
+              <span />
+              <span>תאריך</span>
+              <span>{grouping === 'student' ? 'שירות' : 'שם'}</span>
+              <span className="hidden md:block">מדריך</span>
+              <span className="hidden md:block">אישור</span>
+              <span>סכום</span>
+              <span>מצב</span>
+              <span className="hidden md:block" />
+            </div>
+
+            {groups.length === 0 && !loading && (
+              <div className="px-4 py-8 text-center text-sm text-slate-500">
+                {lines.length === 0 ? 'אין שיעורים של הגורם המממן בחודש הזה.' : 'אין שורות בסינון הזה.'}
+              </div>
+            )}
+
+            {groups.map((group) => (
+              <div key={group.key} className="border-t border-slate-200">
+                <div className="px-4 pb-1 pt-2.5 text-sm font-bold text-slate-900">
+                  {group.title}
+                  <span className="ms-1 text-xs font-normal text-slate-500">{`· ${group.subtitle}`}</span>
+                </div>
+                {group.lines.map((line) => {
+                  const tone = stageTone(line);
+                  const note = describeLineNote(line);
+                  const isReady = line.stage === 'ready';
+                  const isRejection = line.stage === 'rejected' || line.stage === 'closed';
+                  const block = describeResubmitBlock(line);
+                  return (
+                    <div key={line.lesson_participant_id} className={ROW_TONES[tone]} data-testid={`hmo-line-${line.lesson_participant_id}`}>
+                      <div className={`${GRID} px-4 py-2 text-sm text-slate-900`}>
+                        <Checkbox
+                          checked={isReady && selected.has(line.lesson_participant_id)}
+                          disabled={!isReady || !canAct}
+                          onCheckedChange={() => toggle(line.lesson_participant_id)}
+                          aria-label="בחירה להגשה"
+                        />
+                        <span>{formatDayMonth(line.lesson_date)}</span>
+                        <span className="truncate">{grouping === 'student' ? line.service_name || '' : line.client_name}</span>
+                        <span className="hidden truncate md:block">{line.instructor_name || ''}</span>
+                        <span className="hidden text-slate-600 md:block">{describeAuthorization(line)}</span>
+                        <span>{formatCurrency(line.claim_amount || 0)}</span>
+                        <span className={`text-xs ${STAGE_TEXT[tone]}`}>
+                          {line.stage === 'unmarked' ? (
+                            <Link
+                              to={`/calendar?date=${line.lesson_date}&lesson=${line.lesson_instance_id}`}
+                              className="underline decoration-dotted"
+                              title="סימון ביומן"
+                            >
+                              {describeStage(line)}
+                            </Link>
+                          ) : describeStage(line)}
+                        </span>
+                        <span className="hidden md:block">
+                          {canAct && line.stage === 'submitted' && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="פעולות">
+                                  <MoreHorizontal className="h-4 w-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={() => setRejectLine(line)}>{`נדחה ע"י הקופה…`}</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setVoidLine(line)}>ביטול סימון (סומן בטעות)</DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
+                        </span>
+                      </div>
+                      {note && <div className={`px-4 pb-2 ps-[7.5rem] text-xs ${NOTE_TEXT[tone] || 'text-slate-600'}`}>{note}</div>}
+                      {isRejection && (
+                        <div className="space-y-1.5 px-4 pb-2.5 ps-[7.5rem] text-xs">
+                          <div className={line.stage === 'closed' ? 'text-slate-500' : 'text-amber-900'}>
+                            {describeRejection(line)}
+                            {canAct && (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <button type="button" className="ms-1 text-indigo-700 underline decoration-dotted">· שינוי</button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="start">
+                                  <DropdownMenuItem onSelect={() => setRejectionCharge(line, 'copay')}>
+                                    {`השתתפות עצמית${line.copay_amount !== null ? ` · ${formatCurrency(line.copay_amount)}` : ''}`}
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onSelect={() => setRejectionCharge(line, 'full')}>
+                                    {`חיוב מלא${line.regular_amount !== null ? ` · ${formatCurrency(line.regular_amount)}` : ''}`}
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            )}
+                          </div>
+                          {block && <div className="text-slate-600">{block}</div>}
+                          {canAct && line.stage === 'rejected' && (
+                            <div className="flex gap-2">
+                              {!block && (
+                                <Button type="button" size="sm" className="h-7" onClick={() => resubmit(line)} disabled={saving}>הוגש מחדש</Button>
+                              )}
+                              <Button type="button" variant="outline" size="sm" className="h-7" onClick={() => setCloseLine(line)} disabled={saving}>
+                                סגירה ללא הגשה…
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <ConfirmDialog
@@ -350,6 +602,42 @@ export default function HmoPipelineWorkspace({ monthKey }) {
         destructive={false}
       />
 
+      <ConfirmDialog
+        open={reopenOpen}
+        onOpenChange={setReopenOpen}
+        onConfirm={confirmReopen}
+        title="פתיחת החודש מחדש"
+        description="ההפרש יחזור להיות פתוח, ואפשר יהיה לרשום תשלום נוסף או לסגור שוב."
+        confirmLabel="פתיחה מחדש"
+        destructive={false}
+      />
+
+      <HmoRejectDialog
+        open={Boolean(rejectLine)}
+        onOpenChange={(open) => { if (!open) setRejectLine(null); }}
+        line={rejectLine}
+        providerName={providerName}
+        onConfirm={confirmReject}
+      />
+
+      <CloseRejectionDialog
+        open={Boolean(closeLine)}
+        onOpenChange={(open) => { if (!open) setCloseLine(null); }}
+        line={closeLine}
+        onConfirm={confirmCloseRejection}
+      />
+
+      {month && (
+        <HmoCloseGapDialog
+          open={closeGapOpen}
+          onOpenChange={setCloseGapOpen}
+          providerName={providerName}
+          monthKey={monthKey}
+          payment={month.payment}
+          onConfirm={confirmCloseGap}
+        />
+      )}
+
       {month && (
         <HmoPaymentDialog
           open={paymentOpen}
@@ -359,7 +647,7 @@ export default function HmoPipelineWorkspace({ monthKey }) {
           monthKey={monthKey}
           payment={month.payment}
           submittedCount={month?.totals?.submitted?.count || 0}
-          onSaved={loadMonth}
+          onSaved={reload}
         />
       )}
     </div>

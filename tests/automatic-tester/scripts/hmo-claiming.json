@@ -121,7 +121,9 @@
             "availability_windows": [],
             "metadata": {}
           },
-          "ignoreStatus": [409]
+          "ignoreStatus": [
+            409
+          ]
         },
         {
           "id": "seed-instructor-lesson-rate",
@@ -181,7 +183,9 @@
             "name": "{{HMO_PROVIDER_NAME}} {{RUN_ID}}",
             "is_active": true
           },
-          "ignoreStatus": [409]
+          "ignoreStatus": [
+            409
+          ]
         },
         {
           "id": "resolve-provider-id",
@@ -209,7 +213,9 @@
             "default_insurer_claim_amount": 10000,
             "default_post_coverage_policy": "service_default"
           },
-          "ignoreStatus": [409]
+          "ignoreStatus": [
+            409
+          ]
         },
         {
           "id": "resolve-track-id",
@@ -241,7 +247,10 @@
             "authorized_lessons": 10,
             "status": "active"
           },
-          "ignoreStatus": [409, 500]
+          "ignoreStatus": [
+            409,
+            500
+          ]
         },
         {
           "id": "resolve-authorization-id",
@@ -305,11 +314,19 @@
             "duration_minutes": 45,
             "instructor_employee_id": "{{INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
-            "student_ids": ["{{HMO_STUDENT_UUID}}"]
+            "student_ids": [
+              "{{HMO_STUDENT_UUID}}"
+            ]
           },
           "stores": [
-            { "variable": "CURR_INSTANCE_ID",   "field": "id" },
-            { "variable": "CURR_PARTICIPANT_ID", "field": "participants.0.id" }
+            {
+              "variable": "CURR_INSTANCE_ID",
+              "field": "id"
+            },
+            {
+              "variable": "CURR_PARTICIPANT_ID",
+              "field": "participants.0.id"
+            }
           ]
         },
         {
@@ -344,11 +361,19 @@
             "duration_minutes": 45,
             "instructor_employee_id": "{{INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
-            "student_ids": ["{{HMO_STUDENT_UUID}}"]
+            "student_ids": [
+              "{{HMO_STUDENT_UUID}}"
+            ]
           },
           "stores": [
-            { "variable": "PREV_INSTANCE_ID",   "field": "id" },
-            { "variable": "PREV_PARTICIPANT_ID", "field": "participants.0.id" }
+            {
+              "variable": "PREV_INSTANCE_ID",
+              "field": "id"
+            },
+            {
+              "variable": "PREV_PARTICIPANT_ID",
+              "field": "participants.0.id"
+            }
           ]
         },
         {
@@ -387,7 +412,7 @@
     {
       "id": "ui-pipeline-open",
       "name": "UI – Open the funds tab on this run's fund",
-      "description": "The financials page opens on the current month; the funds tab shows the pipeline of the fund picked in its list.",
+      "description": "The financials page opens on the current month; the funds tab lists the month's funds with their progress, and picking this run's fund opens its month on the lines that need attention.",
       "steps": [
         {
           "id": "navigate-to-financials",
@@ -402,16 +427,18 @@
           "description": "Switch to the funds tab"
         },
         {
-          "id": "open-provider-list",
-          "action": "click",
-          "selector": "[role='combobox'][aria-label='גורם מממן']",
-          "description": "Open the fund list"
-        },
-        {
           "id": "pick-provider",
           "action": "click",
-          "selector": "[role='option']:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
-          "description": "Pick this run's fund"
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "Pick this run's fund in the funds rail"
+        },
+        {
+          "id": "assert-rail-next",
+          "action": "assert",
+          "type": "text",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "value": "הבא: שורה אחת מוכנה להגשה",
+          "description": "The rail says what comes next for the fund"
         },
         {
           "id": "wait-line",
@@ -428,6 +455,14 @@
           "description": "The line is ready to submit"
         },
         {
+          "id": "assert-next-step",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-next-step']",
+          "value": "הצעד הבא: לסמן שורה אחת כהוגשו",
+          "description": "The next step is to mark the ready line submitted"
+        },
+        {
           "id": "screenshot-pipeline",
           "action": "screenshot",
           "name": "hmo-pipeline-current-month"
@@ -437,13 +472,19 @@
     {
       "id": "ui-pipeline-mark-and-pay",
       "name": "UI – Mark the line submitted and record the fund's payment",
-      "description": "The ready line is selected by default; marking it submits it once. The payment dialog shows the month after the payment, and saving makes the month paid in full.",
+      "description": "The ready line is selected by default; the next step marks it submitted once and the fund then waits for its payment. The payment dialog shows the month after the payment, and saving makes the month paid in full.",
       "steps": [
         {
           "id": "click-mark",
           "action": "click",
-          "selector": "button:has-text('סימון 1 כהוגשו')",
+          "selector": "[data-testid='hmo-next-step'] button:has-text('סימון 1 כהוגשו')",
           "description": "Mark the one ready line submitted"
+        },
+        {
+          "id": "show-submitted",
+          "action": "click",
+          "selector": "button[aria-pressed]:has-text('הוגש ·')",
+          "description": "Show the submitted lines"
         },
         {
           "id": "assert-line-submitted",
@@ -453,15 +494,14 @@
         },
         {
           "id": "assert-not-paid",
-          "action": "assert",
-          "type": "visible",
-          "selector": "text=טרם שולם",
-          "description": "The month waits for the fund's payment"
+          "action": "waitForSelector",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}'):has-text('הוגש · ממתין לתשלום')",
+          "description": "The fund waits for its payment"
         },
         {
           "id": "open-payment",
           "action": "click",
-          "selector": "button:has-text('התקבל מ')",
+          "selector": "[data-testid='hmo-next-step'] button:has-text('התקבל מ')",
           "description": "Open the payment dialog"
         },
         {
@@ -494,7 +534,7 @@
         {
           "id": "assert-paid",
           "action": "waitForSelector",
-          "selector": "text=שולם במלואו",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}'):has-text('שולם במלואו')",
           "description": "The month is paid in full"
         },
         {
@@ -901,6 +941,100 @@
             "totals.closed.count": 1,
             "totals.rejected.count": 0
           }
+        }
+      ]
+    },
+    {
+      "id": "ui-pipeline-reject-resubmit",
+      "name": "UI – The fund rejects a submitted line; it is submitted again",
+      "description": "On a submitted line, \"נדחה ע\"י הקופה\" with a reason and the full charge makes it a rejected line with its note, and the next step asks to handle it. The authorization has room, so \"הוגש מחדש\" submits it again.",
+      "steps": [
+        {
+          "id": "show-submitted",
+          "action": "click",
+          "selector": "button[aria-pressed]:has-text('הוגש ·')",
+          "description": "Show the submitted lines"
+        },
+        {
+          "id": "open-line-menu",
+          "action": "click",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}'] button[aria-label='פעולות']",
+          "description": "Open the line's actions"
+        },
+        {
+          "id": "click-reject",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('נדחה ע\"י הקופה')",
+          "description": "Mark it rejected by the fund"
+        },
+        {
+          "id": "fill-reason",
+          "action": "fill",
+          "selector": "#hmo-reject-reason",
+          "value": "חסר מספר הפניה",
+          "description": "The fund's reason"
+        },
+        {
+          "id": "choose-full",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('חיוב מלא')",
+          "description": "The client pays the regular price"
+        },
+        {
+          "id": "confirm-reject",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('סימון כנדחה')",
+          "description": "Confirm"
+        },
+        {
+          "id": "wait-dialog-closed",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden",
+          "description": "The dialog closes"
+        },
+        {
+          "id": "assert-next-rejections",
+          "action": "waitForSelector",
+          "selector": "[data-testid='hmo-next-step']:has-text('לטפל בשורה שנדחתה')",
+          "description": "The next step is to handle the rejected line"
+        },
+        {
+          "id": "show-rejected",
+          "action": "click",
+          "selector": "[data-testid='hmo-next-step'] button:has-text('הצגת השורות שנדחו')",
+          "description": "Show the rejected lines"
+        },
+        {
+          "id": "assert-rejection-note",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']",
+          "value": "\"חסר מספר הפניה\". הלקוח משלם חיוב מלא",
+          "description": "The line says why and what the client pays"
+        },
+        {
+          "id": "screenshot-rejected",
+          "action": "screenshot",
+          "name": "hmo-pipeline-rejected"
+        },
+        {
+          "id": "click-resubmit",
+          "action": "click",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}'] button:has-text('הוגש מחדש')",
+          "description": "Submit it again"
+        },
+        {
+          "id": "show-submitted-again",
+          "action": "click",
+          "selector": "button[aria-pressed]:has-text('הוגש ·')",
+          "description": "Show the submitted lines"
+        },
+        {
+          "id": "assert-resubmitted",
+          "action": "waitForSelector",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']:has-text('הוגש')",
+          "description": "The line is submitted again"
         }
       ]
     }

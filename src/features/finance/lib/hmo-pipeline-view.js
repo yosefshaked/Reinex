@@ -20,6 +20,8 @@ const STAGE_LABELS = {
   submitted: 'הוגש',
   exception: 'חריג',
   unmarked: 'לא סומן',
+  rejected: 'נדחה',
+  closed: 'נסגר ללא הגשה',
 };
 
 const LESSON_COUNT = (count) => (count === 1 ? 'שיעור אחד' : `${count} שיעורים`);
@@ -46,7 +48,8 @@ export function describeStage(line) {
 /** The tone of the row: 'ok', 'warning' (exception or unmarked) or 'alert' (changed after submission). */
 export function stageTone(line) {
   if (line?.anomaly) return 'alert';
-  if (line?.stage === 'exception' || line?.stage === 'unmarked') return 'warning';
+  if (['exception', 'unmarked', 'rejected'].includes(line?.stage)) return 'warning';
+  if (line?.stage === 'closed') return 'muted';
   return 'ok';
 }
 
@@ -62,6 +65,7 @@ function describeReason(reason, line) {
     case 'authorization_conflict': return 'שני אישורי קופה פעילים באותו תאריך.';
     case 'missing_authorization_reference': return 'חסר מספר אישור, והקופה דורשת אותו.';
     case 'missing_identity_number': return 'חסר מספר תעודת זהות.';
+    case 'not_attended': return 'השיעור כבר לא מסומן כ"נוכח".';
     default: return '';
   }
 }
@@ -139,6 +143,7 @@ export function describePayment(payment) {
   switch (payment.status) {
     case 'paid': return { tone: 'ok', label: 'שולם במלואו', sums };
     case 'partly_paid': return { tone: 'warning', label: `שולם חלקית · חסרים ${formatCurrency(payment.gap)}`, sums };
+    case 'closed_with_gap': return { tone: 'ok', label: `נסגר עם הפרש ${formatCurrency(payment.closure?.gap_amount ?? payment.gap)}`, sums };
     default: return { tone: 'warning', label: 'טרם שולם', sums };
   }
 }
@@ -174,4 +179,179 @@ export function exportRows(lines = []) {
       'סכום': toShekel(line.claim_amount || 0),
       'מצב': describeStage(line),
     }));
+}
+
+const plural = (count, one, many) => (count === 1 ? one : `${count} ${many}`);
+
+/** The tone and text of a fund in the funds rail: its state and what comes next. */
+export function describeRailStatus(fund) {
+  const next = fund?.progress?.next || {};
+  const payment = fund?.payment || {};
+  switch (next.action) {
+    case 'mark_unmarked': return { tone: 'action', text: `הבא: ${plural(next.count, 'שיעור אחד לא סומן', 'שיעורים לא סומנו')} ביומן` };
+    case 'submit_ready': return { tone: 'action', text: `הבא: ${plural(next.count, 'שורה אחת מוכנה', 'מוכנות')} להגשה` };
+    case 'handle_rejections': {
+      const prefix = payment.status === 'partly_paid' ? 'שולם חלקית · ' : '';
+      return { tone: 'action', text: `${prefix}${plural(next.count, 'שורה אחת נדחתה', 'נדחו')}, לא טופלו` };
+    }
+    case 'record_payment': return { tone: 'waiting', text: 'הוגש · ממתין לתשלום' };
+    case 'payment_gap': return { tone: 'action', text: `שולם חלקית · חסר ${formatCurrency(next.amount || 0)}` };
+    case 'done':
+      return { tone: 'done', text: payment.status === 'closed_with_gap' ? 'נסגר עם הפרש ✓' : (payment.status === 'paid' ? 'שולם במלואו ✓' : 'אין מה להגיש ✓') };
+    default: return { tone: 'waiting', text: '' };
+  }
+}
+
+export const STEP_TITLES = { prepare: 'הכנה', submit: 'הגשה', payment: 'תשלום', closed: 'סגור' };
+
+/** The line under each of the four steps at the top of a fund's month. */
+export function describeStepDetail(key, month) {
+  const totals = month?.totals || {};
+  const payment = month?.payment || {};
+  if (key === 'prepare') {
+    return totals.unmarked > 0 ? `${plural(totals.unmarked, 'שיעור אחד לא סומן', 'שיעורים לא סומנו')}` : 'כל השיעורים סומנו';
+  }
+  if (key === 'submit') {
+    const parts = [`${totals.submitted?.count || 0} הוגשו`];
+    if (totals.ready?.count) parts.push(plural(totals.ready.count, 'אחת מוכנה', 'מוכנות'));
+    if (totals.exceptions) parts.push(plural(totals.exceptions, 'חריג אחד', 'חריגים'));
+    return parts.join(' · ');
+  }
+  if (key === 'payment') {
+    if (payment.status === 'nothing_submitted') return 'אין סכום צפוי';
+    if (payment.status === 'not_paid') return `צפוי ${formatCurrency(payment.expected)} · לא התקבל`;
+    if (payment.status === 'paid') return `התקבל ${formatCurrency(payment.received)}`;
+    const rejected = totals.rejected?.count ? ` · ${plural(totals.rejected.count, 'נדחתה אחת', 'נדחו')}` : '';
+    return `התקבל ${formatCurrency(payment.received)} מתוך ${formatCurrency(payment.expected)}${rejected}`;
+  }
+  if (payment.status === 'closed_with_gap') return `נסגר עם הפרש ${formatCurrency(payment.closure?.gap_amount || 0)}`;
+  if (month?.progress?.next?.action === 'done') return 'החודש סגור';
+  return 'אחרי תשלום מלא, או סגירה עם הפרש';
+}
+
+function firstExceptionReason(lines) {
+  const line = (lines || []).find((candidate) => candidate.stage === 'exception');
+  return line ? describeReason(line.reasons?.[0], line).replace(/\.$/, '') : '';
+}
+
+/**
+ * The next step of a fund's month: one sentence and the one action it leads to (`action` is
+ * 'submit', 'show_attention', 'show_rejected', 'payment', or null). `secondary` is
+ * 'close_with_gap' when the month can also be closed with its gap.
+ */
+export function describeNextStep(month) {
+  const next = month?.progress?.next;
+  if (!next) return null;
+  const fund = month?.provider?.name || 'הקופה';
+  const exceptions = next.exceptions > 0
+    ? ` ${plural(next.exceptions, 'חריג אחד מחכה', 'חריגים מחכים')} לטיפול${next.exceptions === 1 && firstExceptionReason(month.lines) ? `: ${firstExceptionReason(month.lines)}` : ''}.`
+    : '';
+  switch (next.action) {
+    case 'mark_unmarked':
+      return { text: `הצעד הבא: לסמן ביומן ${plural(next.count, 'שיעור אחד שעבר', 'שיעורים שעברו')}.${exceptions}`, action: 'show_attention', label: 'הצגת השיעורים' };
+    case 'submit_ready':
+      return {
+        text: `הצעד הבא: לסמן ${plural(next.count, 'שורה אחת', 'שורות')} כהוגשו (${formatCurrency(next.amount || 0)}).${exceptions}`,
+        action: 'submit',
+        label: `סימון ${next.count} כהוגשו`,
+      };
+    case 'handle_rejections':
+      return {
+        text: `הצעד הבא: לטפל ב${plural(next.count, 'שורה שנדחתה', 'שורות שנדחו')}: להגיש מחדש או לסגור.${exceptions}`,
+        action: 'show_rejected',
+        label: 'הצגת השורות שנדחו',
+      };
+    case 'record_payment':
+      return { text: `הצעד הבא: לרשום את התשלום מ${fund} כשהוא מגיע (צפוי ${formatCurrency(next.amount || 0)}).${exceptions}`, action: 'payment', label: `התקבל מ${fund}` };
+    case 'payment_gap':
+      return {
+        text: `חסרים ${formatCurrency(next.amount || 0)}. אפשר לרשום תשלום נוסף, או לסגור את החודש עם הפרש.${exceptions}`,
+        action: 'payment',
+        label: `התקבל מ${fund}`,
+        secondary: next.can_close_with_gap ? 'close_with_gap' : null,
+      };
+    default:
+      return { text: `החודש סגור.${exceptions}`, action: null, label: '' };
+  }
+}
+
+export const LINE_FILTERS = [
+  { value: 'attention', label: 'דורש טיפול' },
+  { value: 'submitted', label: 'הוגש' },
+  { value: 'all', label: 'הכול' },
+];
+
+/** Lines the office has to act on: ready, exception, unmarked, rejected, or changed after submission. */
+export function needsAttention(line) {
+  return ['ready', 'exception', 'unmarked', 'rejected'].includes(line?.stage) || Boolean(line?.anomaly);
+}
+
+export function filterLines(lines = [], filter = 'attention') {
+  if (filter === 'submitted') return (lines || []).filter((line) => line.stage === 'submitted');
+  if (filter === 'rejected') return (lines || []).filter((line) => line.stage === 'rejected');
+  if (filter === 'attention') return (lines || []).filter(needsAttention);
+  return lines || [];
+}
+
+export function filterCounts(lines = []) {
+  return {
+    attention: filterLines(lines, 'attention').length,
+    submitted: filterLines(lines, 'submitted').length,
+    all: (lines || []).length,
+  };
+}
+
+/** The filter a month opens on: what needs attention, or everything when nothing does. */
+export function defaultFilter(lines = []) {
+  return filterLines(lines, 'attention').length > 0 ? 'attention' : 'all';
+}
+
+function shortDate(value) {
+  return value ? formatDayMonth(`${value}`.slice(0, 10)) : '';
+}
+
+/** What the client pays for a rejected or closed line: "השתתפות עצמית ₪45" or "חיוב מלא ₪180". */
+export function describeRejectionCharge(line) {
+  const full = line?.rejection?.client_charge === 'full';
+  return `${full ? 'חיוב מלא' : 'השתתפות עצמית'} ${formatCurrency(line?.client_amount || 0)}`;
+}
+
+/** The sentence under a rejected or closed line. */
+export function describeRejection(line) {
+  const rejection = line?.rejection;
+  if (!rejection) return '';
+  const reason = rejection.reason ? `: "${rejection.reason}"` : '';
+  if (line.stage === 'closed') {
+    const closedOn = rejection.resolution_note ? ` ("${rejection.resolution_note}")` : '';
+    return `נדחה${reason}. נסגר ללא הגשה${closedOn}. הלקוח משלם ${describeRejectionCharge(line)}.`;
+  }
+  return `נדחה ב-${shortDate(rejection.rejected_at)}${reason}. הלקוח משלם ${describeRejectionCharge(line)}`;
+}
+
+const OPENS_LATER = new Set(['quota_used', 'not_yet_valid', 'expired', 'authorization_inactive']);
+
+/** Why a rejected line cannot be submitted again now; '' when it can. */
+export function describeResubmitBlock(line) {
+  const reasons = line?.stage === 'rejected' ? line.reasons || [] : [];
+  if (reasons.length === 0) return '';
+  const words = reasons.map((reason) => {
+    if (reason === 'quota_used') {
+      const reference = line.authorization_reference ? ` #${line.authorization_reference}` : '';
+      const quota = line.authorized_lessons ? ` (${line.authorized_lessons}/${line.authorized_lessons})` : '';
+      return `האישור${reference} נוצל במלואו${quota}.`;
+    }
+    return describeReason(reason, line);
+  }).filter(Boolean).join(' ');
+  const later = reasons.some((reason) => OPENS_LATER.has(reason))
+    ? ' אם הקופה תגדיל את המכסה או תוציא אישור חדש לתאריך, השורה תיפתח להגשה.'
+    : '';
+  return `אי אפשר להגיש מחדש: ${words}${later}`;
+}
+
+/** "סגירת החודש עם הפרש: אחרי טיפול ב-2 השורות שנדחו", or '' when it does not apply. */
+export function describeCloseGapWait(month) {
+  const payment = month?.payment || {};
+  const open = month?.totals?.rejected?.count || 0;
+  if (payment.closure || payment.status !== 'partly_paid' || open === 0) return '';
+  return `סגירת החודש עם הפרש: אחרי טיפול ב${open === 1 ? 'שורה שנדחתה' : `-${open} השורות שנדחו`}`;
 }

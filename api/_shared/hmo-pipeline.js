@@ -200,6 +200,9 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
       anomaly,
       claim_amount: ['submitted', 'rejected', 'closed'].includes(stage) ? coerceAgorot(charge.hmo_slot_claim_amount) : coerceAgorot(charge.hmo_claim_amount),
       client_amount: charge.counted ? coerceAgorot(charge.amount) : 0,
+      // What the client pays if the fund rejects the line: the copay or the regular price (null when unknown).
+      copay_amount: charge.copay_amount ?? null,
+      regular_amount: charge.regular_amount ?? null,
       hmo_authorization_id: authorization?.id || null,
       authorization_reference: text(authorization?.authorization_reference) || null,
       authorized_lessons: authorization?.authorized_lessons ?? null,
@@ -242,11 +245,7 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
   // Closing with a gap is not a shortcut around a rejected line: every one must be resolved first.
   const canCloseWithGap = !closure && expected > received && openRejections === 0;
 
-  return {
-    provider: { id: providerId, name: provider?.name || null, requires_authorization_reference: Boolean(provider?.requires_authorization_reference) },
-    month,
-    lines,
-    totals: {
+  const totals = {
       ready: { count: count('ready'), amount: sum('ready') },
       submitted: { count: count('submitted'), amount: expected },
       exceptions: count('exception'),
@@ -254,8 +253,8 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
       anomalies: lines.filter((line) => line.anomaly).length,
       rejected: { count: openRejections, amount: sum('rejected') },
       closed: { count: count('closed'), amount: sum('closed') },
-    },
-    payment: {
+  };
+  const payment = {
       expected,
       received,
       gap: expected - received,
@@ -264,8 +263,57 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
       closure: closure
         ? { id: closure.id || null, gap_amount: coerceAgorot(closure.gap_amount), reason: text(closure.reason) || null, closed_at: closure.closed_at || null }
         : null,
-    },
   };
+
+  return {
+    provider: { id: providerId, name: provider?.name || null, requires_authorization_reference: Boolean(provider?.requires_authorization_reference) },
+    month,
+    lines,
+    totals,
+    payment,
+    progress: hmoMonthProgress({ lineCount: lines.length, totals, payment }),
+  };
+}
+
+/**
+ * Where a fund's month stands (the screen's four steps) and the one next action. Computed from the
+ * month's totals and payment only:
+ *   - `prepare` is done when no lesson is left unmarked;
+ *   - `submit` is done when nothing is ready to submit (an exception does not hold the month back: it
+ *     may never become submittable, for example a lesson beyond the authorization's quota);
+ *   - `payment` is done when the month is paid in full or closed with a gap and no rejected line is
+ *     open, or when nothing was submitted and nothing is left to submit;
+ *   - `closed` follows `payment`.
+ * `next.action` is one of: mark_unmarked, submit_ready, handle_rejections, record_payment
+ * (submitted, nothing received), payment_gap (partly paid), done. `waiting` is true when the next
+ * move is the fund's (record_payment). Returns null for a month with no lesson of the fund.
+ */
+export function hmoMonthProgress({ lineCount, totals, payment }) {
+  if (!lineCount) return null;
+  const prepared = totals.unmarked === 0;
+  const submitted = prepared && totals.ready.count === 0;
+  const settled = ['paid', 'closed_with_gap'].includes(payment.status)
+    || (payment.status === 'nothing_submitted' && totals.submitted.count === 0);
+  const paid = submitted && settled && totals.rejected.count === 0;
+  const done = [prepared, submitted, paid, paid];
+  const keys = ['prepare', 'submit', 'payment', 'closed'];
+  const currentIndex = done.indexOf(false);
+  const steps = keys.map((key, index) => ({
+    key,
+    status: done[index] ? 'done' : (index === currentIndex ? 'current' : 'todo'),
+  }));
+
+  let next;
+  if (!prepared) next = { action: 'mark_unmarked', count: totals.unmarked };
+  else if (totals.ready.count > 0) next = { action: 'submit_ready', count: totals.ready.count, amount: totals.ready.amount };
+  else if (totals.rejected.count > 0) next = { action: 'handle_rejections', count: totals.rejected.count, amount: totals.rejected.amount };
+  else if (payment.status === 'not_paid') next = { action: 'record_payment', amount: payment.expected };
+  else if (payment.status === 'partly_paid') next = { action: 'payment_gap', amount: payment.gap, can_close_with_gap: payment.can_close_with_gap };
+  else next = { action: 'done' };
+  next.exceptions = totals.exceptions;
+  next.waiting = next.action === 'record_payment';
+
+  return { steps, current: currentIndex === -1 ? null : keys[currentIndex], next };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -281,14 +329,18 @@ async function loadProvider(client, orgId, providerId) {
   return data || null;
 }
 
-/** The fund's payments for a service month ('YYYY-MM-01'), without those cancelled by a reversal. */
+/**
+ * The funds' payments for a service month ('YYYY-MM-01'), without those cancelled by a reversal: one
+ * fund's when providerId is given, else every fund's (each row has hmo_provider_id).
+ */
 async function loadMonthPayments(client, orgId, providerId, serviceMonth) {
-  const { data, error } = await withOrgScope(client, 'ledger_transactions', orgId)
-    .select('id, amount, effective_at, external_reference, notes, created_at')
-    .eq('hmo_provider_id', providerId)
+  let query = withOrgScope(client, 'ledger_transactions', orgId)
+    .select('id, hmo_provider_id, amount, effective_at, external_reference, notes, created_at')
     .eq('source_type', 'hmo_invoice_payment')
     .eq('direction', 'CREDIT')
     .eq('service_month', serviceMonth);
+  if (providerId) query = query.eq('hmo_provider_id', providerId);
+  const { data, error } = await query;
   if (error) throw error;
   const payments = data || [];
   if (payments.length === 0) return [];
@@ -302,16 +354,16 @@ async function loadMonthPayments(client, orgId, providerId, serviceMonth) {
   return payments.filter((row) => !cancelled.has(row.id));
 }
 
-/** The fund's active closure with a gap for a service month ('YYYY-MM-01'), or null. */
-async function loadMonthClosure(client, orgId, providerId, serviceMonth) {
-  const { data, error } = await withOrgScope(client, 'hmo_month_closures', orgId)
-    .select('id, gap_amount, reason, closed_at, closed_by')
-    .eq('hmo_provider_id', providerId)
+/** The funds' active closures with a gap for a service month ('YYYY-MM-01'); one fund's when providerId is given. */
+async function loadMonthClosures(client, orgId, providerId, serviceMonth) {
+  let query = withOrgScope(client, 'hmo_month_closures', orgId)
+    .select('id, hmo_provider_id, gap_amount, reason, closed_at, closed_by')
     .eq('service_month', serviceMonth)
-    .is('voided_at', null)
-    .maybeSingle();
+    .is('voided_at', null);
+  if (providerId) query = query.eq('hmo_provider_id', providerId);
+  const { data, error } = await query;
   if (error) throw error;
-  return data || null;
+  return data || [];
 }
 
 /** The month view of one fund, or null when the fund is not in the organisation. */
@@ -320,13 +372,79 @@ export async function fetchHmoMonth(client, { orgId, providerId, month, now = ne
   if (!range) throw new Error('invalid_month');
   const provider = await loadProvider(client, orgId, normalizeString(providerId));
   if (!provider) return null;
-  const [facts, payments, closure] = await Promise.all([
+  const [facts, payments, closures] = await Promise.all([
     loadBillingFacts(client, orgId, { from: range.from, to: range.to }),
     loadMonthPayments(client, orgId, provider.id, range.from),
-    loadMonthClosure(client, orgId, provider.id, range.from),
+    loadMonthClosures(client, orgId, provider.id, range.from),
   ]);
   const { charges } = computeLiveCharges(facts, { now });
-  return { ...buildHmoMonth({ facts, charges, provider, month, payments, closure }), payments };
+  return { ...buildHmoMonth({ facts, charges, provider, month, payments, closure: closures[0] || null }), payments };
+}
+
+const WAITING_ORDER = { true: 1, false: 0 };
+
+/**
+ * One line per fund for a month (the funds rail): the active funds that have lessons in the month,
+ * each with its lesson count, totals, payment and progress, ordered by what needs the office first,
+ * then what waits for the fund, then what is done; and the active funds with no lesson in the month.
+ * Every fund is built from one load of the month's facts.
+ */
+export function buildHmoFunds({ facts, charges, providers, month, paymentsByProvider = new Map(), closureByProvider = new Map() }) {
+  const funds = [];
+  const withoutLessons = [];
+  for (const provider of providers || []) {
+    const view = buildHmoMonth({
+      facts,
+      charges,
+      provider,
+      month,
+      payments: paymentsByProvider.get(text(provider.id)) || [],
+      closure: closureByProvider.get(text(provider.id)) || null,
+    });
+    if (!view.progress) {
+      withoutLessons.push({ id: view.provider.id, name: view.provider.name });
+      continue;
+    }
+    funds.push({
+      provider: { id: view.provider.id, name: view.provider.name },
+      lesson_count: view.lines.length,
+      totals: view.totals,
+      payment: view.payment,
+      progress: view.progress,
+    });
+  }
+  const rank = (fund) => (fund.progress.next.action === 'done' ? 2 : WAITING_ORDER[fund.progress.next.waiting]);
+  funds.sort((left, right) => rank(left) - rank(right) || text(left.provider.name).localeCompare(text(right.provider.name), 'he'));
+  withoutLessons.sort((left, right) => text(left.name).localeCompare(text(right.name), 'he'));
+  return { month, funds, without_lessons: withoutLessons };
+}
+
+function groupByProvider(rows) {
+  const map = new Map();
+  for (const row of rows || []) {
+    const key = text(row.hmo_provider_id);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(row);
+  }
+  return map;
+}
+
+/** The funds rail of a month: every active fund of the organisation (buildHmoFunds). */
+export async function fetchHmoFunds(client, { orgId, month, now = new Date() }) {
+  const range = monthRange(month);
+  if (!range) throw new Error('invalid_month');
+  const { data: providers, error } = await withOrgScope(client, 'hmo_providers', orgId)
+    .select('id, name, is_active, requires_authorization_reference')
+    .eq('is_active', true);
+  if (error) throw error;
+  const [facts, payments, closures] = await Promise.all([
+    loadBillingFacts(client, orgId, { from: range.from, to: range.to }),
+    loadMonthPayments(client, orgId, null, range.from),
+    loadMonthClosures(client, orgId, null, range.from),
+  ]);
+  const { charges } = computeLiveCharges(facts, { now });
+  const closureByProvider = new Map(closures.map((row) => [text(row.hmo_provider_id), row]));
+  return buildHmoFunds({ facts, charges, providers: providers || [], month, paymentsByProvider: groupByProvider(payments), closureByProvider });
 }
 
 /**

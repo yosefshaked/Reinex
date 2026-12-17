@@ -7,8 +7,17 @@ import test from 'node:test';
 import { formatCurrency } from '../src/lib/currency.js';
 
 import {
+  defaultFilter,
   describeAuthorization,
+  describeCloseGapWait,
   describeLineNote,
+  describeNextStep,
+  describeRailStatus,
+  describeRejection,
+  describeResubmitBlock,
+  describeStepDetail,
+  filterCounts,
+  filterLines,
   describePayment,
   describeStage,
   exportRows,
@@ -98,4 +107,74 @@ test('the payment: before any submission nothing, then not paid, partly paid wit
   assert.ok(partly.label.startsWith('שולם חלקית · חסרים '));
   assert.equal(paymentAfter({ expected: 56000, received: 28000 }, 28000).status, 'paid');
   assert.equal(paymentAfter({ expected: 0, received: 0 }).status, 'nothing_submitted');
+});
+
+const ils = (agorot) => formatCurrency(agorot);
+
+test('the funds rail words each fund by its next action', () => {
+  const fund = (next, payment = { status: 'not_paid' }) => ({ progress: { next }, payment });
+  assert.deepEqual(describeRailStatus(fund({ action: 'submit_ready', count: 3 })), { tone: 'action', text: 'הבא: 3 מוכנות להגשה' });
+  assert.deepEqual(describeRailStatus(fund({ action: 'handle_rejections', count: 2 }, { status: 'partly_paid' })), { tone: 'action', text: 'שולם חלקית · 2 נדחו, לא טופלו' });
+  assert.deepEqual(describeRailStatus(fund({ action: 'record_payment', waiting: true })), { tone: 'waiting', text: 'הוגש · ממתין לתשלום' });
+  assert.deepEqual(describeRailStatus(fund({ action: 'done' }, { status: 'paid' })), { tone: 'done', text: 'שולם במלואו ✓' });
+  assert.equal(describeRailStatus(fund({ action: 'mark_unmarked', count: 1 })).text, 'הבא: שיעור אחד לא סומן ביומן');
+});
+
+test('the steps and the next step of a month', () => {
+  const month = {
+    provider: { name: 'כללית' },
+    totals: { unmarked: 0, ready: { count: 3, amount: 84000 }, submitted: { count: 39 }, exceptions: 1, rejected: { count: 0 } },
+    payment: { status: 'not_paid', expected: 1092000, received: 0 },
+    progress: { next: { action: 'submit_ready', count: 3, amount: 84000, exceptions: 1 } },
+    lines: [line('x', { stage: 'exception', reasons: ['missing_identity_number'] })],
+  };
+  assert.equal(describeStepDetail('prepare', month), 'כל השיעורים סומנו');
+  assert.equal(describeStepDetail('submit', month), '39 הוגשו · 3 מוכנות · חריג אחד');
+  assert.equal(describeStepDetail('payment', month), `צפוי ${ils(1092000)} · לא התקבל`);
+  assert.equal(describeStepDetail('closed', month), 'אחרי תשלום מלא, או סגירה עם הפרש');
+  assert.deepEqual(describeNextStep(month), {
+    text: `הצעד הבא: לסמן 3 שורות כהוגשו (${ils(84000)}). חריג אחד מחכה לטיפול: חסר מספר תעודת זהות.`,
+    action: 'submit',
+    label: 'סימון 3 כהוגשו',
+  });
+  const gap = describeNextStep({ ...month, progress: { next: { action: 'payment_gap', amount: 28000, can_close_with_gap: true, exceptions: 0 } } });
+  assert.equal(gap.action, 'payment');
+  assert.equal(gap.label, 'התקבל מכללית');
+  assert.equal(gap.secondary, 'close_with_gap');
+});
+
+test('the filters: needs attention by default, everything when nothing needs it', () => {
+  const lines = [
+    line('r', { stage: 'ready' }),
+    line('e', { stage: 'exception' }),
+    line('s', { stage: 'submitted' }),
+    line('a', { stage: 'submitted', anomaly: { reason: 'status_changed' } }),
+    line('j', { stage: 'rejected' }),
+    line('c', { stage: 'closed' }),
+  ];
+  assert.deepEqual(filterLines(lines, 'attention').map((item) => item.lesson_participant_id), ['r', 'e', 'a', 'j']);
+  assert.deepEqual(filterCounts(lines), { attention: 4, submitted: 2, all: 6 });
+  assert.deepEqual(filterLines(lines, 'rejected').map((item) => item.lesson_participant_id), ['j']);
+  assert.equal(defaultFilter(lines), 'attention');
+  assert.equal(defaultFilter([line('s', { stage: 'submitted' })]), 'all');
+});
+
+test('a rejected line: its note, what the client pays, and why it cannot be submitted again', () => {
+  const rejected = line('j', {
+    stage: 'rejected', reasons: ['quota_used'], authorization_reference: '90112', authorized_lessons: 12, client_amount: 18000,
+    rejection: { rejected_at: '2027-01-12T08:00:00Z', reason: 'הוגש בטעות', client_charge: 'full' },
+  });
+  assert.equal(describeRejection(rejected), `נדחה ב-12.01: "הוגש בטעות". הלקוח משלם חיוב מלא ${ils(18000)}`);
+  assert.equal(
+    describeResubmitBlock(rejected),
+    'אי אפשר להגיש מחדש: האישור #90112 נוצל במלואו (12/12). אם הקופה תגדיל את המכסה או תוציא אישור חדש לתאריך, השורה תיפתח להגשה.',
+  );
+  assert.equal(describeResubmitBlock({ ...rejected, reasons: [] }), '');
+  const closed = { ...rejected, stage: 'closed', client_amount: 4500, rejection: { reason: 'קנס', client_charge: 'copay' } };
+  assert.equal(describeRejection(closed), `נדחה: "קנס". נסגר ללא הגשה. הלקוח משלם השתתפות עצמית ${ils(4500)}.`);
+  assert.equal(
+    describeCloseGapWait({ payment: { status: 'partly_paid' }, totals: { rejected: { count: 2 } } }),
+    'סגירת החודש עם הפרש: אחרי טיפול ב-2 השורות שנדחו',
+  );
+  assert.equal(describeCloseGapWait({ payment: { status: 'partly_paid' }, totals: { rejected: { count: 0 } } }), '');
 });

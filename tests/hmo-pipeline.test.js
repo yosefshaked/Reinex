@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { computeLiveCharges } from '../api/_shared/billing-facts.js';
-import { buildHmoMonth, monthRange } from '../api/_shared/hmo-pipeline.js';
+import { buildHmoFunds, buildHmoMonth, hmoMonthProgress, monthRange } from '../api/_shared/hmo-pipeline.js';
 import { buildFinancePolicies } from '../api/_shared/employee-finance.js';
 
 const NOW = new Date('2027-02-15T12:00:00Z');
@@ -167,6 +167,8 @@ test('a rejected line leaves the expected amount, frees its slot and charges the
   const rejected = result.lines.find((line) => line.lesson_participant_id === 'a');
   assert.equal(rejected.claim_amount, 28000, 'what the fund was billed for');
   assert.equal(rejected.client_amount, 4500);
+  assert.equal(rejected.copay_amount, 4500, 'what the client pays on the copay');
+  assert.equal(rejected.regular_amount, 18000, 'what the client pays on a full charge');
   assert.deepEqual(rejected.rejection, {
     id: 'sub-a', submitted_at: '2027-02-02T08:00:00Z', rejected_at: '2027-03-01T08:00:00Z', reason: 'חסר אישור',
     client_charge: 'copay', resolution: null, resolution_note: null, resubmit_authorization_id: 'auth-1',
@@ -294,4 +296,92 @@ test('a fully paid month cannot be closed with a gap', () => {
   }), { payments: [{ amount: 28000 }] });
   assert.equal(result.payment.status, 'paid');
   assert.equal(result.payment.can_close_with_gap, false);
+});
+
+const statuses = (progress) => progress.steps.map((step) => `${step.key}:${step.status}`).join(' ');
+
+test('progress: unmarked lessons hold the month in preparation; ready lines make submission the next step', () => {
+  const unmarked = month(facts({
+    participants: [lesson('a', '2027-01-05'), lesson('d', '2027-01-26', { status: 'scheduled', instanceStatus: 'scheduled' })],
+  }));
+  assert.equal(statuses(unmarked.progress), 'prepare:current submit:todo payment:todo closed:todo');
+  assert.deepEqual(unmarked.progress.next, { action: 'mark_unmarked', count: 1, exceptions: 0, waiting: false });
+
+  const ready = month(facts({ participants: [lesson('a', '2027-01-05'), lesson('b', '2027-01-12'), lesson('c', '2027-01-19')] }));
+  assert.equal(statuses(ready.progress), 'prepare:done submit:current payment:todo closed:todo');
+  assert.equal(ready.progress.next.action, 'submit_ready');
+  assert.equal(ready.progress.next.count, 2);
+  assert.equal(ready.progress.next.amount, 56000);
+  assert.equal(ready.progress.next.exceptions, 1, 'the lesson beyond the quota is an exception that does not hold the month');
+});
+
+test('progress: submitted and unpaid waits for the fund; a rejected line comes before the gap; paid is done', () => {
+  const participants = [lesson('a', '2027-01-05'), lesson('b', '2027-01-12')];
+  const waiting = month(facts({ participants, submissions: [submission('s-a', 'a'), submission('s-b', 'b')] }));
+  assert.equal(statuses(waiting.progress), 'prepare:done submit:done payment:current closed:todo');
+  assert.deepEqual(waiting.progress.next, { action: 'record_payment', amount: 56000, exceptions: 0, waiting: true });
+
+  const rejected = month(facts({ participants, submissions: [submission('s-a', 'a'), submission('s-b', 'b', REJECTED)] }), {
+    payments: [{ amount: 28000 }],
+  });
+  assert.equal(rejected.progress.next.action, 'handle_rejections');
+  assert.equal(rejected.progress.current, 'payment');
+
+  const gap = month(facts({ participants, submissions: [submission('s-a', 'a'), submission('s-b', 'b')] }), { payments: [{ amount: 30000 }] });
+  assert.deepEqual(gap.progress.next, { action: 'payment_gap', amount: 26000, can_close_with_gap: true, exceptions: 0, waiting: false });
+
+  const paid = month(facts({ participants, submissions: [submission('s-a', 'a'), submission('s-b', 'b')] }), { payments: [{ amount: 56000 }] });
+  assert.equal(statuses(paid.progress), 'prepare:done submit:done payment:done closed:done');
+  assert.equal(paid.progress.current, null);
+  assert.equal(paid.progress.next.action, 'done');
+
+  const closedWithGap = month(facts({ participants, submissions: [submission('s-a', 'a'), submission('s-b', 'b')] }), {
+    payments: [{ amount: 30000 }], closure: { id: 'cl-1', gap_amount: 26000, reason: 'קנס' },
+  });
+  assert.equal(closedWithGap.progress.next.action, 'done');
+});
+
+test('progress: a month with no lesson of the fund has none', () => {
+  assert.equal(hmoMonthProgress({ lineCount: 0, totals: {}, payment: {} }), null);
+});
+
+test('the funds rail: what needs the office first, then what waits for the fund, then done; funds without lessons apart', () => {
+  const input = facts({
+    participants: [
+      lesson('a', '2027-01-05'),
+      lesson('m1', '2027-01-06', { student: 'st-2', client: 'cp-2' }),
+      lesson('l1', '2027-01-07', { student: 'st-3', client: 'cp-3' }),
+    ],
+    authorizations: [
+      authorization(),
+      authorization({ id: 'auth-m', student_id: 'st-2', provider_id: 'maccabi' }),
+      authorization({ id: 'auth-l', student_id: 'st-3', provider_id: 'leumit' }),
+    ],
+    clients: [
+      { id: 'cp-1', first_name: 'נועה', last_name: 'לוי', identity_number: '012344521' },
+      { id: 'cp-2', first_name: 'דן', last_name: 'כהן', identity_number: '022344521' },
+      { id: 'cp-3', first_name: 'גל', last_name: 'רז', identity_number: '032344521' },
+    ],
+    submissions: [
+      submission('s-m1', 'm1', { hmo_authorization_id: 'auth-m' }),
+      submission('s-l1', 'l1', { hmo_authorization_id: 'auth-l' }),
+    ],
+  });
+  const { charges } = computeLiveCharges(input, { now: NOW });
+  const providers = [
+    { id: 'leumit', name: 'לאומית' },
+    { id: 'maccabi', name: 'מכבי' },
+    { id: 'clalit', name: 'כללית' },
+    { id: 'idf', name: 'משרד הביטחון' },
+  ];
+  const rail = buildHmoFunds({
+    facts: input, charges, providers, month: '2027-01',
+    paymentsByProvider: new Map([['leumit', [{ amount: 28000 }]]]),
+  });
+  assert.deepEqual(rail.funds.map((fund) => [fund.provider.name, fund.progress.next.action, fund.lesson_count]), [
+    ['כללית', 'submit_ready', 1],
+    ['מכבי', 'record_payment', 1],
+    ['לאומית', 'done', 1],
+  ]);
+  assert.deepEqual(rail.without_lessons, [{ id: 'idf', name: 'משרד הביטחון' }]);
 });

@@ -2,6 +2,7 @@
 import {
   closeHmoMonthWithGap,
   closeHmoRejection,
+  fetchHmoFunds,
   fetchHmoMonth,
   markHmoLinesSubmitted,
   rejectHmoSubmission,
@@ -157,6 +158,18 @@ export default async function (context, req) {
       } catch (monthError) {
         context.log?.error?.('billing/hmo_month failed', { message: monthError?.message, code: monthError?.code });
         return respondTracked(context, 500, { message: 'billing_hmo_month_failed' }, undefined, { error: monthError });
+      }
+    }
+
+    // The funds rail: every active fund's month in one call, ordered by what needs the office.
+    if (view === 'hmo_funds') {
+      const month = normalizeString(req?.query?.month);
+      if (!isMonthKey(month)) return respond(context, 400, { message: 'invalid_month' });
+      try {
+        return respond(context, 200, await fetchHmoFunds(supabase, { orgId, month }));
+      } catch (fundsError) {
+        context.log?.error?.('billing/hmo_funds failed', { message: fundsError?.message, code: fundsError?.code });
+        return respondTracked(context, 500, { message: 'billing_hmo_funds_failed' }, undefined, { error: fundsError });
       }
     }
 
