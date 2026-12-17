@@ -129,25 +129,25 @@ export default function FinancialsPage() {
   }
 
   return (
-    <PageLayout title="כספים" description="שכר עובדים וחיובי לקוחות">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => setMonthDate(addMonths(monthDate, -1))}>הקודם</Button>
-          <div className="min-w-[160px] text-center text-sm font-semibold text-zinc-700">{formatMonth(monthDate)}</div>
-          <Button size="sm" variant="outline" onClick={() => setMonthDate(addMonths(monthDate, 1))}>הבא</Button>
-        </div>
-        <Button type="button" variant="outline" onClick={() => setIsBillingPolicyOpen(true)}>
-          <Settings2 className="me-2 h-4 w-4" />
-          הגדרות חיוב
-        </Button>
-      </div>
-
+    <PageLayout>
+      <h1 className="sr-only">כספים</h1>
       <Tabs defaultValue="payroll" className="space-y-4">
-        <TabsList className="h-auto rounded-2xl bg-slate-100 p-1">
-          <TabsTrigger value="payroll" className="rounded-xl px-4 py-2">שכר</TabsTrigger>
-          <TabsTrigger value="billing" className="rounded-xl px-4 py-2">חיובי לקוחות</TabsTrigger>
-          <TabsTrigger value="claims" className="rounded-xl px-4 py-2">גורמים מממנים</TabsTrigger>
-        </TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabsList className="h-auto rounded-2xl bg-slate-100 p-1">
+            <TabsTrigger value="payroll" className="rounded-xl px-4 py-2">שכר</TabsTrigger>
+            <TabsTrigger value="billing" className="rounded-xl px-4 py-2">חיובי לקוחות</TabsTrigger>
+            <TabsTrigger value="claims" className="rounded-xl px-4 py-2">גורמים מממנים</TabsTrigger>
+          </TabsList>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => setMonthDate(addMonths(monthDate, -1))}>הקודם</Button>
+            <div className="min-w-[140px] text-center text-sm font-semibold text-zinc-700">{formatMonth(monthDate)}</div>
+            <Button size="sm" variant="outline" onClick={() => setMonthDate(addMonths(monthDate, 1))}>הבא</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setIsBillingPolicyOpen(true)}>
+              <Settings2 className="me-2 h-4 w-4" />
+              הגדרות חיוב
+            </Button>
+          </div>
+        </div>
 
         <TabsContent value="payroll" className="space-y-4">
           <Card className="rounded-2xl border border-border bg-surface p-lg shadow-sm">
@@ -167,7 +167,10 @@ export default function FinancialsPage() {
         </TabsContent>
 
         <TabsContent value="claims" className="space-y-4">
-          <HmoPipelineWorkspace monthKey={monthStart.slice(0, 7)} />
+          <HmoPipelineWorkspace
+            monthKey={monthStart.slice(0, 7)}
+            onMonthChange={(monthKey) => setMonthDate(calendarDateFromDateKey(`${monthKey}-01`))}
+          />
         </TabsContent>
       </Tabs>
 

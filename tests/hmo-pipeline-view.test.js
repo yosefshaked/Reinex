@@ -139,7 +139,7 @@ test('the steps and the next step of a month', () => {
   });
   const gap = describeNextStep({ ...month, progress: { next: { action: 'payment_gap', amount: 28000, can_close_with_gap: true, exceptions: 0 } } });
   assert.equal(gap.action, 'payment');
-  assert.equal(gap.label, 'התקבל מכללית');
+  assert.equal(gap.label, 'רישום תשלום');
   assert.equal(gap.secondary, 'close_with_gap');
 });
 

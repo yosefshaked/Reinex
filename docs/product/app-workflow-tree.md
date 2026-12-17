@@ -258,7 +258,7 @@ Services
 ## 8. Financials `/financials`
 
 ```
-Financials
+Financials (no page title: the tabs, and beside them the page's month [הקודם] month [הבא] and [הגדרות חיוב])
 ├── Tab: שכר (Salary)  ← first tab
 │   ├── Per-instructor payroll summary
 │   ├── Month selector
@@ -269,11 +269,12 @@ Financials
 │   └── Client row (click) → the student's or one-time customer's כספים tab
 └── Tab: גורמים מממנים (the HMO pipeline; the page's month is the service month)
     ├── Funds rail (side): each fund with lessons in the month, its lesson count, a four-step progress bar and its next action ("הבא: N מוכנות להגשה", "שולם חלקית · N נדחו, לא טופלו", "הוגש · ממתין לתשלום", "שולם במלואו ✓"); what needs the office first, then what waits for the fund, then done (greyed); "ללא שיעורים החודש: ..." below
+    │   └── "פתוחים מחודשים קודמים" (bottom of the rail; loads on its own, with "נבדקו N מתוך M חודשים" and a placeholder per fund until its months are in): per fund the money missing, its open months and the oldest's age (red from 60 days) → click → popover of the fund's open months, oldest first (status · age · missing) → choosing one opens the fund in that month
     └── The chosen fund's month
         ├── Four steps: הכנה › הגשה › תשלום › סגור, the current one highlighted, each with what is left
-        ├── "הצעד הבא": one sentence and one button (סימון N כהוגשו / התקבל מ... / הצגת השורות שנדחו / הצגת השיעורים); [סגירת החודש עם הפרש] beside it when the month can close, [פתיחת החודש מחדש] when it is closed
+        ├── "הצעד הבא": one sentence and one button (סימון N כהוגשו / רישום תשלום / הצגת השורות שנדחו / הצגת השיעורים); [סגירת החודש עם הפרש] beside it when the month can close, [פתיחת החודש מחדש] when it is closed
         ├── Filters: דורש טיפול (the default when anything needs it) / הוגש / הכול, with counts; grouping: תלמיד / תאריך / יום בשבוע
-        ├── [התקבל מ...] → payment dialog (amount, date, reference; preview of the month after it); [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
+        ├── [רישום תשלום] → payment dialog (amount, date, reference; preview of the month after it); [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
         ├── [סגירת החודש עם הפרש] → submitted, received, gap and a required reason (only when no rejected line is open; until then "סגירת החודש עם הפרש: אחרי טיפול ב-N השורות שנדחו")
         └── Line: date, service, instructor, authorization (#number · slot), amount, stage
             ├── לא סומן → link to the lesson in the calendar

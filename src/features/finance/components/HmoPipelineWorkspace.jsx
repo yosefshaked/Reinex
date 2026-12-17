@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label.jsx';
 import { Textarea } from '@/components/ui/textarea.jsx';
 import HmoCloseGapDialog from '@/features/finance/components/HmoCloseGapDialog.jsx';
 import HmoFundsRail from '@/features/finance/components/HmoFundsRail.jsx';
+import HmoOpenMonths from '@/features/finance/components/HmoOpenMonths.jsx';
 import HmoPaymentDialog from '@/features/finance/components/HmoPaymentDialog.jsx';
 import HmoRejectDialog from '@/features/finance/components/HmoRejectDialog.jsx';
 import {
@@ -34,7 +35,9 @@ import {
 } from '@/features/finance/lib/hmo-pipeline-view.js';
 import { formatDayMonth, formatMonthKey } from '@/features/finance/lib/pay-summary.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
+import { useHmoOpenMonths } from '@/features/finance/hooks/useHmoOpenMonths.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { currentMonthKey } from '@/lib/local-time.js';
 import { formatCurrency } from '@/lib/currency.js';
 import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
@@ -160,7 +163,7 @@ function StepsBar({ month }) {
  * be marked rejected by the fund, and a rejected line is submitted again or closed. The fund's payment
  * is recorded for the month, and a month paid less is closed with its gap once no rejected line is open.
  */
-export default function HmoPipelineWorkspace({ monthKey }) {
+export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   const { session } = useAuth();
   const { activeOrg, activeOrgId } = useOrg();
   const canAct = isAdminOrOffice(normalizeMembershipRole(activeOrg?.membership?.role));
@@ -181,6 +184,7 @@ export default function HmoPipelineWorkspace({ monthKey }) {
   const [closeGapOpen, setCloseGapOpen] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const filterKey = useRef('');
+  const openMonths = useHmoOpenMonths({ session, orgId: activeOrgId, enabled: canAct });
 
   const loadFunds = useCallback(async () => {
     if (!activeOrgId || !session || !monthKey) return;
@@ -235,9 +239,17 @@ export default function HmoPipelineWorkspace({ monthKey }) {
     void loadMonth();
   }, [loadMonth]);
 
+  // An action in a month before this one may change what is open there; this month's never does.
+  const reloadOpenMonths = openMonths.reload;
   const reload = useCallback(async () => {
     await Promise.all([loadMonth(), loadFunds()]);
-  }, [loadFunds, loadMonth]);
+    if (monthKey < currentMonthKey()) void reloadOpenMonths();
+  }, [loadFunds, loadMonth, monthKey, reloadOpenMonths]);
+
+  const pickOpenMonth = (fundId, month) => {
+    setProviderId(fundId);
+    if (month !== monthKey) onMonthChange?.(month);
+  };
 
   const lines = useMemo(() => month?.lines || [], [month]);
   const visibleLines = useMemo(() => filterLines(lines, filter), [filter, lines]);
@@ -399,7 +411,17 @@ export default function HmoPipelineWorkspace({ monthKey }) {
         onSelect={setProviderId}
         monthLabel={formatMonthKey(monthKey)}
         loading={fundsLoading}
-      />
+      >
+        {canAct && (
+          <HmoOpenMonths
+            candidates={openMonths.candidates}
+            results={openMonths.results}
+            candidatesFailed={openMonths.candidatesFailed}
+            onRetry={openMonths.retryFailed}
+            onPickMonth={pickOpenMonth}
+          />
+        )}
+      </HmoFundsRail>
 
       <div className="min-w-0 flex-1 space-y-3">
         {!providerId && !fundsLoading && (
@@ -416,7 +438,7 @@ export default function HmoPipelineWorkspace({ monthKey }) {
               <span className="flex-1" />
               {canAct && nextStep?.action !== 'payment' && (
                 <Button type="button" variant="outline" size="sm" onClick={() => setPaymentOpen(true)} disabled={!month}>
-                  {`התקבל מ${providerName}`}
+                  רישום תשלום
                 </Button>
               )}
               <Button type="button" variant="ghost" size="sm" onClick={exportMonth}>ייצוא לאקסל</Button>

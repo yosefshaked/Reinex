@@ -262,12 +262,12 @@ export function describeNextStep(month) {
         label: 'הצגת השורות שנדחו',
       };
     case 'record_payment':
-      return { text: `הצעד הבא: לרשום את התשלום מ${fund} כשהוא מגיע (צפוי ${formatCurrency(next.amount || 0)}).${exceptions}`, action: 'payment', label: `התקבל מ${fund}` };
+      return { text: `הצעד הבא: לרשום את התשלום מ${fund} כשהוא מגיע (צפוי ${formatCurrency(next.amount || 0)}).${exceptions}`, action: 'payment', label: 'רישום תשלום' };
     case 'payment_gap':
       return {
         text: `חסרים ${formatCurrency(next.amount || 0)}. אפשר לרשום תשלום נוסף, או לסגור את החודש עם הפרש.${exceptions}`,
         action: 'payment',
-        label: `התקבל מ${fund}`,
+        label: 'רישום תשלום',
         secondary: next.can_close_with_gap ? 'close_with_gap' : null,
       };
     default:

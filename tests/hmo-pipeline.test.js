@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { computeLiveCharges } from '../api/_shared/billing-facts.js';
-import { buildHmoFunds, buildHmoMonth, hmoMonthProgress, monthRange } from '../api/_shared/hmo-pipeline.js';
+import {
+  buildHmoFunds, buildHmoMonth, buildHmoMonthBalances, groupOpenMonthCandidates, hmoMonthProgress, monthRange,
+} from '../api/_shared/hmo-pipeline.js';
 import { buildFinancePolicies } from '../api/_shared/employee-finance.js';
 
 const NOW = new Date('2027-02-15T12:00:00Z');
@@ -384,4 +386,52 @@ test('the funds rail: what needs the office first, then what waits for the fund,
     ['לאומית', 'done', 1],
   ]);
   assert.deepEqual(rail.without_lessons, [{ id: 'idf', name: 'משרד הביטחון' }]);
+});
+
+test('the months that may still be open: before this month, per fund, oldest first, without a closed month', () => {
+  const result = groupOpenMonthCandidates({
+    currentMonth: '2027-03',
+    submissions: [
+      { provider_id: 'clalit', month: '2027-01', submitted_at: '2027-02-04T08:00:00Z' },
+      { provider_id: 'clalit', month: '2027-01', submitted_at: '2027-02-02T08:00:00Z' },
+      { provider_id: 'clalit', month: '2026-12', submitted_at: '2027-01-05T08:00:00Z' },
+      { provider_id: 'clalit', month: '2027-03', submitted_at: '2027-03-02T08:00:00Z' },
+      { provider_id: 'maccabi', month: '2027-02', submitted_at: '2027-03-01T08:00:00Z' },
+      { provider_id: 'maccabi', month: '2027-01', submitted_at: '2027-02-01T08:00:00Z' },
+    ],
+    closures: [{ hmo_provider_id: 'maccabi', service_month: '2027-01-01' }],
+  });
+  assert.deepEqual(result.months, ['2026-12', '2027-01', '2027-02'], 'this month is not a previous month');
+  assert.deepEqual(result.funds, [
+    { provider_id: 'clalit', months: [
+      { month: '2026-12', first_submitted_at: '2027-01-05T08:00:00Z' },
+      { month: '2027-01', first_submitted_at: '2027-02-02T08:00:00Z' },
+    ] },
+    { provider_id: 'maccabi', months: [{ month: '2027-02', first_submitted_at: '2027-03-01T08:00:00Z' }] },
+  ]);
+});
+
+test('a month\'s balances: open when not paid in full or a rejected line is open, with what is missing', () => {
+  const input = facts({
+    participants: [lesson('a', '2027-01-05'), lesson('b', '2027-01-12'), lesson('c', '2027-01-19', { student: 'st-2', client: 'cp-2' })],
+    authorizations: [
+      authorization({ authorized_lessons: 5 }),
+      authorization({ id: 'auth-2', student_id: 'st-2', provider_id: 'maccabi', hmo_provider_name: 'מכבי' }),
+    ],
+    submissions: [submission('sub-a', 'a'), submission('sub-b', 'b', REJECTED), submission('sub-c', 'c', { hmo_authorization_id: 'auth-2' })],
+    clients: [
+      { id: 'cp-1', first_name: 'נועה', last_name: 'לוי', identity_number: '012344521' },
+      { id: 'cp-2', first_name: 'דן', last_name: 'כהן', identity_number: '012344539' },
+    ],
+  });
+  const { charges } = computeLiveCharges(input, { now: NOW });
+  const providers = [PROVIDER, { id: 'maccabi', name: 'מכבי' }, { id: 'leumit', name: 'לאומית' }];
+  const result = buildHmoMonthBalances({
+    facts: input, charges, providers, month: '2027-01',
+    paymentsByProvider: new Map([['clalit', [{ amount: 28000 }]], ['maccabi', [{ amount: 10000 }]]]),
+  });
+  assert.deepEqual(result.funds, [
+    { provider_id: 'clalit', open: true, status: 'paid', expected: 28000, received: 28000, missing: 0, open_rejections: 1 },
+    { provider_id: 'maccabi', open: true, status: 'partly_paid', expected: 28000, received: 10000, missing: 18000, open_rejections: 0 },
+  ], 'a fund with nothing submitted is not listed');
 });

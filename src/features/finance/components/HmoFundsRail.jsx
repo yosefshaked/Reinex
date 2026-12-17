@@ -17,7 +17,7 @@ const STATUS_TEXT = {
  * The funds of the month (stage 7 S7): each with its four-step progress and what comes next,
  * ordered by what needs the office first. A fund that is done is greyed.
  */
-export default function HmoFundsRail({ funds = [], withoutLessons = [], selectedId, onSelect, monthLabel, loading }) {
+export default function HmoFundsRail({ funds = [], withoutLessons = [], selectedId, onSelect, monthLabel, loading, children }) {
   return (
     <aside className="flex w-full shrink-0 flex-col gap-2 rounded-2xl border border-slate-200 bg-white p-3 lg:w-[270px]" aria-label="גורמים מממנים">
       <div className="px-1 text-xs font-semibold text-slate-500">{`גורמים מממנים · ${monthLabel}`}</div>
@@ -60,6 +60,8 @@ export default function HmoFundsRail({ funds = [], withoutLessons = [], selected
           {`ללא שיעורים החודש: ${withoutLessons.map((provider) => provider.name).join(', ')}`}
         </div>
       )}
+
+      {children}
     </aside>
   );
 }

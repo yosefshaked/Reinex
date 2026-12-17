@@ -501,7 +501,7 @@
         {
           "id": "open-payment",
           "action": "click",
-          "selector": "[data-testid='hmo-next-step'] button:has-text('התקבל מ')",
+          "selector": "[data-testid='hmo-next-step'] button:has-text('רישום תשלום')",
           "description": "Open the payment dialog"
         },
         {
@@ -784,6 +784,102 @@
           }
         },
         {
+          "id": "open-months",
+          "action": "apiCall",
+          "description": "The months that may be open load",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_open_months",
+          "expectedStatus": 200
+        },
+        {
+          "id": "balances-bad-month",
+          "action": "apiCall",
+          "description": "A month's balances need a valid month",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month_balances&month=2026-13",
+          "expectedStatus": 400,
+          "expectedFields": {
+            "message": "invalid_month"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ui-open-months",
+      "name": "UI – Open previous months: the fund's open month opens from the rail",
+      "description": "The previous month has a rejected line still open, so \"פתוחים מחודשים קודמים\" lists this run's fund once its months are checked; its popover lists the month, and choosing it opens the fund in that month. Entering the tab again loads the open months again.",
+      "steps": [
+        {
+          "id": "navigate-to-financials",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/financials",
+          "description": "Navigate to the financials page"
+        },
+        {
+          "id": "click-payroll-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('שכר')",
+          "description": "Leave the funds tab, so entering it again loads the open months again"
+        },
+        {
+          "id": "click-funds-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('גורמים מממנים')",
+          "description": "Switch to the funds tab"
+        },
+        {
+          "id": "wait-open-fund",
+          "action": "waitForSelector",
+          "selector": "section[aria-label='פתוחים מחודשים קודמים'] [data-testid='hmo-open-fund-{{HMO_PROVIDER_ID}}']",
+          "timeout": 60000,
+          "description": "This run's fund is listed once its months are checked"
+        },
+        {
+          "id": "assert-open-fund",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-open-fund-{{HMO_PROVIDER_ID}}']",
+          "value": "חודש פתוח אחד",
+          "description": "One open month"
+        },
+        {
+          "id": "open-popover",
+          "action": "click",
+          "selector": "[data-testid='hmo-open-fund-{{HMO_PROVIDER_ID}}']",
+          "description": "Open the fund's open months"
+        },
+        {
+          "id": "screenshot-open-months",
+          "action": "screenshot",
+          "name": "hmo-open-months"
+        },
+        {
+          "id": "pick-month",
+          "action": "click",
+          "selector": "[data-radix-popper-content-wrapper] button:has-text('1 נדחתה')",
+          "description": "Choose the month"
+        },
+        {
+          "id": "assert-fund-month",
+          "action": "waitForSelector",
+          "selector": "[data-testid='hmo-line-{{PREV_PARTICIPANT_ID}}']:has-text('נדחה')",
+          "description": "The fund's previous month is open, with its rejected line"
+        },
+        {
+          "id": "assert-fund-selected",
+          "action": "assert",
+          "type": "visible",
+          "selector": "h2:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "This run's fund is the one shown"
+        }
+      ]
+    },
+    {
+      "id": "api-hmo-pipeline-rejection-handled",
+      "name": "API – Handling the rejected line (stage 7 S7)",
+      "description": "The rejected line of the previous month: it is not voided, the month cannot close with a gap, the client charge changes, it is submitted again, rejected again and closed.",
+      "steps": [
+        {
           "id": "void-rejection",
           "action": "apiCall",
           "description": "A rejection is not voided",
@@ -949,6 +1045,24 @@
       "name": "UI – The fund rejects a submitted line; it is submitted again",
       "description": "On a submitted line, \"נדחה ע\"י הקופה\" with a reason and the full charge makes it a rejected line with its note, and the next step asks to handle it. The authorization has room, so \"הוגש מחדש\" submits it again.",
       "steps": [
+        {
+          "id": "back-to-current-month",
+          "action": "click",
+          "selector": "button:has-text('הבא')",
+          "description": "Back to the current month (the popover opened the previous one)"
+        },
+        {
+          "id": "pick-provider",
+          "action": "click",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "Pick this run's fund"
+        },
+        {
+          "id": "wait-line",
+          "action": "waitForSelector",
+          "selector": "[data-testid='hmo-next-step']",
+          "description": "The month is loaded"
+        },
         {
           "id": "show-submitted",
           "action": "click",

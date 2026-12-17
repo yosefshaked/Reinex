@@ -3,6 +3,8 @@ import {
   closeHmoMonthWithGap,
   closeHmoRejection,
   fetchHmoFunds,
+  fetchHmoMonthBalances,
+  fetchHmoOpenMonthCandidates,
   fetchHmoMonth,
   markHmoLinesSubmitted,
   rejectHmoSubmission,
@@ -170,6 +172,27 @@ export default async function (context, req) {
       } catch (fundsError) {
         context.log?.error?.('billing/hmo_funds failed', { message: fundsError?.message, code: fundsError?.code });
         return respondTracked(context, 500, { message: 'billing_hmo_funds_failed' }, undefined, { error: fundsError });
+      }
+    }
+
+    // The open months before this one: first the months that may be open, then each month's balances.
+    if (view === 'hmo_open_months') {
+      try {
+        return respond(context, 200, await fetchHmoOpenMonthCandidates(supabase, { orgId }));
+      } catch (candidatesError) {
+        context.log?.error?.('billing/hmo_open_months failed', { message: candidatesError?.message, code: candidatesError?.code });
+        return respondTracked(context, 500, { message: 'billing_hmo_open_months_failed' }, undefined, { error: candidatesError });
+      }
+    }
+
+    if (view === 'hmo_month_balances') {
+      const month = normalizeString(req?.query?.month);
+      if (!isMonthKey(month)) return respond(context, 400, { message: 'invalid_month' });
+      try {
+        return respond(context, 200, await fetchHmoMonthBalances(supabase, { orgId, month }));
+      } catch (balancesError) {
+        context.log?.error?.('billing/hmo_month_balances failed', { message: balancesError?.message, code: balancesError?.code });
+        return respondTracked(context, 500, { message: 'billing_hmo_month_balances_failed' }, undefined, { error: balancesError });
       }
     }
 

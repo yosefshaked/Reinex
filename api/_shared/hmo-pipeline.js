@@ -16,6 +16,7 @@
  * A month paid less than submitted is closed with its gap only when no rejected line is open.
  */
 import { coerceAgorot } from './currency.js';
+import { currentMonthKey, diffDays, localDateKey, localMonthKey, todayKey } from './local-time.js';
 import { computeLiveCharges, loadBillingFacts } from './billing-facts.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
@@ -445,6 +446,143 @@ export async function fetchHmoFunds(client, { orgId, month, now = new Date() }) 
   const { charges } = computeLiveCharges(facts, { now });
   const closureByProvider = new Map(closures.map((row) => [text(row.hmo_provider_id), row]));
   return buildHmoFunds({ facts, charges, providers: providers || [], month, paymentsByProvider: groupByProvider(payments), closureByProvider });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Open months before this one (the funds rail). A month's expected amount is computed live, so the
+// screen first gets the months that may be open (one light read of the submissions), then each
+// month's balances, one month at a time, and shows its progress. Nothing is cached.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The fund months before `currentMonth` that may still be open: a month with an active submission or
+ * an open rejection, and no active closure. `submissions` rows are
+ * `{ provider_id, month, submitted_at }`; `closures` rows `{ hmo_provider_id, service_month }`.
+ * Returns the months oldest first, and per fund its months oldest first with the first submission.
+ */
+export function groupOpenMonthCandidates({ submissions = [], closures = [], currentMonth }) {
+  const closed = new Set(closures.map((row) => `${text(row.hmo_provider_id)}|${text(row.service_month).slice(0, 7)}`));
+  const byFund = new Map();
+  for (const row of submissions) {
+    const providerId = text(row.provider_id);
+    const month = text(row.month);
+    if (!providerId || !month || month >= currentMonth || closed.has(`${providerId}|${month}`)) continue;
+    if (!byFund.has(providerId)) byFund.set(providerId, new Map());
+    const months = byFund.get(providerId);
+    const first = months.get(month);
+    if (!first || text(row.submitted_at) < first) months.set(month, text(row.submitted_at));
+  }
+  const allMonths = new Set();
+  const funds = [...byFund.entries()].map(([providerId, months]) => {
+    const list = [...months.entries()]
+      .map(([month, firstSubmittedAt]) => ({ month, first_submitted_at: firstSubmittedAt }))
+      .sort((left, right) => left.month.localeCompare(right.month));
+    list.forEach((item) => allMonths.add(item.month));
+    return { provider_id: providerId, months: list };
+  });
+  funds.sort((left, right) => left.months[0].month.localeCompare(right.months[0].month) || left.provider_id.localeCompare(right.provider_id));
+  return { months: [...allMonths].sort(), funds };
+}
+
+const CANDIDATE_PAGE = 1000;
+
+/**
+ * The months before this one that may be open, per fund (groupOpenMonthCandidates), with each fund's
+ * name and the age in days of each month's first submission. A disabled fund is included: what it
+ * owes is still owed.
+ */
+export async function fetchHmoOpenMonthCandidates(client, { orgId, now = new Date() }) {
+  const rows = [];
+  for (let from = 0; ; from += CANDIDATE_PAGE) {
+    const { data, error } = await withOrgScope(client, 'insurance_submissions', orgId)
+      .select('id, submitted_at, authorization:hmo_authorizations!inner(provider_id), participant:lesson_participants!inner(instance:lesson_instances!inner(datetime_start))')
+      .is('voided_at', null)
+      .or('rejected_at.is.null,resolution.is.null')
+      .order('id')
+      .range(from, from + CANDIDATE_PAGE - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < CANDIDATE_PAGE) break;
+  }
+  const { data: closures, error: closureError } = await withOrgScope(client, 'hmo_month_closures', orgId)
+    .select('hmo_provider_id, service_month')
+    .is('voided_at', null);
+  if (closureError) throw closureError;
+
+  const submissions = rows.map((row) => ({
+    provider_id: row.authorization?.provider_id,
+    month: row.participant?.instance?.datetime_start ? localMonthKey(row.participant.instance.datetime_start) : null,
+    submitted_at: row.submitted_at,
+  }));
+  const grouped = groupOpenMonthCandidates({ submissions, closures: closures || [], currentMonth: currentMonthKey(undefined, now) });
+
+  const { data: providers, error: providerError } = await selectInChunks(
+    () => withOrgScope(client, 'hmo_providers', orgId).select('id, name'),
+    'id',
+    grouped.funds.map((fund) => fund.provider_id),
+  );
+  if (providerError) throw providerError;
+  const names = new Map((providers || []).map((row) => [text(row.id), row.name]));
+  const today = todayKey(undefined, now);
+  return {
+    months: grouped.months,
+    funds: grouped.funds.map((fund) => ({
+      provider: { id: fund.provider_id, name: names.get(fund.provider_id) || null },
+      months: fund.months.map((item) => ({
+        ...item,
+        age_days: item.first_submitted_at ? diffDays(localDateKey(item.first_submitted_at), today) : null,
+      })),
+    })),
+  };
+}
+
+/**
+ * Where each fund's month stands, for the open months list: every fund with a submitted or rejected
+ * line in the month. `open` is true when the month is not paid or partly paid, or has a rejected line
+ * still open; `missing` is what the fund has not paid of the submitted amount.
+ */
+export function buildHmoMonthBalances({ facts, charges, providers, month, paymentsByProvider = new Map(), closureByProvider = new Map() }) {
+  const funds = [];
+  for (const provider of providers || []) {
+    const view = buildHmoMonth({
+      facts,
+      charges,
+      provider,
+      month,
+      payments: paymentsByProvider.get(text(provider.id)) || [],
+      closure: closureByProvider.get(text(provider.id)) || null,
+    });
+    const { totals, payment } = view;
+    if (totals.submitted.count === 0 && totals.rejected.count === 0 && payment.received === 0) continue;
+    const unpaid = ['not_paid', 'partly_paid'].includes(payment.status);
+    funds.push({
+      provider_id: view.provider.id,
+      open: unpaid || totals.rejected.count > 0,
+      status: payment.status,
+      expected: payment.expected,
+      received: payment.received,
+      missing: unpaid ? Math.max(0, payment.gap) : 0,
+      open_rejections: totals.rejected.count,
+    });
+  }
+  return { month, funds };
+}
+
+/** One month's balances for every fund of the organisation, a disabled one included (buildHmoMonthBalances). */
+export async function fetchHmoMonthBalances(client, { orgId, month, now = new Date() }) {
+  const range = monthRange(month);
+  if (!range) throw new Error('invalid_month');
+  const { data: providers, error } = await withOrgScope(client, 'hmo_providers', orgId)
+    .select('id, name, is_active, requires_authorization_reference');
+  if (error) throw error;
+  const [facts, payments, closures] = await Promise.all([
+    loadBillingFacts(client, orgId, { from: range.from, to: range.to }),
+    loadMonthPayments(client, orgId, null, range.from),
+    loadMonthClosures(client, orgId, null, range.from),
+  ]);
+  const { charges } = computeLiveCharges(facts, { now });
+  const closureByProvider = new Map(closures.map((row) => [text(row.hmo_provider_id), row]));
+  return buildHmoMonthBalances({ facts, charges, providers: providers || [], month, paymentsByProvider: groupByProvider(payments), closureByProvider });
 }
 
 /**
