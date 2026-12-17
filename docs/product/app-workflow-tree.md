@@ -272,11 +272,11 @@ Financials (no page title: the tabs, and beside them the page's month [הקוד�
     │   └── "פתוחים מחודשים קודמים" (bottom of the rail; loads on its own, with "נבדקו N מתוך M חודשים" and a placeholder per fund until its months are in): per fund the money missing, its open months and the oldest's age (red from 60 days) → click → popover of the fund's open months, oldest first (status · age · missing) → choosing one opens the fund in that month
     └── The chosen fund's month
         ├── Four steps: הכנה › הגשה › תשלום › סגור, the current one highlighted, each with what is left
-        ├── "הצעד הבא": one sentence and one button (סימון N כהוגשו / רישום תשלום / הצגת השורות שנדחו / הצגת השיעורים); [סגירת החודש עם הפרש] beside it when the month can close, [פתיחת החודש מחדש] when it is closed
+        ├── "הצעד הבא": one sentence and one button (סימון N כהוגשו / הצגת השורות שנדחו / הצגת השיעורים; when the payment is next, the sentence only, and the header's [רישום תשלום] turns primary); [סגירת החודש עם הפרש] beside it when the month can close, [פתיחת החודש מחדש] when it is closed
         ├── Filters: דורש טיפול (the default when anything needs it) / הוגש / הכול, with counts; [קיבוץ: ... ▾] orders the one list by תלמיד / תאריך / יום בשבוע
-        ├── [רישום תשלום] → payment dialog (amount, date, reference; preview of the month after it); [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
+        ├── [רישום תשלום] (header, always; primary when the payment is the next step) → payment dialog (amount, date, reference; preview of the month after it); [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
         ├── [סגירת החודש עם הפרש] → submitted, received, gap and a required reason (only when no rejected line is open; until then "סגירת החודש עם הפרש: אחרי טיפול ב-N השורות שנדחו" beside the button, disabled)
-        └── Line (one flat list, each row with its lesson date): date, student · service, instructor, authorization (#number · slot), amount, stage; under the lines, while filtered on דורש טיפול, where the submitted lines are
+        └── Line (one flat list, each row with its lesson date): date, student · service, identity number, instructor (wide screens only), authorization (#number · slot), amount, stage; a click on the identity number or the authorization number copies it (a check mark confirms), for typing the submission into the fund's website; under the lines, while filtered on דורש טיפול, where the submitted lines are
             ├── לא סומן → link to the lesson in the calendar
             ├── חריג → the reasons under the line · [פתיחת הכרטיס] → the student's page
             ├── הוגש · השתנה → what changed after the submission

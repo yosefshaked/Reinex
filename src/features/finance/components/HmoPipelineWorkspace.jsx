@@ -4,6 +4,7 @@ import { Loader2, MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button.jsx';
 import { Checkbox } from '@/components/ui/checkbox.jsx';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
+import CopyValue from '@/components/ui/CopyValue.jsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.jsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx';
 import { Label } from '@/components/ui/label.jsx';
@@ -15,7 +16,7 @@ import HmoPaymentDialog from '@/features/finance/components/HmoPaymentDialog.jsx
 import HmoRejectDialog from '@/features/finance/components/HmoRejectDialog.jsx';
 import {
   defaultFilter,
-  describeAuthorization,
+  describeAuthorizationSlot,
   describeCloseGapWait,
   describeLineNote,
   describeNextStep,
@@ -44,7 +45,7 @@ import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 
-const GRID = 'grid grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_5.5rem_5.5rem] items-center gap-2 md:grid-cols-[1.5rem_4rem_minmax(0,1fr)_8rem_8rem_6rem_7rem_2rem]';
+const GRID = 'grid grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_5.5rem_5.5rem] items-center gap-2 md:grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_6rem_6.5rem_5rem_5.5rem_2rem] 2xl:grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_6rem_7rem_6.5rem_5rem_5.5rem_2rem]';
 
 const ROW_TONES = {
   ok: '',
@@ -139,6 +140,20 @@ function CloseRejectionDialog({ open, onOpenChange, line, onConfirm }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The authorization cell: the reference copies on a click (without the "#"), then the slot. */
+function AuthorizationCell({ line }) {
+  const reference = line.authorization_reference || '';
+  const slot = describeAuthorizationSlot(line);
+  return (
+    <span className="hidden min-w-0 items-center gap-1 text-slate-600 md:flex">
+      {reference && <CopyValue value={reference}>{`#${reference}`}</CopyValue>}
+      {reference && slot && <span aria-hidden="true">·</span>}
+      {slot && <span className="shrink-0">{slot}</span>}
+      {!reference && !slot && '—'}
+    </span>
   );
 }
 
@@ -438,8 +453,15 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
               <h2 className="text-lg font-bold text-slate-900">{`${providerName} · ${formatMonthKey(monthKey)}`}</h2>
               {loading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
               <span className="flex-1" />
-              {canAct && nextStep?.action !== 'payment' && (
-                <Button type="button" variant="outline" size="sm" onClick={() => setPaymentOpen(true)} disabled={!month}>
+              {canAct && (
+                <Button
+                  type="button"
+                  variant={nextStep?.action === 'payment' ? 'default' : 'outline'}
+                  data-testid="hmo-record-payment"
+                  size="sm"
+                  onClick={() => setPaymentOpen(true)}
+                  disabled={!month}
+                >
                   רישום תשלום
                 </Button>
               )}
@@ -460,7 +482,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                 {canAct && month?.payment?.closure && (
                   <Button type="button" variant="outline" size="sm" onClick={() => setReopenOpen(true)}>פתיחת החודש מחדש</Button>
                 )}
-                {canAct && nextStep.action && (
+                {canAct && nextStep.action && nextStep.action !== 'payment' && (
                   <Button
                     type="button"
                     size="sm"
@@ -515,7 +537,8 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
               <span />
               <span>תאריך</span>
               <span>תלמיד · שירות</span>
-              <span className="hidden md:block">מדריך</span>
+              <span className="hidden md:block">ת.ז.</span>
+              <span className="hidden 2xl:block">מדריך</span>
               <span className="hidden md:block">אישור</span>
               <span>סכום</span>
               <span>מצב</span>
@@ -545,8 +568,11 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                     />
                     <span>{formatDayMonth(line.lesson_date)}</span>
                     <span className="truncate">{[line.client_name, line.service_name].filter(Boolean).join(' · ')}</span>
-                    <span className="hidden truncate md:block">{line.instructor_name || ''}</span>
-                    <span className="hidden text-slate-600 md:block">{describeAuthorization(line)}</span>
+                    <span className="hidden min-w-0 md:block">
+                      <CopyValue value={line.identity_number} />
+                    </span>
+                    <span className="hidden truncate 2xl:block">{line.instructor_name || ''}</span>
+                    <AuthorizationCell line={line} />
                     <span>{formatCurrency(line.claim_amount || 0)}</span>
                     <span className={`text-xs ${STAGE_TEXT[tone]}`}>
                       {line.stage === 'unmarked' ? (

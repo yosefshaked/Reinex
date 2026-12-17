@@ -455,6 +455,13 @@
           "description": "The line is ready to submit"
         },
         {
+          "id": "assert-line-identity",
+          "action": "assert",
+          "type": "visible",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}'] button[title='לחיצה מעתיקה']:has-text('999{{RUN_NUMERIC_ID}}')",
+          "description": "The line shows the student's identity number as a value that copies on a click"
+        },
+        {
           "id": "assert-next-step",
           "action": "assert",
           "type": "text",
@@ -499,10 +506,28 @@
           "description": "The fund waits for its payment"
         },
         {
+          "id": "assert-no-banner-payment",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[data-testid='hmo-next-step'] button:has-text('רישום תשלום')",
+          "description": "The banner does not repeat the payment button; the header one stands out instead"
+        },
+        {
+          "id": "settle-buttons",
+          "action": "sleep",
+          "ms": 500,
+          "description": "Let the header button finish its color change before the screenshot"
+        },
+        {
+          "id": "screenshot-waiting-payment",
+          "action": "screenshot",
+          "name": "hmo-pipeline-waiting-payment"
+        },
+        {
           "id": "open-payment",
           "action": "click",
-          "selector": "[data-testid='hmo-next-step'] button:has-text('רישום תשלום')",
-          "description": "Open the payment dialog"
+          "selector": "[data-testid='hmo-record-payment']",
+          "description": "Open the payment dialog from the header button, the main action while the month waits for its payment"
         },
         {
           "id": "fill-amount",

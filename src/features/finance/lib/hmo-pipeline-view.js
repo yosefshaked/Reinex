@@ -24,13 +24,18 @@ const STAGE_LABELS = {
   closed: 'נסגר ללא הגשה',
 };
 
+/** The slot part of the authorization cell: "3/12", "—" for a rejected or closed line with a reference, or "". */
+export function describeAuthorizationSlot(line) {
+  const slot = line?.slot && line?.authorized_lessons ? `${line.slot}/${line.authorized_lessons}` : '';
+  // A rejected or closed line has no slot: the authorization is shown with a dash in its place.
+  if (line?.authorization_reference && !slot && ['rejected', 'closed'].includes(line?.stage)) return '—';
+  return slot;
+}
+
 /** "#88231 · 3/12", "#88231" or "—". */
 export function describeAuthorization(line) {
   const reference = line?.authorization_reference ? `#${line.authorization_reference}` : '';
-  const slot = line?.slot && line?.authorized_lessons ? `${line.slot}/${line.authorized_lessons}` : '';
-  // A rejected or closed line has no slot: the authorization is shown with a dash in its place.
-  if (reference && !slot && ['rejected', 'closed'].includes(line?.stage)) return `${reference} · —`;
-  return [reference, slot].filter(Boolean).join(' · ') || '—';
+  return [reference, describeAuthorizationSlot(line)].filter(Boolean).join(' · ') || '—';
 }
 
 export function describeStage(line) {
