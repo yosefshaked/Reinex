@@ -57,6 +57,7 @@ Run the matching npm scripts (defined in `package.json`) before the task is done
 | `api/**/*.js`, general | `npm run lint:api` and `npm run lint:error-tracking:strict` |
 | `src/**/*.js`, `src/**/*.jsx` | `npm run lint` |
 | Finance, billing or payroll logic | `npm run test:finance-calendar`, plus the tests of the changed module |
+| Any `api/`, `src/`, `scripts/` or `database/` change | `npm run test:unit`; with a local Supabase stack, `npm run test:integration` when database behaviour changed (the "Tests" workflow runs both on every pull request) |
 | A plan or `docs/plans/index.csv` | `npm run lint:plans` |
 | `AGENTS.md`, `docs/project-rules/**`, `docs/product/**` or `docs/research/**` | `npm run lint:doc-links` (every relative link, resolved from its own file, must reach an existing file or folder) |
 | Before a deploy, or a full check | `npm run build` (its steps are the `build` script in `package.json`; it runs no tests and not `lint:upsert-conflicts`) |

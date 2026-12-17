@@ -99,6 +99,12 @@ export async function executePhases(client, orgId, orgName, env, {
 }
 
 /**
+ * The organizations columns the tombstone keeps (README Section 14.5). Every other column of the
+ * table must be written by the tombstone; execute-phases.test.js fails when a new column is neither.
+ */
+export const TOMBSTONE_PRESERVED_COLUMNS = Object.freeze(['id', 'created_by', 'created_at']);
+
+/**
  * Applies the tombstone UPDATE to the organizations row.
  * Wipes all sensitive columns; preserves id, created_by, created_at.
  * See README Section 14.5 for the exact column contract.

@@ -233,6 +233,8 @@ WHERE id = $1;
 | `created_by` | NOT NULL FK to `auth.users`. The user account may still exist independently. Kept to avoid orphaned FK violation. |
 | `created_at` | Historical timestamp — not personal data. |
 
+The preserved list is `TOMBSTONE_PRESERVED_COLUMNS` in [`api/org-purge/execute-phases.js`](../../api/org-purge/execute-phases.js). `execute-phases.test.js` fails when an `organizations` column in `database/setup-sql.js` is neither written by the tombstone nor in that list, so a new column must be classified here. [`tests/integration/org-purge.test.js`](../../tests/integration/org-purge.test.js) runs the purge on a real database in the "Tests" workflow: no row of the purged org left in any manifest table, no phase error, the tombstone applied, and another org untouched.
+
 **Self-identifying archive requirement:** The `original_org_name` (captured before the tombstone write) must be stamped into:
 1. The root of the JSON export/backup payload as `"org_name": "<original name>"`.
 2. The backup file name: `org-purge-<slug>-<ISO8601-date>.json`.

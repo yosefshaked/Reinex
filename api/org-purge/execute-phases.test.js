@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { SETUP_SQL_SCRIPT } from '../../database/setup-sql.js';
 import { test } from 'node:test';
 
-import { executePhases } from './execute-phases.js';
+import { executePhases, TOMBSTONE_PRESERVED_COLUMNS } from './execute-phases.js';
 import { DELETABLE_ENTRIES } from './purge-manifest.js';
 import { deleteOrgManagedFiles } from './storage-handler.js';
 
@@ -115,7 +115,7 @@ function organizationsColumns() {
   return columns;
 }
 
-test('the tombstone writes only columns the organizations table has, and marks the purge time', async () => {
+test('the tombstone wipes every organizations column except the preserved ones, and marks the purge time', async () => {
   const log = [];
   const before = Date.now();
   await executePhases(fakeClient(log), ORG, 'חווה', {}, {
@@ -123,8 +123,16 @@ test('the tombstone writes only columns the organizations table has, and marks t
   });
   const tombstone = log.updates.find((update) => update.table === 'organizations').values;
   const columns = organizationsColumns();
-  for (const key of Object.keys(tombstone)) {
-    assert.ok(columns.has(key), `organizations has no column ${key}`);
+  const written = Object.keys(tombstone);
+  for (const key of written) {
+    assert.ok(columns.has(key), `the tombstone writes ${key}, which organizations does not have`);
+    assert.ok(!TOMBSTONE_PRESERVED_COLUMNS.includes(key), `the tombstone writes the preserved column ${key}`);
+  }
+  for (const column of columns) {
+    assert.ok(
+      written.includes(column) || TOMBSTONE_PRESERVED_COLUMNS.includes(column),
+      `organizations.${column} is neither wiped by the tombstone nor in TOMBSTONE_PRESERVED_COLUMNS`,
+    );
   }
   assert.equal(tombstone.slug, `purged-${ORG}`);
   assert.ok(new Date(tombstone.purged_at).getTime() >= before);

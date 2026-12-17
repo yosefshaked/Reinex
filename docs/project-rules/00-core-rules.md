@@ -100,9 +100,10 @@ Missing step 2 causes PostgreSQL error `42P10` at runtime — silent in code rev
 - On Windows, `tests\automatic-tester\setup.bat --all` prepares local Supabase, private S3 backup storage, a loopback Brevo-compatible endpoint backed by Mailpit, and the Functions host, then runs every scenario in a visible browser. It reports warnings and returns a failure exit code when a workflow fails. Use a dedicated local QA database: scenarios modify its fixtures and settings.
 - The form-sending scenario checks delivery to the local Mailpit inbox at `http://127.0.0.1:54324`. QA uses the application's ordinary Brevo HTTP client and a local test key. The scenario verifies the recipient, subject and access link in both message formats.
 - Find the tests for a module with `git grep -l "<module or function name>" -- "*.test.js" tests/automatic-tester/scripts`.
-- `npm run test:finance-calendar` runs a fixed list of files (finance and others); `npm run verify:beta` runs it too. Neither `npm run build` nor CI runs it.
-- CI runs `tests/validate-plans-index.test.js` ("Plan registry" workflow) and `tests/check-doc-links.test.js` ("Doc links" workflow) directly.
-- Every other test file has no entry point: run it with `node --test <file>` when you change the code it covers. Not being in an npm list does not mean a test is obsolete.
+- `npm run test:unit` runs every tracked `*.test.js` outside `tests/integration/` ([`../../scripts/run-tests.js`](../../scripts/run-tests.js)); a new test file joins it by itself. `npm run test:integration` runs the integration tests that need only a local Supabase stack (`INTEGRATION_FILES` in the same script; add a new database-only integration test there). The "Tests" workflow runs both on every pull request and push to `staging` and `main`: the integration job starts a local Supabase stack, builds it from `database/setup-sql.js` and runs the list. A failure fails the check. **Why:** a code path that only a real database rejects (a dropped column, a foreign key order) passed every mocked test until the org purge's tombstone was found broken (2026-12-17).
+- The unit job runs on Node 20 in UTC (GitHub runners). A test that depends on the machine's time zone fails there; read days and times through `local-time.js` in the org's zone.
+- `npm run test:finance-calendar` runs a fixed finance-focused subset; `npm run verify:beta` runs it too.
+- Not in `INTEGRATION_FILES`: `e2e-smoke` and `isolation-stress-test` need a running Functions host; run them by hand. `rls-isolation` has an outdated seed.
 - Which tests a change needs is the "Tests for every behaviour change" rule in [`../../AGENTS.md`](../../AGENTS.md).
 
 ## Where repository code lives

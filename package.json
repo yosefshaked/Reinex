@@ -37,6 +37,8 @@
     "test:client-status-integration": "node --test tests/integration/client-status.test.js",
     "test:dated-billing-integration": "node --test tests/integration/dated-billing.test.js",
     "test:validator": "node scripts/test-validator.js",
+    "test:unit": "node scripts/run-tests.js unit",
+    "test:integration": "node scripts/run-tests.js integration",
     "preview": "vite preview",
     "test:money-history-integration": "node --test tests/integration/money-change-history.test.js",
     "test:charge-waiver-integration": "node --test tests/integration/charge-waiver.test.js",
