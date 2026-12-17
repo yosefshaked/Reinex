@@ -5,7 +5,12 @@ import {
   buildFormAccessWhatsAppMessage,
   buildWaitingListInviteWhatsAppMessage,
 } from '../src/lib/whatsapp-message-templates.js';
-import { buildInstructorDayMessage } from '../src/features/calendar/utils/instructor-whatsapp.js';
+import {
+  buildInstructorDayMessage,
+  buildInstructorWeekMessage,
+  getInstructorDayLessons,
+  getInstructorWeekLessons,
+} from '../src/features/calendar/utils/instructor-whatsapp.js';
 
 function lesson(id, datetimeStart, durationMinutes, serviceName, studentName) {
   return {
@@ -76,4 +81,23 @@ test('instructor day WhatsApp message groups consecutive lessons by service and 
   assert.match(message, /המשתתפים שלך ל-/);
   assert.doesNotMatch(message, /הלקוחות שלך/);
   assert.match(message, /רכיבת סוסים טיפולית:\n14:30-15:00 - ישראל\n15:00-15:30 - תהל\n\n15:30-16:00 - הפסקה\n\nרכיבת סוסים טיפולית:\n16:00-16:30 - יעל\n\nסדנת עמית:\n16:30-19:00 - אלי/);
+});
+
+test('instructor WhatsApp messages read the day and the time in the organisation zone, whatever the browser zone', () => {
+  // 22:30 UTC on Tuesday 26.5 is 01:30 on Wednesday 27.5 in Israel.
+  const late = { ...lesson('late', '2026-05-26T22:30:00.000Z', 30, 'רכיבה', 'נועה'), instructor_employee_id: 'i-1', status: 'scheduled' };
+  const tuesday = { ...lesson('tue', '2026-05-26T10:00:00.000Z', 30, 'רכיבה', 'דן'), instructor_employee_id: 'i-1', status: 'scheduled' };
+  // 21:30 UTC on Saturday 30.5 is 00:30 on Sunday 31.5: the next week.
+  const nextWeek = { ...lesson('sun', '2026-05-30T21:30:00.000Z', 30, 'רכיבה', 'גל'), instructor_employee_id: 'i-1', status: 'scheduled' };
+  const all = [late, tuesday, nextWeek];
+
+  assert.deepEqual(getInstructorDayLessons(all, 'i-1', '2026-05-27').map((item) => item.id), ['late']);
+  assert.deepEqual(getInstructorDayLessons(all, 'i-1', '2026-05-26').map((item) => item.id), ['tue']);
+  assert.deepEqual(getInstructorWeekLessons(all, 'i-1', '2026-05-27').map((item) => item.id), ['tue', 'late']);
+
+  const day = buildInstructorDayMessage({ instructorName: 'עומר', dateString: '2026-05-27', lessons: [late] });
+  assert.match(day, /01:30-02:00 - נועה/);
+
+  const week = buildInstructorWeekMessage({ instructorName: 'עומר', dateString: '2026-05-27', lessons: [tuesday, late] });
+  assert.match(week, /13:00-13:30 - דן[\s\S]*יום ד׳, 27\.5[\s\S]*01:30-02:00 - נועה/);
 });
