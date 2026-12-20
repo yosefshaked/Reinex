@@ -33,7 +33,7 @@
       "name": "Login as Admin",
       "steps": [
         { "id": "do-login", "description": "Sign in with admin credentials", "action": "login", "role": "admin" },
-        { "id": "assert-dashboard", "description": "Verify we are on the dashboard", "action": "assert", "type": "url", "pattern": "#/dashboard" }
+        { "id": "assert-calendar", "description": "Verify we are on the calendar", "action": "assert", "type": "url", "pattern": "#/calendar" }
       ]
     },
     {

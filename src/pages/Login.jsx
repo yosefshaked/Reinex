@@ -21,8 +21,8 @@ export default function Login() {
   const [loginError, setLoginError] = useState(null);
   const location = useLocation();
 
-  // If already authenticated, send users to the dashboard instead of the landing page
-  const redirectPath = location.state?.from?.pathname || '/dashboard';
+  // If already authenticated, send users to the calendar (the home page) instead of the landing page
+  const redirectPath = location.state?.from?.pathname || '/calendar';
   const redirectMessage = location.state?.message || null;
 
   useEffect(() => {

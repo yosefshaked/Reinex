@@ -9,7 +9,6 @@
     "dependencies": {
       "routes": [
         "/employees",
-        "/dashboard",
         "/calendar",
         "/students-list"
       ],
@@ -79,17 +78,17 @@
           "role": "instructor"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Confirm instructor lands on the dashboard",
+          "id": "assert-calendar",
+          "description": "Confirm the instructor lands on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
-          "id": "screenshot-instructor-dashboard",
-          "description": "Capture the instructor's dashboard",
+          "id": "screenshot-instructor-calendar",
+          "description": "Capture the instructor's calendar",
           "action": "screenshot",
-          "name": "02-instructor-dashboard"
+          "name": "02-instructor-calendar"
         }
       ]
     },

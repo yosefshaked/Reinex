@@ -24,7 +24,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 ## Shared helpers to reuse
 - `respond`, `readEnv`, `ensureMembership`, `resolveOrgId`, `createSingleClient`, `withOrgScope` in [`../../api/_shared/org-bff.js`](../../api/_shared/org-bff.js)
 - `resolveBearerAuthorization` in [`../../api/_shared/http.js`](../../api/_shared/http.js)
-- `createDashboardTask` (idempotent), `listDashboardTasks`, `resolveDashboardTask` in [`../../api/_shared/dashboard-tasks.js`](../../api/_shared/dashboard-tasks.js)
 
 ## Known patterns / do not reinvent
 - All tenant data is in the shared Supabase project; tenant schema is `public`.
@@ -40,9 +39,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - Azure Functions must return through `respond(context, ...)` (5xx rules in [`30-backend-shared-helpers.md`](30-backend-shared-helpers.md)), must read auth with `resolveBearerAuthorization(req)`, and must use `supabase.auth.getUser(token)`, which returns `{ data, error }`; the user is `result.data.user`.
 - A new Azure Function needs a `function.json` next to its `index.js`; without it the host does not load the endpoint.
 - Services use `is_active` for enable/disable; do not introduce delete-driven disablement.
-- Use `createDashboardTask` (from `dashboard-tasks.js`) to push inbox tasks for domain operations that require user follow-up; it is idempotent — duplicate open tasks for the same `taskType` + `resourceType` + `resourceId` are suppressed automatically.
-- Dashboard task helpers are single-DB org-scoped primitives: always pass `orgId` to `createDashboardTask`, `listDashboardTasks`, and `resolveDashboardTask`. Do not call them without org scope.
-- Dashboard inbox UI should summarize open tasks by task kind/count rather than rendering long flat lists one row per task when volumes grow. Task rows remain the source data, but the default dashboard presentation should aggregate them.
 
 ## Dates and time zones
 Reinex serves Israeli organisations; stored instants stay UTC for data integrity, and every "which local day / month / time is this" decision is made in the organisation's time zone by one module.

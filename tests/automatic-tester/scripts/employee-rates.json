@@ -44,10 +44,10 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
+          "id": "assert-calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },

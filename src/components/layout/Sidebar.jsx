@@ -10,7 +10,6 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { normalizeMembershipRole, isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import {
-  LayoutDashboard,
   Calendar,
   Users,
   UserRound,
@@ -30,7 +29,6 @@ import {
 } from 'lucide-react';
 
 const NAV_ITEMS = [
-  { key: 'dashboard', label: 'דשבורד', to: '/dashboard', icon: LayoutDashboard, end: true },
   { key: 'calendar', label: 'יומן', to: '/calendar', icon: Calendar },
   { key: 'students', label: 'תלמידים', to: '/students-list', icon: Users },
   { key: 'one-time-customers', label: 'לקוחות חד-פעמיים', to: '/one-time-customers', icon: UserRound },

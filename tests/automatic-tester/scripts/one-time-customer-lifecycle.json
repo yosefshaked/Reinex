@@ -43,11 +43,11 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Verify we landed on the dashboard",
+          "id": "assert-calendar",
+          "description": "Verify we landed on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },

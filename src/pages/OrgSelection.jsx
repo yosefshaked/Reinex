@@ -211,8 +211,8 @@ export default function OrgSelection() {
   const handleSelect = async (orgId) => {
     try {
       await selectOrg(orgId);
-      // Always go to dashboard; AuthGuard will redirect to Settings if needed
-      navigate('/dashboard', { replace: true });
+      // Always go to the calendar, the home page; AuthGuard will redirect to Settings if needed
+      navigate('/calendar', { replace: true });
     } catch (error) {
       console.error('Failed to select organization', error);
       toast.error('בחירת הארגון נכשלה. נסה שוב.');
@@ -236,7 +236,7 @@ export default function OrgSelection() {
 
   const handleCreate = async ({ name }) => {
     await createOrganization({ name });
-    navigate('/dashboard', { replace: true });
+    navigate('/calendar', { replace: true });
   };
 
   const handleLogout = async () => {

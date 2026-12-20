@@ -43,10 +43,10 @@ Intended as the skeleton for the user guide page post-shadow deployment.
 ├── Google SSO (if configured)
 └── On success →
     ├── First-time user → /account-setup → org selection
-    └── Returning user → /dashboard
+    └── Returning user → /calendar (the home page)
 
 /accept-invite
-└── Accept org invitation → complete registration → /dashboard
+└── Accept org invitation → complete registration → /calendar
 
 /complete-registration
 └── Set name + password after invite
@@ -75,7 +75,6 @@ Top Bar
 
 ```
 Sidebar
-├── לוח בקרה (Dashboard) → /dashboard
 ├── לוח שנה (Calendar) → /calendar
 ├── תלמידים (Students) → /students-list
 ├── רשימת המתנה (Waiting List) → /waiting-list
@@ -90,19 +89,9 @@ Sidebar
 
 ---
 
-## 1. Dashboard `/dashboard`
+## 1. Home: the calendar
 
-```
-Dashboard
-├── Welcome greeting (user name + time of day)
-├── Action Tasks panel [admin/office only]
-│   ├── Grouped by task type and priority
-│   └── Click task → navigates to relevant page/action
-├── Waiting List Matches panel [admin/office only]
-│   ├── Capacity matches (join existing group)
-│   └── Clear-space matches (new slot needed)
-└── Billing Overview panel [admin/office only]
-```
+There is no dashboard (owner decision 2026-12-20): after login, and after choosing an org or accepting an invitation, everyone lands on the calendar (section 2). The waiting-list matches are in the template manager ("הצג ממתינים (N)"); reminders will come as notifications later.
 
 ---
 

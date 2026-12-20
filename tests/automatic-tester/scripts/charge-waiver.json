@@ -8,7 +8,7 @@
     "author": "claude-ai",
     "dependencies": {
       "routes": [
-        "/dashboard"
+        "/calendar"
       ],
       "api_endpoints": [
         "GET /api/services",
@@ -44,11 +44,11 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Confirm landing on dashboard",
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },

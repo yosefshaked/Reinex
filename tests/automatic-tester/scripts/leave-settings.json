@@ -37,10 +37,10 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
+          "id": "assert-calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -538,12 +538,12 @@
         {
           "id": "reload",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "back-to-settings",
@@ -829,12 +829,12 @@
           "id": "leave-page",
           "description": "Leave the employees page first so it reads the new version from the server",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees",
@@ -1019,12 +1019,12 @@
         {
           "id": "reload",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "back-to-settings",
@@ -1255,12 +1255,12 @@
         {
           "id": "leave-page",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees-again",

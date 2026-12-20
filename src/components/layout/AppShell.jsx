@@ -229,8 +229,7 @@ export default function AppShell({ children }) {
   }, [])
 
   const content = children ?? <Outlet />
-  const pageLayoutMode = React.isValidElement(content) ? content.props?.["data-page-layout"] : null
-  const useCustomLayout = pageLayoutMode === "dashboard" || isCalendarPage
+  const useCustomLayout = isCalendarPage
 
   return (
     <ImpersonationProvider>

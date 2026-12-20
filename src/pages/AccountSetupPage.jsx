@@ -6,7 +6,7 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import AccountProfileForm from '@/features/account/components/AccountProfileForm.jsx';
 
 function resolveFallbackPath(activeOrgId) {
-  return activeOrgId ? '/dashboard' : '/select-org';
+  return activeOrgId ? '/calendar' : '/select-org';
 }
 
 export default function AccountSetupPage() {

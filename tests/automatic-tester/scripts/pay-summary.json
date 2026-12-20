@@ -45,10 +45,10 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
+          "id": "assert-calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -694,12 +694,12 @@
           "id": "leave-page",
           "description": "Leave the employees page so the summary is read again",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees-after",
@@ -834,12 +834,12 @@
           "id": "leave-page",
           "description": "Leave the employees page so the month is read again",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees",
@@ -1013,12 +1013,12 @@
           "id": "leave-page",
           "description": "Leave the page so the month is read again",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees",

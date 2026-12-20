@@ -2,7 +2,6 @@ import React, { useMemo } from 'react';
 import { NavLink } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import {
-  LayoutDashboard,
   Calendar,
   Users,
   UserRound,
@@ -27,7 +26,6 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { normalizeMembershipRole, isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
 
 const PRIMARY_ITEMS = [
-  { key: 'dashboard', label: 'דשבורד', to: '/dashboard', icon: LayoutDashboard, end: true },
   { key: 'calendar', label: 'יומן', to: '/calendar', icon: Calendar },
   { key: 'students', label: 'תלמידים', to: '/students-list', icon: Users },
 ];

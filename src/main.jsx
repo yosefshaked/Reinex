@@ -5,7 +5,6 @@ import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import './index.css';
 import { installNumberInputWheelGuard } from './lib/number-input-wheel-guard.js';
 import AppShell from './components/layout/AppShell.jsx';
-import DashboardPage from './pages/DashboardPage.jsx';
 import CalendarPage from './features/calendar/pages/CalendarPage.jsx';
 import TemplateManagerPage from './features/calendar/pages/TemplateManagerPage.jsx';
 import EmployeesPage from './pages/EmployeesPage.jsx';
@@ -101,8 +100,6 @@ function App({ config = null }) {
                   <Route path="/system-admin/*" element={<AdminApp />} />
                   <Route element={<AppShell />}>
                     {/* הגדרת כל העמודים */}
-                    <Route path="/dashboard" element={<DashboardPage />} />
-                    <Route path="/Dashboard" element={<Navigate to="/dashboard" replace />} />
                     <Route path="/calendar" element={<CalendarPage />} />
                     <Route path="/calendar/templates" element={<TemplateManagerPage />} />
                     <Route path="/employees" element={<EmployeesPage />} />

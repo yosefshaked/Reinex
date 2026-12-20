@@ -113,7 +113,7 @@ This is the starting list. Each item is checked against every reader before it i
 - ~~`grace_cancellation_requests`~~, replaced by the waiver fact: dropped in S5 (migration 0012), with the old backup conversions;
 - `hmo_invoice_batches` and `hmo_invoice_batch_items`;
 - `claim_batches` (see #43 and #44);
-- `dashboard_tasks` of type `hmo_claim_submission`;
+- the `dashboard_tasks` table: nothing has created a task since the claim batches went, and the dashboard with its endpoint was removed on 2026-12-20 (owner decision: the calendar is the home page);
 - `resyncBillingPolicyParticipants` and its endpoint action;
 - `client_profiles.is_active`;
 - the lesson locks (`participant_locks`, `instance_locks`, their triggers) and the correction flow (`calendar_instance_corrections`, `api/calendar-corrections`, `LockedCorrectionPanel`) (owner decision 2026-12-16, "Open questions").

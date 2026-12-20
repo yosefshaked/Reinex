@@ -39,10 +39,10 @@ export const adminTourSteps = [
     },
   },
   {
-    element: selectVisible('[data-tour="dashboard"]'),
+    element: selectVisible('[data-tour="calendar"]'),
     popover: {
-      title: 'מסך ראשי',
-      description: 'מסך הבית שלכם - מכאן תוכלו לראות את הסטטוס הכללי ולעבור דרך התפריט הימני לכל המסכים המרכזיים.',
+      title: 'היומן',
+      description: 'היומן הוא מסך הבית - מכאן רואים את השיעורים, ודרך התפריט הימני עוברים לכל המסכים המרכזיים.',
       side: 'top',
       align: 'center',
     },
@@ -96,10 +96,10 @@ export const memberTourSteps = [
     },
   },
   {
-    element: selectVisible('[data-tour="dashboard"]'),
+    element: selectVisible('[data-tour="calendar"]'),
     popover: {
-      title: 'מסך ראשי',
-      description: 'מסך הבית שלכם - מכאן תוכלו לראות את הסטטוס הכללי ולעבור דרך התפריט הימני למסכים המרכזיים.',
+      title: 'היומן',
+      description: 'היומן הוא מסך הבית - מכאן רואים את השיעורים שלכם, ודרך התפריט הימני עוברים למסכים המרכזיים.',
       side: 'top',
       align: 'center',
     },

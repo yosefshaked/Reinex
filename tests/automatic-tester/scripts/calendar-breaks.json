@@ -42,16 +42,16 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Confirm landing on dashboard",
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "screenshot",
           "action": "screenshot",
-          "name": "01-dashboard"
+          "name": "01-calendar"
         }
       ]
     },
