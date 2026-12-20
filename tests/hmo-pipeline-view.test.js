@@ -75,6 +75,21 @@ test('stages, tones and notes', () => {
   assert.equal(describeLineNote(line('d', { stage: 'unmarked' })), '');
 });
 
+test('an anomaly says when and by whom it changed, in the organisation\'s days (S7e)', () => {
+  const submission = { id: 's', submitted_at: '2027-02-01T22:30:00Z' };
+  const absent = line('c', {
+    stage: 'submitted', submission,
+    anomaly: { reason: 'status_changed', participant_status: 'no_show', changed_at: '2027-02-05T10:00:00Z', changed_by_name: 'מיכל' },
+  });
+  assert.equal(describeLineNote(absent), 'הוגש ב-02.02, ואחר כך סומן "היעדרות" (05.02, מיכל). יש לעדכן את הקופה.', '22:30 UTC is the next day in Israel');
+  const moved = line('m', {
+    stage: 'submitted', submission, anomaly: { reason: 'lesson_changed', changed_at: '2027-02-06T10:00:00Z', changed_by_name: null },
+  });
+  assert.equal(describeLineNote(moved), 'הוגש ב-02.02, ואחר כך השיעור הועבר (06.02). יש לבדוק מול הקופה את התאריך שהוגש.');
+  const uncovered = line('u', { stage: 'submitted', submission, anomaly: { reason: 'coverage_changed', changed_at: null } });
+  assert.equal(describeLineNote(uncovered), 'הוגש ב-02.02, ומאז השיעור כבר לא מכוסה באישור. יש לבדוק מול הקופה.');
+});
+
 test('the lines in one list, ordered by student, date or weekday', () => {
   const lines = [
     line('a'),

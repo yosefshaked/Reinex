@@ -8,7 +8,8 @@
  *   - `unmarked`: a past lesson nobody marked; it is never submitted until it is marked attended;
  *   - `exception`: marked attended but the fund cannot be billed, with its reasons;
  *   - `ready`: covered by a valid authorization, nothing missing;
- *   - `submitted`: marked as submitted; `anomaly` says the lesson changed after its submission;
+ *   - `submitted`: marked as submitted; `anomaly` says the lesson changed after its submission, and
+ *     when and by whom, from the money change history (stage 7 S7e);
  *   - `rejected`: the fund rejected it and it is still open (owner decisions 2026-12-16): it leaves
  *     the expected amount and frees its slot; it is submitted again or closed;
  *   - `closed`: a rejected line closed without a new submission (it stays not paid).
@@ -68,12 +69,81 @@ function exceptionReasons({ charge, authorization, providerAuthorizations, clien
   return reasons;
 }
 
-/** What changed in a submitted line since its submission; null when nothing did. */
-function anomalyOf({ charge, submission }) {
-  if (charge.status !== ATTENDED) return { reason: 'status_changed', participant_status: charge.status };
-  if (charge.coverage_status !== 'covered') return { reason: 'coverage_changed', coverage_status: charge.coverage_status };
-  if (text(charge.hmo_authorization_id) !== text(submission.hmo_authorization_id)) return { reason: 'authorization_changed' };
-  return null;
+const timeOf = (value) => {
+  const parsed = Date.parse(text(value));
+  return Number.isNaN(parsed) ? null : parsed;
+};
+
+/** The history rows after a moment, oldest first. */
+function rowsAfter(rows, since) {
+  const from = timeOf(since);
+  if (from === null) return [];
+  return (rows || [])
+    .filter((row) => (timeOf(row.changed_at) ?? -Infinity) > from)
+    .sort((left, right) => timeOf(left.changed_at) - timeOf(right.changed_at));
+}
+
+const changed = (row, field) => (row.changed_fields || []).includes(field);
+
+/**
+ * Whether the participant was moved to another lesson or student after the submission: the value
+ * before the first such change is what was submitted, and it differs from today's. A move and a
+ * move back is no change.
+ */
+function movedAfterSubmission(participantRows, charge) {
+  for (const field of ['lesson_instance_id', 'student_id']) {
+    const first = participantRows.find((row) => changed(row, field));
+    const current = field === 'lesson_instance_id' ? charge.lesson_instance_id : charge.student_id;
+    if (first && text(first.old_values?.[field]) !== text(current)) return true;
+  }
+  return false;
+}
+
+/**
+ * What changed in a submitted line since its submission; null when nothing did. The live facts say
+ * what is different today; the money change history (`history`, the rows of the participant and of
+ * the submitted authorization) adds a move to another lesson or student, which the facts cannot
+ * see, and the latest change behind the anomaly: `changed_at` and `changed_by` (null when the
+ * history has no such row, for example a change from before the history existed).
+ */
+function anomalyOf({ charge, submission, history }) {
+  const participantRows = rowsAfter(history.participant.get(text(charge.lesson_participant_id)), submission.submitted_at);
+  let anomaly = null;
+  let causes = [];
+  if (charge.status !== ATTENDED) {
+    anomaly = { reason: 'status_changed', participant_status: charge.status };
+    causes = participantRows.filter((row) => changed(row, 'participant_status'));
+  } else if (movedAfterSubmission(participantRows, charge)) {
+    anomaly = { reason: 'lesson_changed' };
+    causes = participantRows.filter((row) => changed(row, 'lesson_instance_id') || changed(row, 'student_id'));
+  } else if (charge.coverage_status !== 'covered' || text(charge.hmo_authorization_id) !== text(submission.hmo_authorization_id)) {
+    anomaly = charge.coverage_status !== 'covered'
+      ? { reason: 'coverage_changed', coverage_status: charge.coverage_status }
+      : { reason: 'authorization_changed' };
+    causes = [
+      ...participantRows,
+      ...rowsAfter(history.authorization.get(text(submission.hmo_authorization_id)), submission.submitted_at),
+    ].sort((left, right) => timeOf(left.changed_at) - timeOf(right.changed_at));
+  }
+  if (!anomaly) return null;
+  const latest = causes[causes.length - 1] || null;
+  return { ...anomaly, changed_at: latest?.changed_at || null, changed_by: latest?.changed_by || null };
+}
+
+/** The money change history rows by participant and by authorization. */
+function indexHistory(rows = []) {
+  const participant = new Map();
+  const authorization = new Map();
+  const push = (map, key, row) => {
+    if (!key) return;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(row);
+  };
+  for (const row of rows) {
+    if (row.source_table === 'lesson_participants') push(participant, text(row.lesson_participant_id || row.source_id), row);
+    else if (row.source_table === 'hmo_authorizations') push(authorization, text(row.hmo_authorization_id || row.source_id), row);
+  }
+  return { participant, authorization };
 }
 
 /**
@@ -112,10 +182,12 @@ function resubmitDecision({ charge, providerAuthorizations, client, provider, ac
  * The month of one fund. `facts` and `charges` are the organisation's for the month
  * (loadBillingFacts with from/to, computeLiveCharges); `provider` is the fund's row; `payments` are
  * its received payments for the month (`{ amount }`, reversals already removed); `closure` is the
- * month's active closure with a gap, if any.
+ * month's active closure with a gap, if any. `history` is the money change history of the submitted
+ * lines (loadSubmissionHistory); without it an anomaly still shows, without when and by whom.
  */
-export function buildHmoMonth({ facts, charges, provider, month, payments = [], closure = null }) {
+export function buildHmoMonth({ facts, charges, provider, month, payments = [], closure = null, history = [] }) {
   const providerId = text(provider?.id);
+  const historyIndex = indexHistory(history);
   const authorizations = facts?.authorizations || [];
   const authorizationById = new Map(authorizations.map((row) => [text(row.id), row]));
   const providerAuthorizationsOf = (studentId, serviceId) => authorizations.filter((row) => (
@@ -163,7 +235,7 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
     let resubmitAuthorization = null;
     if (submission) {
       stage = 'submitted';
-      anomaly = anomalyOf({ charge, submission });
+      anomaly = anomalyOf({ charge, submission, history: historyIndex });
     } else if (rejection) {
       stage = text(rejection.resolution) === 'closed' ? 'closed' : 'rejected';
       if (stage === 'rejected') {
@@ -372,6 +444,34 @@ async function loadMonthClosures(client, orgId, providerId, serviceMonth) {
 }
 
 /** The month view of one fund, or null when the fund is not in the organisation. */
+/**
+ * The money change history of a fund's submitted lines since their submission: the rows of each
+ * submitted participant and of each submitted authorization, from the earliest submission on.
+ */
+export async function loadSubmissionHistory(client, orgId, { submissions = [], authorizations = [], providerId }) {
+  const providerAuthorizationIds = new Set((authorizations || [])
+    .filter((row) => text(row.provider_id) === text(providerId))
+    .map((row) => text(row.id)));
+  const active = (submissions || []).filter((row) => !row.rejected_at && providerAuthorizationIds.has(text(row.hmo_authorization_id)));
+  if (active.length === 0) return [];
+  const since = active.map((row) => text(row.submitted_at)).filter(Boolean).sort()[0];
+  if (!since) return [];
+  const columns = 'source_table, source_id, lesson_participant_id, hmo_authorization_id, changed_fields, old_values, new_values, changed_by, changed_at';
+  const query = (sourceTable) => () => withOrgScope(client, 'money_change_history', orgId)
+    .select(columns)
+    .eq('source_table', sourceTable)
+    .gte('changed_at', since);
+  const participantIds = [...new Set(active.map((row) => text(row.lesson_participant_id)))];
+  const authorizationIds = [...new Set(active.map((row) => text(row.hmo_authorization_id)))];
+  const [participants, authorizationRows] = await Promise.all([
+    selectInChunks(query('lesson_participants'), 'lesson_participant_id', participantIds),
+    selectInChunks(query('hmo_authorizations'), 'hmo_authorization_id', authorizationIds),
+  ]);
+  if (participants.error) throw participants.error;
+  if (authorizationRows.error) throw authorizationRows.error;
+  return [...(participants.data || []), ...(authorizationRows.data || [])];
+}
+
 export async function fetchHmoMonth(client, { orgId, providerId, month, now = new Date() }) {
   const range = monthRange(month);
   if (!range) throw new Error('invalid_month');
@@ -382,31 +482,39 @@ export async function fetchHmoMonth(client, { orgId, providerId, month, now = ne
     loadMonthPayments(client, orgId, provider.id, range.from),
     loadMonthClosures(client, orgId, provider.id, range.from),
   ]);
+  const history = await loadSubmissionHistory(client, orgId, {
+    submissions: facts.submissions, authorizations: facts.authorizations, providerId: provider.id,
+  });
   const { charges } = computeLiveCharges(facts, { now });
-  const view = buildHmoMonth({ facts, charges, provider, month, payments, closure: closures[0] || null });
-  return { ...view, lines: await withRejectionActorNames(client, view.lines), payments };
+  const view = buildHmoMonth({ facts, charges, provider, month, payments, closure: closures[0] || null, history });
+  return { ...view, lines: await withActorNames(client, view.lines), payments };
 }
 
 /**
- * Adds who rejected a line and who closed it (`rejected_by_name`, `resolved_by_name`) from their
- * profiles. The user ids come from the organisation's own submissions.
+ * Adds the names of the people behind a line from their profiles: who rejected it and who closed
+ * it (`rejected_by_name`, `resolved_by_name`), and who made the change behind an anomaly
+ * (`changed_by_name`). The user ids come from the organisation's own submissions and history.
  */
-async function withRejectionActorNames(client, lines) {
-  const ids = [...new Set(lines.flatMap((line) => [line.rejection?.rejected_by, line.rejection?.resolved_by]).filter(Boolean))];
+async function withActorNames(client, lines) {
+  const ids = [...new Set(lines.flatMap((line) => [
+    line.rejection?.rejected_by, line.rejection?.resolved_by, line.anomaly?.changed_by,
+  ]).filter(Boolean))];
   if (ids.length === 0) return lines;
   const { data, error } = await selectInChunks(() => client.from('profiles').select('id, first_name, last_name'), 'id', ids);
   if (error) throw error;
   const names = new Map((data || []).map((row) => [text(row.id), buildAccountDisplayName({ profile: row })]));
-  return lines.map((line) => (line.rejection
-    ? {
-      ...line,
-      rejection: {
-        ...line.rejection,
-        rejected_by_name: names.get(text(line.rejection.rejected_by)) || null,
-        resolved_by_name: names.get(text(line.rejection.resolved_by)) || null,
-      },
+  const nameOf = (id) => names.get(text(id)) || null;
+  return lines.map((line) => {
+    let next = line;
+    if (line.rejection) {
+      next = {
+        ...next,
+        rejection: { ...line.rejection, rejected_by_name: nameOf(line.rejection.rejected_by), resolved_by_name: nameOf(line.rejection.resolved_by) },
+      };
     }
-    : line));
+    if (line.anomaly) next = { ...next, anomaly: { ...line.anomaly, changed_by_name: nameOf(line.anomaly.changed_by) } };
+    return next;
+  });
 }
 
 const WAITING_ORDER = { true: 1, false: 0 };

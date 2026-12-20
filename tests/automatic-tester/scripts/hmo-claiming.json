@@ -1176,6 +1176,84 @@
           "description": "The line is submitted again"
         }
       ]
+    },
+    {
+      "id": "ui-anomaly-after-submission",
+      "name": "UI – A submitted line marked absent afterwards says when it changed (stage 7 S7e)",
+      "description": "The current month's line was submitted again. Marking it a no-show through the real attendance endpoint writes the money change history; the line becomes \"הוגש · השתנה\" and its note gives the day of the change, read from the history.",
+      "steps": [
+        {
+          "id": "mark-no-show",
+          "action": "apiCall",
+          "description": "Mark the submitted lesson a no-show",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{CURR_INSTANCE_ID}}",
+            "participant_id": "{{CURR_PARTICIPANT_ID}}",
+            "participant_status": "no_show",
+            "is_excused": false
+          },
+          "expectedStatus": 200
+        },
+        {
+          "id": "month-anomaly",
+          "action": "apiCall",
+          "description": "The month reports the anomaly with the change behind it",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{CURRENT_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "submitted",
+            "lines.0.anomaly.reason": "status_changed",
+            "lines.0.anomaly.participant_status": "no_show",
+            "totals.anomalies": 1
+          }
+        },
+        {
+          "id": "click-payroll-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('שכר')",
+          "description": "Leave the funds tab, so entering it again loads the month again"
+        },
+        {
+          "id": "click-funds-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('גורמים מממנים')",
+          "description": "Back to the funds tab"
+        },
+        {
+          "id": "pick-provider",
+          "action": "click",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "Pick this run's fund"
+        },
+        {
+          "id": "wait-anomaly",
+          "action": "waitForSelector",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']:has-text('הוגש · השתנה')",
+          "description": "The line is submitted and changed since"
+        },
+        {
+          "id": "assert-anomaly-note",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']",
+          "value": "ואחר כך סומן \"היעדרות\" ({{TODAY_DAY_MONTH}}",
+          "description": "The note gives the day of the change, from the history"
+        },
+        {
+          "id": "scroll-to-panel",
+          "action": "scrollTo",
+          "selector": "[data-testid='hmo-next-step']",
+          "description": "Bring the month panel into view for the screenshot"
+        },
+        {
+          "id": "screenshot-anomaly",
+          "action": "screenshot",
+          "name": "hmo-pipeline-anomaly"
+        }
+      ]
     }
   ]
 }

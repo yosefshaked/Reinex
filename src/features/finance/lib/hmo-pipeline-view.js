@@ -5,7 +5,7 @@
  */
 import { DAY_OPTIONS } from '../../../lib/day-of-week.js';
 import { formatCurrency, toShekel } from '../../../lib/currency.js';
-import { weekdayOfDateKey } from '../../../lib/local-time.js';
+import { localDateKey, weekdayOfDateKey } from '../../../lib/local-time.js';
 import { formatDayMonth } from './pay-summary.js';
 import { describeParticipantStatus } from './wallet-statement.js';
 
@@ -68,17 +68,26 @@ function describeReason(reason, line) {
   }
 }
 
-/** The sentence under a row: why it cannot be submitted, or what changed after its submission. */
+/** When and by whom the change behind an anomaly was made: " (05.02, מיכל)", " (05.02)" or "". */
+function describeChange(anomaly) {
+  const parts = [shortDate(anomaly?.changed_at), anomaly?.changed_by_name].filter(Boolean);
+  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+}
+
+/** The sentence under a row: why it cannot be submitted, or what changed after its submission, when and by whom. */
 export function describeLineNote(line) {
   if (line?.anomaly) {
-    const submittedOn = line.submission?.submitted_at ? ` ב-${formatDayMonth(line.submission.submitted_at.slice(0, 10))}` : '';
+    const submittedOn = line.submission?.submitted_at ? ` ב-${shortDate(line.submission.submitted_at)}` : '';
+    const change = describeChange(line.anomaly);
     switch (line.anomaly.reason) {
       case 'status_changed':
-        return `הוגש${submittedOn}, ואחר כך סומן "${describeParticipantStatus(line.anomaly.participant_status) || 'ללא נוכחות'}". יש לעדכן את הקופה.`;
+        return `הוגש${submittedOn}, ואחר כך סומן "${describeParticipantStatus(line.anomaly.participant_status) || 'ללא נוכחות'}"${change}. יש לעדכן את הקופה.`;
+      case 'lesson_changed':
+        return `הוגש${submittedOn}, ואחר כך השיעור הועבר${change}. יש לבדוק מול הקופה את התאריך שהוגש.`;
       case 'coverage_changed':
-        return `הוגש${submittedOn}, ומאז השיעור כבר לא מכוסה באישור. יש לבדוק מול הקופה.`;
+        return `הוגש${submittedOn}, ומאז השיעור כבר לא מכוסה באישור${change}. יש לבדוק מול הקופה.`;
       default:
-        return `הוגש${submittedOn} על אישור אחר מזה שחל עליו היום. יש לבדוק מול הקופה.`;
+        return `הוגש${submittedOn} על אישור אחר מזה שחל עליו היום${change}. יש לבדוק מול הקופה.`;
     }
   }
   if (line?.stage === 'exception') return (line.reasons || []).map((reason) => describeReason(reason, line)).filter(Boolean).join(' ');
@@ -276,8 +285,10 @@ export function defaultFilter(lines = []) {
   return filterLines(lines, 'attention').length > 0 ? 'attention' : 'all';
 }
 
+/** "12.01": the day of a moment in the organisation's zone. */
 function shortDate(value) {
-  return value ? formatDayMonth(`${value}`.slice(0, 10)) : '';
+  const day = value ? localDateKey(value) : '';
+  return day ? formatDayMonth(day) : '';
 }
 
 /** What the client pays for a rejected or closed line: "השתתפות עצמית ₪45" or "חיוב מלא ₪180". */

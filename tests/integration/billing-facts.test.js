@@ -77,7 +77,7 @@ async function seedOrg(label = 'facts') {
   const [employee] = await insertRows('Employees', [{
     org_id: org.id, first_name: 'מדריך', last_name: 'בדיקה', employee_id: `billing-${label}-${RUN_ID}`,
   }]);
-  return { orgId: org.id, serviceId: service.id, employeeId: employee.id };
+  return { orgId: org.id, serviceId: service.id, employeeId: employee.id, userId: created.user.id };
 }
 
 async function addStudent(org, label) {
@@ -419,5 +419,20 @@ describe('the HMO pipeline month (local stack)', () => {
     assert.ok(await reopenHmoMonth(admin, { orgId, closureId: month.payment.closure.id, now: NOW }));
     month = await view();
     assert.equal(month.payment.status, 'partly_paid');
+  });
+
+  it('a submitted line marked absent afterwards: the anomaly says when and who, from the money change history (S7e)', async () => {
+    const { orgId, userId } = seed.org;
+    const before = (await view()).lines.find((line) => line.lesson_participant_id === seed.first.id);
+    assert.equal(before.stage, 'submitted');
+    assert.equal(before.anomaly, null);
+    const { error } = await admin.from('lesson_participants')
+      .update({ participant_status: 'no_show', updated_by: userId })
+      .eq('org_id', orgId).eq('id', seed.first.id);
+    assert.ifError(error);
+    const after = (await view()).lines.find((line) => line.lesson_participant_id === seed.first.id);
+    assert.equal(after.anomaly.reason, 'status_changed');
+    assert.equal(after.anomaly.changed_by, userId, 'the trigger records who made the change');
+    assert.ok(Date.parse(after.anomaly.changed_at) > Date.parse(before.submission.submitted_at), 'after the submission');
   });
 });

@@ -48,9 +48,17 @@ function facts(overrides = {}) {
   };
 }
 
-function month(input, { provider = PROVIDER, payments = [], closure = null } = {}) {
+function month(input, { provider = PROVIDER, payments = [], closure = null, history = [] } = {}) {
   const { charges } = computeLiveCharges(input, { now: NOW });
-  return buildHmoMonth({ facts: input, charges, provider, month: '2027-01', payments, closure });
+  return buildHmoMonth({ facts: input, charges, provider, month: '2027-01', payments, closure, history });
+}
+
+/** A money change history row of a participant. */
+function participantChange(participantId, changedAt, fields, { old = {}, next = {}, by = 'user-1' } = {}) {
+  return {
+    source_table: 'lesson_participants', source_id: participantId, lesson_participant_id: participantId, hmo_authorization_id: null,
+    changed_fields: fields, old_values: old, new_values: next, changed_by: by, changed_at: changedAt,
+  };
 }
 
 function submission(id, participantId, overrides = {}) {
@@ -131,12 +139,59 @@ test('a submitted line keeps its amount; one marked absent after its submission 
   const result = month(input, { payments: [{ amount: 28000 }] });
   assert.deepEqual(stages(result), { a: 'submitted', b: 'submitted' });
   const changed = result.lines.find((line) => line.lesson_participant_id === 'b');
-  assert.deepEqual(changed.anomaly, { reason: 'status_changed', participant_status: 'no_show' });
+  assert.deepEqual(changed.anomaly, { reason: 'status_changed', participant_status: 'no_show', changed_at: null, changed_by: null }, 'no history: when and who are unknown');
   assert.equal(changed.claim_amount, 28000, 'what the fund was billed for');
   assert.equal(result.totals.anomalies, 1);
   assert.deepEqual(result.payment, {
     expected: 56000, received: 28000, gap: 28000, status: 'partly_paid', can_close_with_gap: true, closure: null,
   });
+});
+
+test('the history says when an anomaly happened and who made it; a change before the submission is not it (S7e)', () => {
+  const input = facts({
+    participants: [lesson('b', '2027-01-12', { status: 'no_show' })],
+    submissions: [submission('sub-b', 'b')],
+  });
+  const history = [
+    participantChange('b', '2027-01-12T09:00:00Z', ['participant_status'], { old: { participant_status: 'scheduled' }, next: { participant_status: 'attended' }, by: 'early' }),
+    participantChange('b', '2027-02-05T10:00:00Z', ['participant_status'], { old: { participant_status: 'attended' }, next: { participant_status: 'no_show' }, by: 'michal' }),
+  ];
+  const [line] = month(input, { history }).lines;
+  assert.deepEqual(line.anomaly, { reason: 'status_changed', participant_status: 'no_show', changed_at: '2027-02-05T10:00:00Z', changed_by: 'michal' });
+});
+
+test('a submitted line moved to another lesson after its submission is an anomaly; a move and a move back is not (S7e)', () => {
+  const input = facts({
+    participants: [lesson('a', '2027-01-05'), lesson('c', '2027-01-19')],
+    submissions: [submission('sub-a', 'a'), submission('sub-c', 'c')],
+  });
+  const history = [
+    participantChange('a', '2027-02-06T10:00:00Z', ['lesson_instance_id'], { old: { lesson_instance_id: 'li-old' }, next: { lesson_instance_id: 'li-a' }, by: 'dana' }),
+    participantChange('c', '2027-02-06T10:00:00Z', ['lesson_instance_id'], { old: { lesson_instance_id: 'li-c' }, next: { lesson_instance_id: 'li-x' } }),
+    participantChange('c', '2027-02-07T10:00:00Z', ['lesson_instance_id'], { old: { lesson_instance_id: 'li-x' }, next: { lesson_instance_id: 'li-c' } }),
+  ];
+  const result = month(input, { history });
+  const byId = Object.fromEntries(result.lines.map((line) => [line.lesson_participant_id, line.anomaly]));
+  assert.deepEqual(byId.a, { reason: 'lesson_changed', changed_at: '2027-02-06T10:00:00Z', changed_by: 'dana' });
+  assert.equal(byId.c, null, 'back on the lesson that was submitted');
+  assert.equal(result.totals.anomalies, 1);
+});
+
+test('an authorization changed after the submission so the lesson is no longer covered: the authorization change is the cause (S7e)', () => {
+  const input = facts({
+    participants: [lesson('a', '2027-01-20')],
+    authorizations: [authorization({ expires_at: '2027-01-10' })],
+    submissions: [submission('sub-a', 'a')],
+  });
+  const history = [{
+    source_table: 'hmo_authorizations', source_id: 'auth-1', lesson_participant_id: null, hmo_authorization_id: 'auth-1',
+    changed_fields: ['expires_at'], old_values: { expires_at: '2027-12-31' }, new_values: { expires_at: '2027-01-10' },
+    changed_by: 'yossi', changed_at: '2027-02-08T10:00:00Z',
+  }];
+  const [line] = month(input, { history }).lines;
+  assert.equal(line.anomaly.reason, 'coverage_changed');
+  assert.equal(line.anomaly.changed_at, '2027-02-08T10:00:00Z');
+  assert.equal(line.anomaly.changed_by, 'yossi');
 });
 
 test('payment status: nothing submitted, not paid, paid in full', () => {

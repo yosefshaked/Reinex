@@ -268,7 +268,7 @@ Financials (no page title: the tabs, and beside them the page's month [הקוד�
         └── Line (one flat list, each row with its lesson date): date, student · service, identity number, instructor (wide screens only), authorization (#number · slot), amount, stage; a click on the identity number or the authorization number copies it (a check mark confirms), for typing the submission into the fund's website; under the lines, while filtered on דורש טיפול, where the submitted lines are
             ├── לא סומן → link to the lesson in the calendar
             ├── חריג → the reasons under the line · [פתיחת הכרטיס] → the student's page
-            ├── הוגש · השתנה → what changed after the submission
+            ├── הוגש · השתנה → what changed after the submission, with the day and who changed it (from the money change history)
             ├── הוגש → ⋯ → נדחה ע"י הקופה… (optional reason; the client pays the copay or the full price) / ביטול סימון (סומן בטעות)
             ├── נדחה → when and by whom, the reason and what the client pays (· שינוי); [הוגש מחדש] when it can be submitted now, else why not; [סגירה ללא הגשה…] (optional note)
             └── נסגר ללא הגשה → the reason, when and by whom it was closed, and what the client pays (· שינוי)
