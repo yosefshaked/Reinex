@@ -121,7 +121,7 @@ Calendar
 │   ├── Tab: משתתפים (Participants)
 │   │   ├── Per-student attendance toggle
 │   │   └── [WhatsApp icon] per student → message student/guardian
-│   ├── Footer: what is still missing (unmarked participants, session reports); a lesson is never "closed" and stays editable unless a paid HMO claim locks it
+│   ├── Footer: what is still missing (unmarked participants, session reports); a lesson is never "closed" and stays editable
 │   └── Tab: ניהול (Management)
 │       ├── Source template info
 │       └── Audit trail
