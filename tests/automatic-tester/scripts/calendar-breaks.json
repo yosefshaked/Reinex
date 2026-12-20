@@ -4,7 +4,7 @@
     "name": "Calendar Breaks — CRUD + UI",
     "description": "Full lifecycle test for instructor breaks: API CRUD (create, read, update, delete) via direct API calls, then UI smoke test — open the split-button dropdown, open AddBreakDialog, verify all form fields are present, and cancel.",
     "version": "1.0.0",
-    "last_validated_at": "2026-05-26T09:09:11Z",
+    "last_validated_at": "2026-12-20T15:18:57Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
@@ -28,9 +28,7 @@
   "variables": {
     "BREAK_DATE": "2026-06-02"
   },
-
   "workflows": [
-
     {
       "id": "login",
       "name": "Login as Admin",
@@ -55,20 +53,26 @@
         }
       ]
     },
-
     {
       "id": "resolve-instructor",
-      "name": "Resolve Test Instructor",
-      "description": "Fetch the instructor roster and store the first instructor employee ID for use in API tests.",
+      "name": "Create the test instructor",
+      "description": "Creates this run's own instructor, so the scenario does not depend on instructors left by earlier runs (a full run starts from an empty organisation).",
       "steps": [
         {
-          "id": "get-instructors",
-          "description": "GET /api/instructors and store the first employee ID",
+          "id": "create-instructor",
           "action": "apiCall",
-          "method": "GET",
+          "description": "Create this run's instructor and store its employee ID",
+          "method": "POST",
           "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "הפסקות {{RUN_NUMERIC_ID}}",
+            "employee_id": "TEST-BRK-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
           "store": "INSTRUCTOR_ID",
-          "storeField": "0.id"
+          "storeField": "id"
         },
         {
           "id": "screenshot",
@@ -77,7 +81,6 @@
         }
       ]
     },
-
     {
       "id": "api-crud",
       "name": "Instructor Breaks — API CRUD",
@@ -135,7 +138,9 @@
           "action": "apiCall",
           "method": "DELETE",
           "endpoint": "/api/instructor-breaks?id={{BREAK_ID}}",
-          "ignoreStatus": [204]
+          "ignoreStatus": [
+            204
+          ]
         },
         {
           "id": "screenshot-after-delete",
@@ -144,7 +149,6 @@
         }
       ]
     },
-
     {
       "id": "calendar-ui",
       "name": "Calendar UI — Split Button and AddBreakDialog",
@@ -263,7 +267,6 @@
         }
       ]
     },
-
     {
       "id": "logout",
       "name": "Logout",
@@ -285,6 +288,5 @@
         }
       ]
     }
-
   ]
 }

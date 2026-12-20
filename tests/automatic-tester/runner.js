@@ -20,9 +20,15 @@
  *   --browser <name>   chromium (default) | firefox | webkit
  *   --timeout <ms>     Override per-step timeout
  *   --no-stop-on-fail  Continue running remaining scripts even if one fails
+ *   --keep-data        With --all: keep the test organisation's data from earlier runs
+ *
+ * A full run (--all) starts from a clean test organisation: it runs `setup.js --reset` first, so
+ * data left by earlier runs (hundreds of employees and lessons) cannot slow or break a scenario.
+ * A single --script run keeps the data.
  */
 
 import { readFileSync, readdirSync } from 'fs';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
@@ -66,6 +72,7 @@ const opts = {
   validateOnly: flag('--validate'),
   headed:       flag('--headed'),
   noStopOnFail: flag('--no-stop-on-fail'),
+  keepData:     flag('--keep-data'),
   scriptId:     arg('--script', null),
   browser:      arg('--browser', process.env.DEFAULT_BROWSER || 'chromium'),
   timeout:      arg('--timeout', null) ? parseInt(arg('--timeout', null), 10) : null,
@@ -89,6 +96,7 @@ if (!opts.all && !opts.scriptId && !opts.validateOnly) {
     --browser <name>    chromium (default) | firefox | webkit
     --timeout <ms>      Override per-step timeout (default: 12000)
     --no-stop-on-fail   Continue running remaining scripts on failure
+    --keep-data         With --all: do not reset the test organisation first
 
   First time setup:
     npm install
@@ -295,6 +303,17 @@ async function main() {
   if (opts.validateOnly) {
     console.log('');
     process.exit(invalidCount > 0 ? 1 : 0);
+  }
+
+  // ── Phase 1b: A full run starts from a clean test organisation ───────
+
+  if (opts.all && !opts.keepData) {
+    console.log(C.bold('\n── Resetting the test organisation (setup.js --reset) ──\n'));
+    const reset = spawnSync(process.execPath, [join(__dirname, 'setup.js'), '--reset'], { stdio: 'inherit' });
+    if (reset.status !== 0) {
+      console.error(C.red('\nThe reset failed; nothing was run. Use --keep-data to run on the existing data.\n'));
+      process.exit(1);
+    }
   }
 
   // ── Phase 2: Prepare report directory ────────────────────────────────

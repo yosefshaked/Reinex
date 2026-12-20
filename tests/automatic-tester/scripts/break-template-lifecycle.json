@@ -4,7 +4,7 @@
     "name": "Break Templates — CRUD + UI",
     "description": "Full lifecycle test for recurring break templates: API CRUD (create, read, update, soft-deactivate) via direct API calls, then UI smoke test — navigate to the Templates page, open AddBreakTemplateDialog via the 'הפסקה חדשה' button, verify all required fields are present, and cancel.",
     "version": "1.0.0",
-    "last_validated_at": "2026-05-27T12:00:00Z",
+    "last_validated_at": "2026-12-20T15:18:57Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
@@ -26,9 +26,7 @@
     "continue_on_workflow_failure": true
   },
   "variables": {},
-
   "workflows": [
-
     {
       "id": "login",
       "name": "Login as Admin",
@@ -53,20 +51,26 @@
         }
       ]
     },
-
     {
       "id": "resolve-instructor",
-      "name": "Resolve Test Instructor",
-      "description": "Fetch the instructor roster and store the first instructor employee ID for use in API tests.",
+      "name": "Create the test instructor",
+      "description": "Creates this run's own instructor, so the scenario does not depend on instructors left by earlier runs (a full run starts from an empty organisation).",
       "steps": [
         {
-          "id": "get-instructors",
-          "description": "GET /api/instructors and store the first employee ID",
+          "id": "create-instructor",
           "action": "apiCall",
-          "method": "GET",
+          "description": "Create this run's instructor and store its employee ID",
+          "method": "POST",
           "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "תבניות הפסקה {{RUN_NUMERIC_ID}}",
+            "employee_id": "TEST-BRT-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
           "store": "INSTRUCTOR_ID",
-          "storeField": "0.id"
+          "storeField": "id"
         },
         {
           "id": "screenshot",
@@ -75,7 +79,6 @@
         }
       ]
     },
-
     {
       "id": "api-crud",
       "name": "Break Templates — API CRUD",
@@ -134,7 +137,9 @@
           "action": "apiCall",
           "method": "DELETE",
           "endpoint": "/api/instructor-break-templates?id={{BREAK_TEMPLATE_ID}}",
-          "ignoreStatus": [204]
+          "ignoreStatus": [
+            204
+          ]
         },
         {
           "id": "screenshot-after-delete",
@@ -150,7 +155,6 @@
         }
       ]
     },
-
     {
       "id": "templates-ui",
       "name": "Template Manager UI — AddBreakTemplateDialog smoke test",
@@ -258,7 +262,6 @@
         }
       ]
     },
-
     {
       "id": "logout",
       "name": "Logout",
@@ -280,6 +283,5 @@
         }
       ]
     }
-
   ]
 }
