@@ -991,73 +991,93 @@ export function buildLeaveDayRows({
   }));
 }
 
-export async function fetchApprovedLeaveDays(tenantClient, orgId, { employeeId, startDate, endDate, excludeEntryId = '' }) {
-  const scopedOrgId = requireOrgId(orgId, 'fetchApprovedLeaveDays');
+const LEAVE_DAY_COLUMNS = 'id, leave_entry_id, employee_id, leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata';
+const LEAVE_ENTRY_COLUMNS = 'id, employee_id, leave_type, status, duration_mode, half_day_part, start_date, end_date, reason, notes, source_type, approved_by, created_by, updated_by, created_at, updated_at, metadata';
+const ATTENDANCE_COLUMNS = 'id, employee_id, attendance_date, status, other_minutes, notes, source_type, created_by, updated_by, created_at, updated_at, metadata';
+const BULK_PAGE_SIZE = 1000;
+
+const uniqueIds = (ids) => Array.from(new Set((ids || []).map((id) => normalizeString(id)).filter(Boolean)));
+
+/** A missing table reads as no rows (an older database); any other error is thrown. */
+function rowsOrThrow({ data, error }) {
+  if (error) {
+    if (error.code === '42P01') return null;
+    throw error;
+  }
+  return data || [];
+}
+
+/**
+ * The approved leave days of several employees between two dates (inclusive), each with its leave entry:
+ * one chunked, paged read of the days and one of their entries, whatever the number of employees.
+ */
+export async function fetchApprovedLeaveDaysOf(tenantClient, orgId, { employeeIds = [], startDate, endDate, excludeEntryId = '' }) {
+  const scopedOrgId = requireOrgId(orgId, 'fetchApprovedLeaveDaysOf');
   const startKey = localDateKey(startDate);
   const endKey = localDateKey(endDate);
-  if (!employeeId || !startKey || !endKey) {
-    return [];
-  }
+  const ids = uniqueIds(employeeIds);
+  if (ids.length === 0 || !startKey || !endKey) return [];
 
-  const { data: leaveDays, error: leaveDayError } = await withOrgScope(tenantClient, 'employee_leave_days', scopedOrgId)
-    .select('id, leave_entry_id, employee_id, leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata')
-    .eq('employee_id', employeeId)
-    .gte('leave_date', startKey)
-    .lte('leave_date', endKey)
-    .order('leave_date', { ascending: true });
+  const leaveDays = rowsOrThrow(await selectInChunks(
+    () => withOrgScope(tenantClient, 'employee_leave_days', scopedOrgId)
+      .select(LEAVE_DAY_COLUMNS)
+      .gte('leave_date', startKey)
+      .lte('leave_date', endKey)
+      .order('leave_date', { ascending: true })
+      .order('id', { ascending: true }),
+    'employee_id',
+    ids,
+    { pageSize: BULK_PAGE_SIZE },
+  ));
+  if (!leaveDays || leaveDays.length === 0) return [];
 
-  if (leaveDayError) {
-    if (leaveDayError.code === '42P01') {
-      return [];
-    }
-    throw leaveDayError;
-  }
+  const entries = rowsOrThrow(await selectInChunks(
+    () => withOrgScope(tenantClient, 'employee_leave_entries', scopedOrgId)
+      .select(LEAVE_ENTRY_COLUMNS)
+      .order('id', { ascending: true }),
+    'id',
+    uniqueIds(leaveDays.map((row) => row.leave_entry_id)),
+    { pageSize: BULK_PAGE_SIZE },
+  ));
+  if (!entries) return [];
 
-  if (!Array.isArray(leaveDays) || leaveDays.length === 0) {
-    return [];
-  }
-
-  const entryIds = Array.from(new Set(leaveDays.map((row) => row.leave_entry_id).filter(Boolean)));
-  const { data: entries, error: entriesError } = await withOrgScope(tenantClient, 'employee_leave_entries', scopedOrgId)
-    .select('id, employee_id, leave_type, status, duration_mode, half_day_part, start_date, end_date, reason, notes, source_type, approved_by, created_by, updated_by, created_at, updated_at, metadata')
-    .in('id', entryIds);
-
-  if (entriesError) {
-    if (entriesError.code === '42P01') {
-      return [];
-    }
-    throw entriesError;
-  }
-
-  const entryMap = new Map((entries || []).map((entry) => [entry.id, entry]));
+  const entryMap = new Map(entries.map((entry) => [entry.id, entry]));
   return leaveDays
     .map((day) => ({ ...day, entry: entryMap.get(day.leave_entry_id) || null }))
     .filter((day) => day.entry?.status === 'approved' && day.leave_entry_id !== excludeEntryId);
 }
 
-export async function fetchAttendanceRecords(tenantClient, orgId, { employeeId, startDate, endDate }) {
-  const scopedOrgId = requireOrgId(orgId, 'fetchAttendanceRecords');
+export async function fetchApprovedLeaveDays(tenantClient, orgId, { employeeId, startDate, endDate, excludeEntryId = '' }) {
+  requireOrgId(orgId, 'fetchApprovedLeaveDays');
+  if (!employeeId) return [];
+  return fetchApprovedLeaveDaysOf(tenantClient, orgId, { employeeIds: [employeeId], startDate, endDate, excludeEntryId });
+}
+
+/** The attendance records of several employees between two dates (inclusive): one chunked, paged read. */
+export async function fetchAttendanceRecordsOf(tenantClient, orgId, { employeeIds = [], startDate, endDate }) {
+  const scopedOrgId = requireOrgId(orgId, 'fetchAttendanceRecordsOf');
   const startKey = localDateKey(startDate);
   const endKey = localDateKey(endDate);
-  if (!employeeId || !startKey || !endKey) {
-    return [];
-  }
+  const ids = uniqueIds(employeeIds);
+  if (ids.length === 0 || !startKey || !endKey) return [];
 
-  const { data, error } = await withOrgScope(tenantClient, 'employee_attendance_records', scopedOrgId)
-    .select('id, employee_id, attendance_date, status, other_minutes, notes, source_type, created_by, updated_by, created_at, updated_at, metadata')
-    .eq('employee_id', employeeId)
-    .gte('attendance_date', startKey)
-    .lte('attendance_date', endKey)
-    .order('attendance_date', { ascending: true });
+  return rowsOrThrow(await selectInChunks(
+    () => withOrgScope(tenantClient, 'employee_attendance_records', scopedOrgId)
+      .select(ATTENDANCE_COLUMNS)
+      .gte('attendance_date', startKey)
+      .lte('attendance_date', endKey)
+      .order('attendance_date', { ascending: true })
+      .order('id', { ascending: true }),
+    'employee_id',
+    ids,
+    { pageSize: BULK_PAGE_SIZE },
+  )) || [];
+}
 
-  if (error) {
-    if (error.code === '42P01') {
-      return [];
-    }
-    throw error;
-  }
-
-  return data || [];
+export async function fetchAttendanceRecords(tenantClient, orgId, { employeeId, startDate, endDate }) {
+  requireOrgId(orgId, 'fetchAttendanceRecords');
+  if (!employeeId) return [];
+  return fetchAttendanceRecordsOf(tenantClient, orgId, { employeeIds: [employeeId], startDate, endDate });
 }
 
 export async function fetchLessonConflicts(tenantClient, orgId, { employeeId, startDate, endDate, excludeInstanceId = '' }) {

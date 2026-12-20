@@ -94,11 +94,12 @@ export function normalizeRateRow(row) {
 function candidateRows(rows, { employeeId, date }) {
   if (!isDateKey(date)) return [];
   const normalizedEmployeeId = normalizeString(employeeId);
+  // The employee's rows are picked before any row is normalized: the org-wide payroll asks this for
+  // every day of every employee, against the rate rows of all of them.
   return (Array.isArray(rows) ? rows : [])
+    .filter((row) => !normalizedEmployeeId || normalizeString(row?.employee_id) === normalizedEmployeeId)
     .map(normalizeRateRow)
-    .filter((row) => row
-      && (!normalizedEmployeeId || row.employee_id === normalizedEmployeeId)
-      && row.effective_date <= date);
+    .filter((row) => row && row.effective_date <= date);
 }
 
 /**

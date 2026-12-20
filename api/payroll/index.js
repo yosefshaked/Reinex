@@ -14,12 +14,11 @@ import {
   canManageEmployeeOps,
   isYmdDate,
   loadFinancePolicies,
-  loadLeavePayMethodVersions,
   resolveEmployeeRecord,
 } from '../_shared/employee-finance.js';
 import { firstDayOfMonth, lastDayOfMonth, todayKey } from '../_shared/local-time.js';
 import { coerceAgorot } from '../_shared/currency.js';
-import { computeEmployeePay } from '../_shared/pay-calculation.js';
+import { computeEmployeesPay } from '../_shared/pay-calculation.js';
 import { loadRateHistoryRows } from '../_shared/rate-history.js';
 
 function roundCurrency(value) {
@@ -100,12 +99,6 @@ export default async function (context, req) {
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employees', error, orgId, userId });
     }
     employees = data || [];
-    // One read of every employee's own leave pay method versions, instead of one per employee.
-    const methodVersions = await loadLeavePayMethodVersions(supabase, orgId, employees.map((row) => row.id));
-    employees = employees.map((row) => ({
-      ...row,
-      leave_pay_method_versions: methodVersions.filter((version) => version.employee_id === row.id),
-    }));
   } else {
     const employeeResult = await resolveEmployeeRecord(supabase, orgId, {
       employeeId,
@@ -125,20 +118,18 @@ export default async function (context, req) {
   });
   const includeDetails = ['1', 'true'].includes(normalizeString(req?.query?.details).toLowerCase());
   const now = new Date();
-  const previews = [];
+  let previews = [];
   try {
-    for (const employee of employees) {
-      const pay = await computeEmployeePay(supabase, orgId, {
-        employee,
-        startDate: resolvedStart,
-        endDate: resolvedEnd,
-        policies,
-        rateRows,
-        now,
-        includeDetails,
-      });
-      previews.push(pay);
-    }
+    // One load of the organisation's facts for every employee, not a round of reads per employee.
+    previews = await computeEmployeesPay(supabase, orgId, {
+      employees,
+      startDate: resolvedStart,
+      endDate: resolvedEnd,
+      policies,
+      rateRows,
+      now,
+      includeDetails,
+    });
   } catch (payError) {
     context.log?.error?.('payroll failed to compute pay', { message: payError?.message });
     return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_compute_pay', error: payError, orgId, userId });

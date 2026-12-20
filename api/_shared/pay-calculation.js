@@ -33,8 +33,10 @@ import {
   countWorkingDaysInRange,
   createLeaveDayValuer,
   fetchApprovedLeaveDays,
+  fetchApprovedLeaveDaysOf,
   financePoliciesOnDate,
   fetchAttendanceRecords,
+  fetchAttendanceRecordsOf,
   legalLeaveHistoryStart,
   listFinanceCorrections,
   loadFinancePolicies,
@@ -407,8 +409,38 @@ function inRange(dateKey, startDate, endDate) {
  * Lessons, office hours, salary, paid leave and hand-entered corrections are each computed from
  * their own facts and added. `includeDetails` adds the rows behind every part.
  */
-export async function computeEmployeePay(client, orgId, {
-  employee,
+/** Rows grouped by a column, each group in the rows' order. */
+function groupBy(rows, column) {
+  const groups = new Map();
+  for (const row of rows || []) {
+    const key = row?.[column];
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return groups;
+}
+
+/**
+ * How far back a period's pay must read: only the period itself, unless it has leave. A leave day can be
+ * valued by the pay of the months before it: the average looks 12 months back, and the "legal" value
+ * reaches back through the leave inside its window (see LEGAL_LEAVE_MAX_DEPTH).
+ */
+function payHistoryStart(startDate, leaveDays, historyLeaveDays) {
+  if (leaveDays.length === 0) return localDateKey(startDate);
+  const legalStart = legalLeaveHistoryStart(leaveDays.map((row) => row.leave_date), historyLeaveDays);
+  const averageStart = shiftMonths(startDate, -12);
+  return [legalStart, averageStart].filter(Boolean).map((value) => localDateKey(value)).sort()[0];
+}
+
+/**
+ * The pay of several employees for one period, from one load of the organisation's facts: each kind of
+ * fact (leave, corrections, attendance, lessons) is read once for all of them and grouped by employee,
+ * so the number of queries does not grow with the number of employees. An employee's facts are cut to
+ * the dates its own pay reads, so each result is the one `computeEmployeePay` gives for that employee.
+ */
+export async function computeEmployeesPay(client, orgId, {
+  employees = [],
   startDate,
   endDate,
   policies = null,
@@ -416,44 +448,102 @@ export async function computeEmployeePay(client, orgId, {
   now = new Date(),
   includeDetails = false,
 } = {}) {
-  const employeeId = employee?.id;
-  const [resolvedPolicies, resolvedRateRows, leaveDays, corrections, leavePayMethodVersions] = await Promise.all([
-    policies || loadFinancePolicies(client, orgId, { asOf: localDateKey(endDate) }),
-    rateRows || loadRateHistoryRows(client, orgId, { employeeIds: [employeeId] }),
-    fetchApprovedLeaveDays(client, orgId, { employeeId, startDate, endDate }),
-    listFinanceCorrections(client, orgId, { employeeId, startDate, endDate }),
-    employee?.leave_pay_method_versions || loadLeavePayMethodVersions(client, orgId, [employeeId]),
-  ]);
-  // The leave pay method is the employee's own dated setting: each leave day uses the one in force on it.
-  const employeeWithMethod = { ...employee, leave_pay_method_versions: leavePayMethodVersions };
-
-  // A leave day can be valued by the pay of the months before it, so history is read only when the
-  // period has leave in it. The "legal" value reaches back through the leave inside its window (see
-  // LEGAL_LEAVE_MAX_DEPTH), so the earlier leave days are read first and decide how far back to go.
+  const list = (employees || []).filter((employee) => normalizeString(employee?.id));
+  if (list.length === 0) return [];
+  const ids = list.map((employee) => employee.id);
   const startKey = localDateKey(startDate);
-  const historyLeaveDays = leaveDays.length > 0
-    ? await fetchApprovedLeaveDays(client, orgId, {
-      employeeId,
+  const missingMethodIds = list.filter((employee) => !Array.isArray(employee.leave_pay_method_versions)).map((employee) => employee.id);
+
+  const [resolvedPolicies, resolvedRateRows, leaveDays, corrections, loadedMethodVersions] = await Promise.all([
+    policies || loadFinancePolicies(client, orgId, { asOf: localDateKey(endDate) }),
+    rateRows || loadRateHistoryRows(client, orgId, { employeeIds: ids }),
+    fetchApprovedLeaveDaysOf(client, orgId, { employeeIds: ids, startDate, endDate }),
+    listFinanceCorrections(client, orgId, { employeeId: ids.length === 1 ? ids[0] : '', startDate, endDate }),
+    missingMethodIds.length > 0 ? loadLeavePayMethodVersions(client, orgId, missingMethodIds) : [],
+  ]);
+  const leaveByEmployee = groupBy(leaveDays, 'employee_id');
+  const correctionsByEmployee = groupBy(corrections, 'employee_id');
+  const methodsByEmployee = groupBy(loadedMethodVersions, 'employee_id');
+
+  // The earlier leave days, read once for the employees with leave in the period; they decide how far
+  // back each one's "legal" value reaches.
+  const withLeave = ids.filter((id) => leaveByEmployee.has(id));
+  const historyLeaveDays = withLeave.length > 0
+    ? await fetchApprovedLeaveDaysOf(client, orgId, {
+      employeeIds: withLeave,
       startDate: addMonths(firstDayOfMonth(startKey), -LEGAL_LEAVE_SEARCH_MONTHS * (LEGAL_LEAVE_MAX_DEPTH + 1)),
       endDate: addDays(startKey, -1),
     })
     : [];
-  const legalStart = legalLeaveHistoryStart(leaveDays.map((row) => row.leave_date), historyLeaveDays);
-  const averageStart = shiftMonths(startDate, -12);
-  const historyStart = leaveDays.length > 0
-    ? [legalStart, averageStart].filter(Boolean).sort()[0]
-    : startDate;
-  const [attendanceHistory, lessonHistory] = await Promise.all([
-    fetchAttendanceRecords(client, orgId, { employeeId, startDate: historyStart, endDate }),
+  const historyLeaveByEmployee = groupBy(historyLeaveDays, 'employee_id');
+  const historyStartOf = new Map(ids.map((id) => [
+    id,
+    payHistoryStart(startDate, leaveByEmployee.get(id) || [], historyLeaveByEmployee.get(id) || []),
+  ]));
+  const earliestStart = Array.from(historyStartOf.values()).sort()[0];
+
+  const [attendanceRows, lessonRows] = await Promise.all([
+    fetchAttendanceRecordsOf(client, orgId, { employeeIds: ids, startDate: earliestStart, endDate }),
     loadCountedLessons(client, orgId, {
-      employeeId,
-      startDate: historyStart,
+      employeeId: ids.length === 1 ? ids[0] : '',
+      startDate: earliestStart,
       endDate,
       policies: resolvedPolicies,
       rateRows: resolvedRateRows,
       now,
     }),
   ]);
+  const attendanceByEmployee = groupBy(attendanceRows, 'employee_id');
+  const lessonsByEmployee = groupBy(lessonRows, 'employee_id');
+  // Each employee's pay reads only its own rates (the lessons above were priced with everyone's).
+  const ratesByEmployee = groupBy(resolvedRateRows, 'employee_id');
+
+  return list.map((employee) => {
+    const historyStart = historyStartOf.get(employee.id);
+    return payFromFacts({
+      employee: {
+        ...employee,
+        leave_pay_method_versions: employee.leave_pay_method_versions || methodsByEmployee.get(employee.id) || [],
+      },
+      startDate,
+      endDate,
+      policies: resolvedPolicies,
+      rateRows: ratesByEmployee.get(employee.id) || [],
+      leaveDays: leaveByEmployee.get(employee.id) || [],
+      historyLeaveDays: historyLeaveByEmployee.get(employee.id) || [],
+      corrections: correctionsByEmployee.get(employee.id) || [],
+      attendanceHistory: (attendanceByEmployee.get(employee.id) || [])
+        .filter((row) => localDateKey(row?.attendance_date) >= historyStart),
+      lessonHistory: (lessonsByEmployee.get(employee.id) || [])
+        .filter((lesson) => lesson.lesson_date >= historyStart),
+      includeDetails,
+    });
+  });
+}
+
+/** One employee's pay for a period (the same computation as `computeEmployeesPay`). */
+export async function computeEmployeePay(client, orgId, { employee, ...options } = {}) {
+  const [pay] = await computeEmployeesPay(client, orgId, { ...options, employees: [employee] });
+  return pay;
+}
+
+/** One employee's pay from its loaded facts: no reads. */
+function payFromFacts({
+  employee,
+  startDate,
+  endDate,
+  policies: resolvedPolicies,
+  rateRows: resolvedRateRows,
+  leaveDays,
+  historyLeaveDays,
+  corrections,
+  attendanceHistory,
+  lessonHistory,
+  includeDetails,
+}) {
+  const employeeId = employee?.id;
+  // The leave pay method is the employee's own dated setting: each leave day uses the one in force on it.
+  const employeeWithMethod = employee;
 
   const lessons = lessonHistory.filter((lesson) => inRange(lesson.lesson_date, startDate, endDate));
   const attendance = attendanceHistory.filter((row) => inRange(localDateKey(row?.attendance_date), startDate, endDate));
