@@ -51,6 +51,11 @@ RLS protects requests made with a user's token. The API uses the service-role cl
 
 **Why:** the service role hides the user from the database, so without the header nobody would know who changed a lesson or deleted a participant, and a path that forgot would write silently without a name.
 
+## Rows that must agree: one transaction
+An action that writes several rows which must agree with each other (an entry and the rows built from it, a status and the rows it removes) writes them in one database function (RPC), so it succeeds or fails as a whole (owner decision 2026-12-22). The API validates and authorizes first, then makes one `client.rpc(...)` call with `p_org_id` and `p_actor_user_id`. The function is `SECURITY INVOKER`, granted only to `service_role`, and has an entry in [`../../database/function-privileges.js`](../../database/function-privileges.js). Examples: `save_employee_leave_entry` and `cancel_employee_leave_entry` (a leave with its days and balance usage), `complete_lesson_instance_with_participants`, `mark_insurance_submissions`. Independent writes, where a partial result is still correct or is cleaned up on failure, may stay separate calls.
+
+**Why:** separate calls through the REST API are separate transactions. A failure in the middle of a leave edit left an approved leave with no days, and pay was silently wrong.
+
 ## 5xx responses and the support code
 - **Responses** go through `respond(context, ...)` or a helper built on it.
 - **A 5xx is tracked.** Its detail is stored in `error_events`, and the user gets an `error_id` that support can find by that code. **Why:** a code shown to the user that support cannot find is worse than no code, and an untracked 5xx loses the detail.

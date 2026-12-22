@@ -7574,6 +7574,116 @@ END;
 $function$;
 
 -- =================================================================
+-- Saving and cancelling a leave entry (owner decision 2026-12-22; api/employee-leave). One
+-- transaction each: the entry, its leave days and their balance usage are written together, so a
+-- failure in the middle leaves nothing half saved (before, an edit could leave an approved leave
+-- with no days, and pay was silently wrong). The API checks first the employee, the dates and the
+-- conflicts, and builds p_days (buildLeaveDayRows; empty unless the entry is approved). A save
+-- inserts the entry when p_entry_id is NULL, otherwise updates it and rebuilds its days and usage.
+-- A day with a balance delta gets one 'usage' balance event. Trust p_org_id and p_actor_user_id:
+-- server only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.save_employee_leave_entry(
+  p_org_id uuid,
+  p_entry_id uuid,
+  p_entry jsonb,
+  p_days jsonb,
+  p_actor_user_id uuid
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_entry_id uuid := p_entry_id;
+  v_employee_id uuid := (p_entry ->> 'employee_id')::uuid;
+BEGIN
+  IF v_entry_id IS NULL THEN
+    INSERT INTO public.employee_leave_entries (
+      org_id, employee_id, leave_type, status, duration_mode, half_day_part, start_date, end_date,
+      reason, notes, source_type, approved_by, created_by, updated_by, metadata
+    )
+    VALUES (
+      p_org_id, v_employee_id, p_entry ->> 'leave_type', p_entry ->> 'status', p_entry ->> 'duration_mode',
+      p_entry ->> 'half_day_part', (p_entry ->> 'start_date')::date, (p_entry ->> 'end_date')::date,
+      p_entry ->> 'reason', p_entry ->> 'notes', p_entry ->> 'source_type', p_actor_user_id, p_actor_user_id,
+      p_actor_user_id, COALESCE(p_entry -> 'metadata', '{}'::jsonb)
+    )
+    RETURNING id INTO v_entry_id;
+  ELSE
+    UPDATE public.employee_leave_entries
+    SET employee_id = v_employee_id,
+        leave_type = p_entry ->> 'leave_type',
+        status = p_entry ->> 'status',
+        duration_mode = p_entry ->> 'duration_mode',
+        half_day_part = p_entry ->> 'half_day_part',
+        start_date = (p_entry ->> 'start_date')::date,
+        end_date = (p_entry ->> 'end_date')::date,
+        reason = p_entry ->> 'reason',
+        notes = p_entry ->> 'notes',
+        source_type = p_entry ->> 'source_type',
+        approved_by = p_actor_user_id,
+        updated_by = p_actor_user_id,
+        updated_at = now(),
+        metadata = COALESCE(p_entry -> 'metadata', '{}'::jsonb)
+    WHERE id = v_entry_id AND org_id = p_org_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'leave_entry_not_found' USING ERRCODE = 'P0002';
+    END IF;
+    DELETE FROM public.employee_leave_balance_events WHERE org_id = p_org_id AND leave_entry_id = v_entry_id;
+    DELETE FROM public.employee_leave_days WHERE org_id = p_org_id AND leave_entry_id = v_entry_id;
+  END IF;
+
+  WITH days AS (
+    INSERT INTO public.employee_leave_days (
+      org_id, leave_entry_id, employee_id, leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata
+    )
+    SELECT p_org_id, v_entry_id, v_employee_id, d.leave_date, d.day_portion, d.leave_type,
+      d.balance_days_delta, d.pay_fraction, d.metadata
+    FROM jsonb_to_recordset(COALESCE(p_days, '[]'::jsonb)) AS d(
+      leave_date date, day_portion text, leave_type text, balance_days_delta numeric, pay_fraction numeric, metadata jsonb
+    )
+    RETURNING id, leave_date, leave_type, balance_days_delta, pay_fraction, day_portion
+  )
+  INSERT INTO public.employee_leave_balance_events (
+    org_id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date,
+    notes, created_by, metadata
+  )
+  SELECT p_org_id, v_employee_id, v_entry_id, days.id, 'usage', days.leave_type, days.balance_days_delta,
+    days.leave_date, p_entry ->> 'notes', p_actor_user_id,
+    jsonb_build_object('pay_fraction', days.pay_fraction, 'day_portion', days.day_portion)
+  FROM days
+  WHERE days.balance_days_delta <> 0;
+
+  RETURN v_entry_id;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.cancel_employee_leave_entry(
+  p_org_id uuid,
+  p_entry_id uuid,
+  p_actor_user_id uuid
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+BEGIN
+  UPDATE public.employee_leave_entries
+  SET status = 'cancelled', updated_by = p_actor_user_id, updated_at = now()
+  WHERE id = p_entry_id AND org_id = p_org_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'leave_entry_not_found' USING ERRCODE = 'P0002';
+  END IF;
+  DELETE FROM public.employee_leave_balance_events WHERE org_id = p_org_id AND leave_entry_id = p_entry_id;
+  DELETE FROM public.employee_leave_days WHERE org_id = p_org_id AND leave_entry_id = p_entry_id;
+END;
+$function$;
+
+-- =================================================================
 -- Students roster (api/students-list, the list GET)
 -- =================================================================
 -- Filters, sorts and pages the students of one organisation in a single query, so the API never
@@ -7830,6 +7940,10 @@ REVOKE ALL ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) FROM
 GRANT EXECUTE ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

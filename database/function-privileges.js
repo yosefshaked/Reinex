@@ -96,6 +96,16 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     grants: ['service_role'],
     reason: 'api/_shared/hmo-pipeline.js (submitting a rejected HMO line again, stage 7 S7) after ensureMembership, the admin/office check and the month check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
+  {
+    signature: 'public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid)',
+    grants: ['service_role'],
+    reason: 'api/employee-leave (saving a leave entry with its days and balance usage in one transaction) after ensureMembership, the manager check and the conflict checks; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.cancel_employee_leave_entry(uuid, uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'api/employee-leave (cancelling a leave entry and removing its days and balance usage in one transaction) after ensureMembership and the manager check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
   // Finance RPCs: no caller today. They trust p_org_id and p_actor_user_id, so never the browser.
   {
     signature: 'public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid)',

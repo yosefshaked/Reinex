@@ -40,14 +40,16 @@ test('every SECURITY DEFINER signature in the snapshot has exactly one entry', (
   assert.equal(byKey.size, FUNCTION_EXECUTE_GRANTS.length);
 });
 
-test('the managed SECURITY INVOKER functions are the students roster, the client status change, the live charge facts, the HMO submission mark and resubmission, server only', () => {
+test('the managed SECURITY INVOKER functions are the students roster, the client status change, the live charge facts, the HMO submission mark and resubmission and the leave save and cancel, server only', () => {
   const definers = findSecurityDefinerFunctions(SETUP_SQL_SCRIPT);
   const invokers = [...byKey.keys()].filter((key) => !definers.has(key)).sort();
   assert.deepEqual(invokers, [
     'billing_charge_facts(uuid,uuid,date,date,text)',
+    'cancel_employee_leave_entry(uuid,uuid,uuid)',
     'list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer)',
     'mark_insurance_submissions(uuid,jsonb,uuid)',
     'resubmit_insurance_submission(uuid,uuid,uuid,uuid)',
+    'save_employee_leave_entry(uuid,uuid,jsonb,jsonb,uuid)',
     'set_client_profile_status(uuid,uuid,text,date,date,text,uuid)',
   ]);
   assert.deepEqual(grantsOf('mark_insurance_submissions'), ['service_role']);
@@ -55,6 +57,8 @@ test('the managed SECURITY INVOKER functions are the students roster, the client
   assert.deepEqual(grantsOf('list_students_roster'), ['service_role']);
   assert.deepEqual(grantsOf('set_client_profile_status'), ['service_role']);
   assert.deepEqual(grantsOf('billing_charge_facts'), ['service_role']);
+  assert.deepEqual(grantsOf('save_employee_leave_entry'), ['service_role']);
+  assert.deepEqual(grantsOf('cancel_employee_leave_entry'), ['service_role']);
 });
 
 test('the removed functions are not in the snapshot and not in the matrix', () => {

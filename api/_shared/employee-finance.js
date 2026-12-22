@@ -1202,54 +1202,6 @@ export async function assertNoOperationalConflictsForLeave(tenantClient, orgId, 
   return null;
 }
 
-export async function upsertLeaveBalanceUsage(tenantClient, leaveDays, {
-  orgId,
-  leaveEntryId,
-  employeeId,
-  leaveType,
-  notes,
-  createdBy,
-}) {
-  const usageRows = (leaveDays || []).filter((row) => Number(row.balance_days_delta || 0) !== 0);
-  if (usageRows.length === 0) {
-    return [];
-  }
-
-  const payload = usageRows.map((row) => ({
-    employee_id: employeeId,
-    leave_entry_id: leaveEntryId,
-    leave_day_id: row.id,
-    event_type: 'usage',
-    leave_type: leaveType,
-    quantity_days: row.balance_days_delta,
-    effective_date: row.leave_date,
-    notes: notes || null,
-    created_by: createdBy || null,
-    metadata: { pay_fraction: row.pay_fraction, day_portion: row.day_portion },
-  }));
-
-  const { data, error } = await withOrgScope(tenantClient, 'employee_leave_balance_events', orgId)
-    .insert(payload)
-    .select('id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date, notes, created_by, created_at, metadata');
-
-  if (error) {
-    throw error;
-  }
-
-  return data || [];
-}
-
-export async function deleteLeaveArtifacts(tenantClient, orgId, leaveEntryId) {
-  if (!leaveEntryId) return;
-  await withOrgScope(tenantClient, 'employee_leave_balance_events', orgId)
-    .delete()
-    .eq('leave_entry_id', leaveEntryId);
-
-  await withOrgScope(tenantClient, 'employee_leave_days', orgId)
-    .delete()
-    .eq('leave_entry_id', leaveEntryId);
-}
-
 /**
  * The leave balance of one calendar year. The year's entitlement (`quota`) comes from
  * computeLeaveEntitlement (leave-entitlement.js) and is passed in; this adds the manual balance
