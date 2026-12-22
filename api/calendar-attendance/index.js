@@ -1080,6 +1080,41 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
     context.log?.warn?.('calendar/attendance failed to write tenant audit (attendance)', { message: auditError?.message, participantId: body.participant_id });
   }
 
+  // The lesson's own status is written before the snapshot below: every update of lesson_instances
+  // raises its version (trigger), so the version check here must run first.
+  if (Object.prototype.hasOwnProperty.call(participantUpdate, 'participant_status')) {
+    // Check if all participants have attendance statuses so instance can be marked completed.
+    const { data: allParticipants, error: fetchError } = await withOrgScope(client, 'lesson_participants', orgId)
+      .select('participant_status')
+      .eq('lesson_instance_id', body.instance_id);
+
+    if (fetchError) {
+      context.log?.error?.('calendar/attendance failed to fetch participants', { message: fetchError.message });
+    } else if (allParticipants) {
+      const nextInstanceStatus = deriveAggregateInstanceStatus(allParticipants, instance.status);
+    if (nextInstanceStatus !== normalizeLessonInstanceStatus(instance.status)) {
+        let instanceUpdateQuery = withOrgScope(client, 'lesson_instances', orgId)
+          .update({
+            status: nextInstanceStatus,
+            updated_at: new Date().toISOString(),
+            updated_by: userId,
+          })
+          .eq('id', body.instance_id);
+
+        if (expectedInstanceVersion !== null) {
+          const shouldFilterByVersion = !(
+            instance?.legacy_null_version
+            && expectedInstanceVersion === 1
+          );
+          if (shouldFilterByVersion) {
+            instanceUpdateQuery = instanceUpdateQuery.eq('version', expectedInstanceVersion);
+          }
+        }
+        await instanceUpdateQuery;
+      }
+    }
+  }
+
   if (participantUpdate.participant_status) {
     try {
       const policies = await loadFinancePolicies(client, orgId, {
@@ -1120,39 +1155,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
       });
     }
 
-  }
-
-  if (Object.prototype.hasOwnProperty.call(participantUpdate, 'participant_status')) {
-    // Check if all participants have attendance statuses so instance can be marked completed.
-    const { data: allParticipants, error: fetchError } = await withOrgScope(client, 'lesson_participants', orgId)
-      .select('participant_status')
-      .eq('lesson_instance_id', body.instance_id);
-
-    if (fetchError) {
-      context.log?.error?.('calendar/attendance failed to fetch participants', { message: fetchError.message });
-    } else if (allParticipants) {
-      const nextInstanceStatus = deriveAggregateInstanceStatus(allParticipants, instance.status);
-    if (nextInstanceStatus !== normalizeLessonInstanceStatus(instance.status)) {
-        let instanceUpdateQuery = withOrgScope(client, 'lesson_instances', orgId)
-          .update({
-            status: nextInstanceStatus,
-            updated_at: new Date().toISOString(),
-            updated_by: userId,
-          })
-          .eq('id', body.instance_id);
-
-        if (expectedInstanceVersion !== null) {
-          const shouldFilterByVersion = !(
-            instance?.legacy_null_version
-            && expectedInstanceVersion === 1
-          );
-          if (shouldFilterByVersion) {
-            instanceUpdateQuery = instanceUpdateQuery.eq('version', expectedInstanceVersion);
-          }
-        }
-        await instanceUpdateQuery;
-      }
-    }
   }
 
   // A blocked live charge is shown in the lesson dialog after the save (billing-facts.js).
