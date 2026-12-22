@@ -96,18 +96,6 @@ before(async () => {
   state.admin = adminClient();
   const admin = state.admin;
 
-  // --- Create organizations ---
-  state.orgA = await insertOrThrow(admin, 'organizations', {
-    name: `Org A (${RUN_ID})`,
-    slug: `org-a-${RUN_ID}`,
-    created_by: '00000000-0000-0000-0000-000000000000',
-  });
-  state.orgB = await insertOrThrow(admin, 'organizations', {
-    name: `Org B (${RUN_ID})`,
-    slug: `org-b-${RUN_ID}`,
-    created_by: '00000000-0000-0000-0000-000000000000',
-  });
-
   // --- Create auth users ---
   const { data: uaData, error: uaErr } = await admin.auth.admin.createUser({
     email: EMAIL_A,
@@ -124,6 +112,18 @@ before(async () => {
   });
   if (ubErr) throw new Error(`createUser B: ${ubErr.message}`);
   state.userB = ubData.user;
+
+  // --- Create organizations (each created by its own admin: organizations.created_by references auth.users) ---
+  state.orgA = await insertOrThrow(admin, 'organizations', {
+    name: `Org A (${RUN_ID})`,
+    slug: `org-a-${RUN_ID}`,
+    created_by: state.userA.id,
+  });
+  state.orgB = await insertOrThrow(admin, 'organizations', {
+    name: `Org B (${RUN_ID})`,
+    slug: `org-b-${RUN_ID}`,
+    created_by: state.userB.id,
+  });
 
   // --- Memberships ---
   await insertOrThrow(admin, 'org_memberships', {
@@ -309,14 +309,27 @@ describe('RLS row isolation', () => {
   });
 });
 
+// 42501 is Postgres' insufficient_privilege, what a row-level security refusal returns; any other error
+// (a missing column, a foreign key) would not prove the policy refused the row.
+const RLS_REFUSED = '42501';
+
 describe('RLS cross-org INSERT rejection', () => {
+  it('User A can insert a client_profile in Org A (the control for the refusals below)', async () => {
+    const { error } = await state.clientA.from('client_profiles').insert({
+      org_id: state.orgA.id,
+      first_name: 'Own',
+      last_name: 'Org',
+    });
+    assert.ifError(error);
+  });
+
   it('User A cannot insert a client_profile with Org B org_id', async () => {
     const { data, error } = await state.clientA.from('client_profiles').insert({
       org_id: state.orgB.id,
       first_name: 'Evil',
       last_name: 'CrossOrg',
     });
-    assert.ok(error, 'Expected RLS to reject cross-org INSERT');
+    assert.equal(error?.code, RLS_REFUSED, `Expected RLS to reject cross-org INSERT, got: ${error?.code} ${error?.message}`);
     assert.equal(data, null);
   });
 
@@ -328,7 +341,7 @@ describe('RLS cross-org INSERT rejection', () => {
       commitment_type: 'package',
       total_amount: 999,
     });
-    assert.ok(error, 'Expected RLS to reject cross-org INSERT');
+    assert.equal(error?.code, RLS_REFUSED, `Expected RLS to reject cross-org INSERT, got: ${error?.code} ${error?.message}`);
     assert.equal(data, null);
   });
 });
@@ -439,7 +452,8 @@ describe('Anonymous access is blocked at RLS level', () => {
       first_name: 'Anon',
       last_name: 'Hacker',
     });
-    assert.ok(error || data === null, 'Anonymous INSERT must be rejected');
+    assert.ok(error, 'Anonymous INSERT must be rejected');
+    assert.equal(data, null);
   });
 });
 

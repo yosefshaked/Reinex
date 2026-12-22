@@ -16,8 +16,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import process from 'node:process';
 
-// Not listed: e2e-smoke and isolation-stress-test need a running Functions host; rls-isolation's
-// seed is out of date with the schema.
+// Not listed: e2e-smoke and isolation-stress-test need a running Functions host.
 export const INTEGRATION_FILES = [
   'tests/integration/billing-facts.test.js',
   'tests/integration/billing-scale.test.js',
@@ -27,6 +26,7 @@ export const INTEGRATION_FILES = [
   'tests/integration/hmo-track-prices.test.js',
   'tests/integration/money-change-history.test.js',
   'tests/integration/org-purge.test.js',
+  'tests/integration/rls-isolation.test.js',
 ];
 
 export function unitFiles() {
