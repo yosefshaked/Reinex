@@ -227,7 +227,7 @@ export default function EmployeePaySummary({
       .catch((error) => {
         if (cancelled) return;
         console.error('Failed to load the pay summary', error);
-        toast.error(error?.message || 'טעינת סיכום השכר נכשלה.');
+        toast.apiError(error, { fallback: 'טעינת סיכום השכר נכשלה.' });
         setPay(null);
       })
       .finally(() => {

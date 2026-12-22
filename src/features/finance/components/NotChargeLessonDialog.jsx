@@ -57,7 +57,7 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
       onOpenChange(false);
       await onSaved?.();
     } catch (saveError) {
-      toast.error(saveError?.message || 'שמירת השינוי נכשלה.');
+      toast.apiError(saveError, { fallback: 'שמירת השינוי נכשלה.' });
     } finally {
       setSaving(false);
     }
