@@ -199,6 +199,7 @@ Waiting List  (3-column workspace)
 
 ```
 One-Time Customers
+├── "צור לקוח" → the new-client dialog (the same dialog opens from the calendar's add-lesson dialog and edits a customer): first name, last name, and a phone or an email (one of them is required, also by the API)
 ├── Card grid (one card per customer)
 └── Customer card (click) → Customer Detail `/one-time-customers/:id`
     ├── Tab: סקירה (Overview)

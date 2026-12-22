@@ -334,6 +334,11 @@ export default async function handler(context, req) {
       return respond(context, 400, { message: 'invalid_email' });
     }
 
+    // A client is created to be reached: a phone or an email is required.
+    if (!phoneResult.value && !emailResult.value) {
+      return respond(context, 400, { message: 'missing_contact' });
+    }
+
     const dateOfBirthResult = coerceOptionalDate(body?.date_of_birth ?? body?.dateOfBirth);
     if (!dateOfBirthResult.valid) {
       return respond(context, 400, { message: 'invalid_date_of_birth' });
@@ -434,6 +439,13 @@ export default async function handler(context, req) {
 
   if (beforeError) return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: beforeError });
   if (!beforeProfile) return respond(context, 404, { message: 'client_profile_not_found' });
+
+  // An edit may not remove the last way to reach the client.
+  const nextPhone = 'phone' in normalized.updates ? normalized.updates.phone : beforeProfile.phone;
+  const nextEmail = 'email' in normalized.updates ? normalized.updates.email : beforeProfile.email;
+  if ((beforeProfile.phone || beforeProfile.email) && !nextPhone && !nextEmail) {
+    return respond(context, 400, { message: 'missing_contact' });
+  }
 
   // The status is dated: a change here applies from today, through the atomic RPC.
   const { columns: columnUpdates, isActive } = takeStatusFromPayload(normalized.updates);

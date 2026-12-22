@@ -59,6 +59,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
   - **Erasure** (`system-admin-pseudonymize`) needs a student inactive today with no scheduled return.
 - **The personal price is dated** as well: `client_settings_history` key `price` (rule and helpers in [`80-finance-billing-payroll.md`](80-finance-billing-payroll.md) "Prices are dated too"); `students.special_rate` no longer exists. Write it only through `saveClientPriceVersion`.
 - One-time customers stay in `client_profiles` and may remain non-students.
+- A client is created to be reached: `POST /api/client-profiles` (the one create path, used by the one dialog `CreateClientProfileDialog.jsx`, from the one-time customers page and from the calendar) requires a phone or an email (`missing_contact`), and `PATCH` refuses an edit that removes the last of them.
 - Instructors are scoped to their own students via lesson-template-derived IDs in [`../../api/_shared/instructor-student-scope.js`](../../api/_shared/instructor-student-scope.js).
   - **For the signed-in user, use `fetchStudentIdsForSignedInInstructor`** (or, when only the employee id is needed, `resolveActorInstructorId` in `api/_shared/calendar-editing.js`). The templates name the employee (`"Employees".id`), which is not the auth user id. `fetchStudentIdsByInstructor` takes an employee id.
   - **Why:** until 2026-12-01, `students-list`, `students-search` and `form-submissions` passed the user id, so an instructor saw no students and got 403 on their own student.
