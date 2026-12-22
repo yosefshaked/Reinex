@@ -61,7 +61,7 @@ The decisions were made with two outside reviews: Codex through the CLI, and Gem
     - The treatment code is not stored. The office finds it in the fund's form. Clalit needs the service provider, which is the instructor, so the screen shows the instructor's name.
     - Funds in the MVP: Clalit and Meuhedet. Maccabi is not included, but adding it must need no schema change.
     - Views: a month view, grouped by student, by date or by weekday.
-    - Stages of a line: waiting for marking → exception → ready → submitted and waiting (with a reminder after 60 days).
+    - Stages of a line: waiting for marking → exception → ready → submitted and waiting (the reminder after 60 days waits for notifications, issue #88).
     - Payment status is shown per provider and service month: paid in full, partly paid or not paid. A monthly amount cannot say which line it paid.
     - **Exception reasons, computed live:**
       - the authorization is not valid on the date, for example the fund's waiting period;
@@ -213,7 +213,7 @@ Each subtask is one commit, and the tests run before the next one starts.
 - credit split by kind (refundable, goodwill, opening balance);
 - an accountant sign-off on corrections;
 - the received amount per HMO line;
-- a reminder for a submitted month not paid 60 days after its submission (owner, 2026-12-20: there is no dashboard, and it returns with notifications; until then "open previous months" marks such a fund in red);
+- a reminder for a submitted month not paid 60 days after its submission (owner, 2026-12-20: there is no dashboard, and it returns with notifications, issue #88; until then "open previous months" marks such a fund in red);
 - a submission file in a fund's own format (owner, 2026-12-17: Meuhedet may accept an uploaded file; Clalit is typed on its website); a printed submission form only if the office pushes back on working digitally;
 - Maccabi.
 
