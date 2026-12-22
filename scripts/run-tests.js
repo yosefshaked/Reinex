@@ -18,6 +18,7 @@ import process from 'node:process';
 
 // Not listed: e2e-smoke and isolation-stress-test need a running Functions host.
 export const INTEGRATION_FILES = [
+  'tests/integration/attendance-lesson-status.test.js',
   'tests/integration/billing-facts.test.js',
   'tests/integration/billing-scale.test.js',
   'tests/integration/charge-waiver.test.js',
