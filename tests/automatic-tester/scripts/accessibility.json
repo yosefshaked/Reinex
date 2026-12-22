@@ -1,0 +1,37 @@
+{
+  "meta": {
+    "id": "accessibility",
+    "name": "Accessibility Menu",
+    "description": "The accessibility menu's readable-font mode: turning it on switches the whole app to the bundled Arimo font, and turning it off returns to Assistant.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-22T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": ["/calendar"],
+      "api_endpoints": []
+    }
+  },
+  "config": {
+    "timeout_ms": 15000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": true
+  },
+  "variables": {},
+  "workflows": [
+    {
+      "id": "readable-font-toggle",
+      "name": "Readable font on and off",
+      "steps": [
+        { "id": "login", "description": "Sign in as admin", "action": "login", "role": "admin" },
+        { "id": "assert-app-font", "description": "The app starts in the regular font", "action": "assert", "type": "visible", "selector": "html.a11y-dyslexia-font body", "not": true },
+        { "id": "open-menu", "description": "Open the accessibility menu", "action": "click", "selector": "button[aria-label='אפשרויות נגישות']" },
+        { "id": "turn-on", "description": "Turn on the readable font", "action": "click", "selector": "button[aria-label='הפעל גופן מותאם לדיסלקסיה']" },
+        { "id": "assert-on", "description": "The readable-font mode is applied to the page", "action": "assert", "type": "visible", "selector": "html.a11y-dyslexia-font body" },
+        { "id": "screenshot-on", "description": "Screenshot with the readable font", "action": "screenshot", "name": "readable-font-on" },
+        { "id": "turn-off", "description": "Turn the readable font off again", "action": "click", "selector": "button[aria-label='הפעל גופן מותאם לדיסלקסיה']" },
+        { "id": "assert-off", "description": "The page is back to the regular font", "action": "assert", "type": "visible", "selector": "html.a11y-dyslexia-font body", "not": true }
+      ]
+    }
+  ]
+}

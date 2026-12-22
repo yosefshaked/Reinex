@@ -7,6 +7,11 @@ import '@fontsource/assistant/400.css';
 import '@fontsource/assistant/500.css';
 import '@fontsource/assistant/600.css';
 import '@fontsource/assistant/700.css';
+// The accessibility "readable font" mode (Arimo: Arial's open twin, Hebrew and Latin). The browser downloads it only when the mode is on.
+import '@fontsource/arimo/400.css';
+import '@fontsource/arimo/500.css';
+import '@fontsource/arimo/600.css';
+import '@fontsource/arimo/700.css';
 import './index.css';
 import { installNumberInputWheelGuard } from './lib/number-input-wheel-guard.js';
 import AppShell from './components/layout/AppShell.jsx';

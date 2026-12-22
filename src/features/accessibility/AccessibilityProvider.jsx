@@ -37,7 +37,7 @@ const A11Y_CSS = `
 /* Dyslexia-friendly font family */
 .a11y-dyslexia-font,
 .a11y-dyslexia-font * {
-  font-family: 'Atkinson Hyperlegible', 'Comic Sans MS', 'Arial', system-ui, sans-serif !important;
+  font-family: 'Arimo', Arial, sans-serif !important;
   letter-spacing: 0.02em !important;
   word-spacing: 0.1em !important;
 }
