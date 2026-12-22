@@ -14,6 +14,9 @@ import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 
+// A fund pays a whole month at once, often more than the ₪100,000 one entry of a client allows.
+const MAX_FUND_PAYMENT_AGOROT = 1_000_000_000;
+
 /**
  * Money received from a fund for one service month (stage 7 S7). The amount is per month, not per
  * line: the dialog shows what the month will look like after it (paid in full, partly, the gap).
@@ -37,7 +40,7 @@ export default function HmoPaymentDialog({ open, onOpenChange, providerId, provi
 
   const expected = payment?.expected || 0;
   const received = payment?.received || 0;
-  const valid = isValidCurrencyInput(amount);
+  const valid = isValidCurrencyInput(amount, MAX_FUND_PAYMENT_AGOROT);
   const after = valid ? describePayment(paymentAfter(payment, toAgorot(amount))) : null;
 
   const save = async () => {
@@ -69,7 +72,9 @@ export default function HmoPaymentDialog({ open, onOpenChange, providerId, provi
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    // While the payment is saving the dialog stays open: closing it and opening it again would start
+    // a new entry (a new idempotency key) and could record the same payment twice.
+    <Dialog open={open} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
       <DialogContent className="max-w-lg" dir="rtl">
         <DialogHeader className="text-right">
           <DialogTitle>{`התקבל מ${providerName} · ${formatMonthKey(monthKey)}`}</DialogTitle>
@@ -83,7 +88,7 @@ export default function HmoPaymentDialog({ open, onOpenChange, providerId, provi
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label htmlFor="hmo-payment-amount">סכום שהתקבל</Label>
-            <CurrencyInput id="hmo-payment-amount" value={amount} onChange={setAmount} disabled={saving} />
+            <CurrencyInput id="hmo-payment-amount" value={amount} onChange={setAmount} disabled={saving} max={MAX_FUND_PAYMENT_AGOROT} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="hmo-payment-date">תאריך קבלה</Label>
