@@ -1454,14 +1454,12 @@ CREATE TABLE IF NOT EXISTS public.lesson_templates (
   flags jsonb NULL,
   is_active boolean NOT NULL DEFAULT true,
   version int NOT NULL DEFAULT 1,
-  supersedes_template_id uuid NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   metadata jsonb NULL,
   CONSTRAINT lesson_templates_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
   CONSTRAINT lesson_templates_instructor_employee_id_fkey FOREIGN KEY (instructor_employee_id) REFERENCES public."Employees"(id),
   CONSTRAINT lesson_templates_service_id_fkey FOREIGN KEY (service_id) REFERENCES public."Services"(id),
-  CONSTRAINT lesson_templates_supersedes_template_id_fkey FOREIGN KEY (supersedes_template_id) REFERENCES public.lesson_templates(id),
   CONSTRAINT lesson_templates_day_of_week_check CHECK (day_of_week IN ('sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'))
 );
 
@@ -3082,10 +3080,11 @@ BEGIN
   NEW.created_at := base_timestamp;
 
   IF NEW.expires_at IS NULL THEN
+    -- The Privacy Protection (Data Security) Regulations, reg. 10: the access record is kept for at
+    -- least 24 months. Critical events are kept 7 years. purge_expired_audit_log deletes the rest.
     NEW.expires_at := CASE COALESCE(NEW.retention_category, 'standard')
       WHEN 'critical' THEN base_timestamp + interval '7 years'
-      WHEN 'diagnostic' THEN base_timestamp + interval '90 days'
-      ELSE base_timestamp + interval '1 year'
+      ELSE base_timestamp + interval '24 months'
     END;
   END IF;
 
@@ -3983,14 +3982,21 @@ END $$;
 -- public.history_log (owner decisions 13 and 2026-12-22)
 -- =================================================================
 -- The detailed history of entities, for the system itself: every tracked change of a lesson, a
--- participant, an HMO authorization and a client's dated settings. Only record_history writes it,
+-- participant, an HMO authorization, a client's dated settings, a recurring template, a session
+-- report, the pay facts (non-lesson hours, bonuses and deductions, leave requests, manual leave
+-- balance adjustments) and the fields of an HMO submission line that change in place (the client's
+-- charge after a rejection, the closing). Tables that already keep a row per change (prices,
+-- rates, settings, the ledger, HMO month closures) are not tracked. Only record_history writes it,
 -- from triggers in the same transaction as the change, so no write path can skip it, and nothing
 -- expires it. audit_log is a different record: who did what, for usage and terms-of-use review,
 -- with no student data.
 --   * entity_table / entity_id: the changed row; entity_id stays when that row is deleted.
---   * related_ids: the lessons, students and client profiles of the change, before and after it,
---     so a lesson's history also finds a participant that moved in or out of it.
---   * old_values / new_values hold only the tracked fields (the trigger's arguments).
+--   * related_ids: the lessons, participants, students, client profiles and employees of the change,
+--     before and after it, so a lesson's history also finds a participant that moved in or out of it.
+--   * old_values / new_values hold only the tracked fields (the trigger's arguments). A dotted
+--     argument names a key inside a jsonb column: 'metadata.notes'.
+--   * Append-only: protect_log_rows refuses an update and a delete, except deleting an org's rows
+--     in an org purge or a restore (the x-reinex-log-delete header).
 --   * "who changed" is mandatory: changed_by (a user id) or changed_by_system (a code for a change
 --     the system made by itself, such as 'restore' or 'migration:0017_history_log'). record_history
 --     reads it from, in order: the signed-in user (auth.uid()); the x-reinex-actor request header,
@@ -4022,7 +4028,11 @@ DO $$
 BEGIN
   ALTER TABLE public.history_log DROP CONSTRAINT IF EXISTS history_log_entity_table_check;
   ALTER TABLE public.history_log ADD CONSTRAINT history_log_entity_table_check
-    CHECK (entity_table IN ('lesson_instances', 'lesson_participants', 'hmo_authorizations', 'client_settings_history'));
+    CHECK (entity_table IN (
+      'lesson_instances', 'lesson_participants', 'hmo_authorizations', 'client_settings_history',
+      'lesson_templates', 'form_submissions', 'insurance_submissions', 'employee_attendance_records',
+      'finance_corrections', 'employee_leave_entries', 'employee_leave_balance_events'
+    ));
   ALTER TABLE public.history_log DROP CONSTRAINT IF EXISTS history_log_operation_check;
   ALTER TABLE public.history_log ADD CONSTRAINT history_log_operation_check
     CHECK (operation IN ('insert', 'update', 'delete'));
@@ -4067,6 +4077,7 @@ DECLARE
   v_old_values jsonb := NULL;
   v_new_values jsonb := NULL;
   v_related uuid[];
+  v_related_keys text[] := ARRAY['lesson_instance_id', 'lesson_participant_id', 'student_id', 'client_profile_id', 'employee_id', 'instructor_employee_id'];
   v_field text;
   v_headers json;
   v_user uuid := auth.uid();
@@ -4074,7 +4085,8 @@ DECLARE
   v_request text;
 BEGIN
   FOREACH v_field IN ARRAY v_fields LOOP
-    IF TG_OP <> 'UPDATE' OR (v_old -> v_field) IS DISTINCT FROM (v_new -> v_field) THEN
+    IF TG_OP <> 'UPDATE'
+      OR (v_old #> string_to_array(v_field, '.')) IS DISTINCT FROM (v_new #> string_to_array(v_field, '.')) THEN
       v_changed := v_changed || v_field;
     END IF;
   END LOOP;
@@ -4107,17 +4119,17 @@ BEGIN
   ), 120);
 
   IF v_old IS NOT NULL THEN
-    SELECT jsonb_object_agg(f, v_old -> f) INTO v_old_values FROM unnest(v_fields) AS f;
+    SELECT jsonb_object_agg(f, v_old #> string_to_array(f, '.')) INTO v_old_values FROM unnest(v_fields) AS f;
   END IF;
   IF v_new IS NOT NULL THEN
-    SELECT jsonb_object_agg(f, v_new -> f) INTO v_new_values FROM unnest(v_fields) AS f;
+    SELECT jsonb_object_agg(f, v_new #> string_to_array(f, '.')) INTO v_new_values FROM unnest(v_fields) AS f;
   END IF;
 
   SELECT COALESCE(array_agg(DISTINCT v::uuid), '{}') INTO v_related
   FROM (
-    SELECT v_old ->> k AS v FROM unnest(ARRAY['lesson_instance_id', 'student_id', 'client_profile_id']) AS k
+    SELECT v_old ->> k AS v FROM unnest(v_related_keys) AS k
     UNION ALL
-    SELECT v_new ->> k FROM unnest(ARRAY['lesson_instance_id', 'student_id', 'client_profile_id']) AS k
+    SELECT v_new ->> k FROM unnest(v_related_keys) AS k
   ) AS ids
   WHERE v IS NOT NULL AND v <> '';
 
@@ -4172,6 +4184,131 @@ CREATE OR REPLACE TRIGGER trg_client_settings_history_history
   AFTER INSERT OR UPDATE OR DELETE ON public.client_settings_history
   FOR EACH ROW
   EXECUTE FUNCTION public.record_history('setting_key', 'effective_date', 'settings_value');
+
+-- A recurring template is edited in place; its history says who moved it and when.
+CREATE OR REPLACE TRIGGER trg_lesson_templates_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.lesson_templates
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history(
+    'student_id', 'instructor_employee_id', 'service_id', 'day_of_week', 'time_of_day',
+    'duration_minutes', 'valid_from', 'valid_until', 'price_override', 'is_active'
+  );
+
+-- A session report (a submission of a lesson participant) can be edited after it was submitted.
+-- The submission itself is its row (submitted_at); the edits and a deletion are recorded, and the
+-- first edit's old_values hold the answers as submitted.
+CREATE OR REPLACE TRIGGER trg_session_reports_history
+  AFTER UPDATE OR DELETE ON public.form_submissions
+  FOR EACH ROW
+  WHEN (OLD.lesson_participant_id IS NOT NULL)
+  EXECUTE FUNCTION public.record_history('answers', 'metadata.notes', 'reviewed_by', 'reviewed_at', 'locked_at');
+
+-- A submission line records its submission, voiding, rejection and resolution with who and when in
+-- its own columns. Only the fields that can change again are tracked.
+CREATE OR REPLACE TRIGGER trg_insurance_submissions_history
+  AFTER UPDATE ON public.insurance_submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history('client_charge', 'resolution', 'resolution_note');
+
+-- Pay facts are edited and deleted in place, and pay is computed from them live.
+CREATE OR REPLACE TRIGGER trg_employee_attendance_records_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.employee_attendance_records
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history('employee_id', 'attendance_date', 'status', 'other_minutes', 'notes');
+
+CREATE OR REPLACE TRIGGER trg_finance_corrections_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.finance_corrections
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history('employee_id', 'correction_type', 'amount', 'effective_date', 'notes');
+
+CREATE OR REPLACE TRIGGER trg_employee_leave_entries_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.employee_leave_entries
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history(
+    'employee_id', 'leave_type', 'status', 'duration_mode', 'half_day_part', 'start_date', 'end_date',
+    'reason', 'notes', 'approved_by'
+  );
+
+-- Usage rows are rebuilt from the leave request on every save (employee_leave_days likewise), so
+-- only the manual balance rows are tracked.
+CREATE OR REPLACE TRIGGER trg_employee_leave_balance_events_history_insert
+  AFTER INSERT ON public.employee_leave_balance_events
+  FOR EACH ROW
+  WHEN (NEW.event_type <> 'usage')
+  EXECUTE FUNCTION public.record_history('employee_id', 'event_type', 'leave_type', 'quantity_days', 'effective_date', 'notes');
+
+CREATE OR REPLACE TRIGGER trg_employee_leave_balance_events_history_change
+  AFTER UPDATE OR DELETE ON public.employee_leave_balance_events
+  FOR EACH ROW
+  WHEN (OLD.event_type <> 'usage')
+  EXECUTE FUNCTION public.record_history('employee_id', 'event_type', 'leave_type', 'quantity_days', 'effective_date', 'notes');
+
+-- =================================================================
+-- audit_log and history_log are append-only
+-- =================================================================
+-- The Privacy Protection (Data Security) Regulations, reg. 10, require the access record to be
+-- protected from change. protect_log_rows refuses an update and a delete on both tables, except:
+--   * the reinex.log_maintenance setting (purge_expired_audit_log and migrations set it);
+--   * the foreign key's ON DELETE SET NULL on audit_log.org_id;
+--   * deleting history_log rows with the x-reinex-log-delete header 'org_purge' or 'restore', sent
+--     only from the service role by the org purge and the restore (they replace an org's data).
+CREATE OR REPLACE FUNCTION public.protect_log_rows()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_headers json;
+BEGIN
+  IF current_setting('reinex.log_maintenance', true) = 'on' THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'audit_log' AND NEW.org_id IS NULL
+    AND (to_jsonb(NEW) - 'org_id') = (to_jsonb(OLD) - 'org_id') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'DELETE' AND TG_TABLE_NAME = 'history_log' AND auth.role() = 'service_role' THEN
+    BEGIN
+      v_headers := NULLIF(current_setting('request.headers', true), '')::json;
+    EXCEPTION WHEN others THEN
+      v_headers := NULL;
+    END;
+    IF v_headers ->> 'x-reinex-log-delete' IN ('org_purge', 'restore') THEN
+      RETURN OLD;
+    END IF;
+  END IF;
+  RAISE EXCEPTION 'log_append_only: % on % is not allowed', TG_OP, TG_TABLE_NAME;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER trg_audit_log_append_only
+  BEFORE UPDATE OR DELETE ON public.audit_log
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_log_rows();
+
+CREATE OR REPLACE TRIGGER trg_history_log_append_only
+  BEFORE UPDATE OR DELETE ON public.history_log
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_log_rows();
+
+-- Deletes the audit_log rows past their expiry (set_audit_log_expiry). The nightly job
+-- (api/backup-run) calls it. history_log never expires.
+CREATE OR REPLACE FUNCTION public.purge_expired_audit_log()
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  PERFORM set_config('reinex.log_maintenance', 'on', true);
+  DELETE FROM public.audit_log WHERE expires_at < now();
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  PERFORM set_config('reinex.log_maintenance', 'off', true);
+  RETURN v_count;
+END;
+$$;
 
 -- =================================================================
 -- Tenant Public Domain Tables — RLS + Diagnostics
@@ -7671,6 +7808,8 @@ REVOKE ALL ON FUNCTION public.create_organization(text) FROM PUBLIC, anon, authe
 GRANT EXECUTE ON FUNCTION public.create_organization(text) TO authenticated;
 REVOKE ALL ON FUNCTION public.get_active_org_id() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.get_active_org_id() TO authenticated;
+REVOKE ALL ON FUNCTION public.purge_expired_audit_log() FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.purge_expired_audit_log() TO service_role;
 REVOKE ALL ON FUNCTION public.get_public_base_tables() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.get_public_base_tables() TO service_role;
 REVOKE ALL ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;

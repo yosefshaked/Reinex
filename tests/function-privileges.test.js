@@ -33,7 +33,7 @@ test('the snapshot passes the function privileges check', () => {
 
 test('every SECURITY DEFINER signature in the snapshot has exactly one entry', () => {
   const definers = [...findSecurityDefinerFunctions(SETUP_SQL_SCRIPT)].sort();
-  assert.equal(definers.length, 12);
+  assert.equal(definers.length, 13);
   for (const key of definers) {
     assert.ok(byKey.has(key), key);
   }
@@ -107,7 +107,10 @@ test('migration 0006 covers every SECURITY DEFINER entry with the same roles as 
   const rows = [...migration.matchAll(/\('(public\.[^']+)', '([^']*)'\)/g)]
     .map((match) => ({ signature: match[1], grants: match[2] }));
   const definers = findSecurityDefinerFunctions(SETUP_SQL_SCRIPT);
-  const definerEntries = FUNCTION_EXECUTE_GRANTS.filter((entry) => definers.has(keyOfSignature(entry.signature)));
+  // SECURITY DEFINER functions added after 0006: the snapshot's last section grants them.
+  const addedAfter0006 = new Set(['public.purge_expired_audit_log()']);
+  const definerEntries = FUNCTION_EXECUTE_GRANTS
+    .filter((entry) => definers.has(keyOfSignature(entry.signature)) && !addedAfter0006.has(entry.signature));
   assert.equal(rows.length, definerEntries.length);
   for (const entry of definerEntries) {
     const row = rows.find((candidate) => candidate.signature === entry.signature);

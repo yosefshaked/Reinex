@@ -29,6 +29,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { createActorClient } from '../_shared/history-actor.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { ensureOrgPermissions } from '../_shared/permissions-utils.js';
 import {
@@ -1110,10 +1111,10 @@ export default async function sessionReports(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSingleClient(env);
+  const authClient = createSingleClient(env);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (err) {
     context.log?.error?.('session-reports: auth failed', { message: err?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -1122,6 +1123,8 @@ export default async function sessionReports(context, req) {
     return respond(context, 401, { message: 'invalid_or_expired_token' });
   }
   const userId = authResult.data.user.id;
+  // Edits of a submitted report are recorded in history_log with this user.
+  const supabase = createActorClient(env, { userId, requestId: context.invocationId });
 
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);

@@ -14,6 +14,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { withEmbeddedStatusToday } from '../_shared/client-status.js';
+import { logRecordAccess } from '../_shared/tenant-audit.js';
 
 const EXPORT_COLUMNS = [
   'extraction_reason',
@@ -386,6 +387,8 @@ export default async function handler(context, req) {
     bufferLength: buffer.length,
     contentType: 'text/csv; charset=utf-8',
   });
+
+  await logRecordAccess(supabase, { orgId, userId, resourceType: 'students', action: 'exported' });
 
   const response = {
     status: 200,

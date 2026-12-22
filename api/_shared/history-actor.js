@@ -17,6 +17,19 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from './supabase-a
 export const HISTORY_ACTOR_HEADER = 'x-reinex-actor';
 export const HISTORY_REQUEST_HEADER = 'x-reinex-request-id';
 
+/**
+ * history_log is append-only (protect_log_rows). An org purge and a restore replace an org's data,
+ * so their clients send this header ('org_purge' or 'restore') to delete the org's history rows.
+ */
+export const HISTORY_LOG_DELETE_HEADER = 'x-reinex-log-delete';
+
+export function historyLogDeleteOptions(purpose) {
+  if (purpose !== 'org_purge' && purpose !== 'restore') {
+    throw new Error(`history_log delete purpose must be org_purge or restore, got ${purpose}`);
+  }
+  return { global: { headers: { [HISTORY_LOG_DELETE_HEADER]: purpose } } };
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SYSTEM_CODE_PATTERN = /^[a-z0-9_.:-]{1,80}$/;
 

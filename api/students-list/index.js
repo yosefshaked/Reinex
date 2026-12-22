@@ -63,6 +63,7 @@ import {
   withClientPriceToday,
 } from '../_shared/client-price.js';
 import { createActorClient } from '../_shared/history-actor.js';
+import { logRecordAccess } from '../_shared/tenant-audit.js';
 
 const CLIENT_PROFILE_FIELD_NAMES = new Set([
   'first_name',
@@ -1083,6 +1084,7 @@ export default async function handler(context, req) {
         // Non-fatal: return student without guardian data
       }
 
+      await logRecordAccess(supabase, { orgId, userId, resourceType: 'student', resourceId: singleStudentId, action: 'viewed' });
       return respond(context, 200, mergeStudentWithClientProfile(
         singleStudent,
         clientProfiles.get(singleStudent.client_profile_id) || null,

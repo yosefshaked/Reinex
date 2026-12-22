@@ -98,3 +98,8 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   and "who changed" becomes mandatory (`changed_by` or `changed_by_system`, exactly one; rows that
   recorded no user get 'unrecorded'). The old triggers and `record_money_change` are dropped. Run it
   before `setup-sql.js`, which creates `record_history` and the triggers, now also on `lesson_instances`.
+- `0018_history_scope_and_log_protection.sql` - drops `lesson_templates.supersedes_template_id` (never
+  written or read; a template's earlier states are now in `history_log`) and gives `audit_log` rows
+  with a shorter expiry `created_at + 24 months`. Run it before `setup-sql.js`, which adds the history
+  triggers on templates, session reports, the pay facts and `insurance_submissions`, makes `audit_log`
+  and `history_log` append-only (`protect_log_rows`), and adds `purge_expired_audit_log()`.

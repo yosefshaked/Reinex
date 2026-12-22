@@ -4,7 +4,7 @@ import { createSingleClient, readEnv, respond, resolveOrgId, parseRequestBody, e
 import { decryptBackup, validateBackupManifest, restoreTenantData } from '../_shared/backup-utils.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { createActorClient } from '../_shared/history-actor.js';
+import { createActorClient, historyLogDeleteOptions } from '../_shared/history-actor.js';
 
 function checkRestorePermission(orgSettings) {
   if (!orgSettings || !orgSettings.permissions) {
@@ -116,7 +116,7 @@ export default async function restore(context, req) {
     }
 
     // The restored rows carry the user to history_log (api/_shared/history-actor.js).
-    const restoreClient = createActorClient(env, { userId, requestId: context.invocationId });
+    const restoreClient = createActorClient(env, { userId, requestId: context.invocationId }, historyLogDeleteOptions('restore'));
     const result = await restoreTenantData(restoreClient, manifest, { clearExisting: false });
 
     await appendRestoreHistory(supabase, orgId, {

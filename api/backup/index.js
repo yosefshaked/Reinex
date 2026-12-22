@@ -176,6 +176,16 @@ export default async function backupRun(context, req) {
       results.errors.push({ stage: 'retention', message: cleanupError?.message || 'retention_cleanup_failed' });
     }
 
+    // audit_log retention: each row's expiry (at least 24 months, set_audit_log_expiry) has passed.
+    const { data: purgedAuditRows, error: auditPurgeError } = await supabase.rpc('purge_expired_audit_log');
+    if (auditPurgeError) {
+      context.log?.error?.('backup-run audit_log retention failed', { message: auditPurgeError.message });
+      results.failed += 1;
+      results.errors.push({ stage: 'audit_log_retention', message: auditPurgeError.message });
+    } else {
+      results.audit_log_purged = Number(purgedAuditRows) || 0;
+    }
+
     if (results.failed > 0) {
       context.log?.warn?.('backup-run completed with failures', {
         failed: results.failed,

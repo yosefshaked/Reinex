@@ -18,6 +18,7 @@ import puppeteer from 'puppeteer-core';
 import chromium from '@sparticuz/chromium-min';
 import { format, parseISO } from 'date-fns';
 import { he } from 'date-fns/locale';
+import { logRecordAccess } from '../_shared/tenant-audit.js';
 
 function respondStudentsExportError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -729,6 +730,8 @@ export default async function (context, req) {
       filename,
       sessionCount: reports.length,
     });
+
+    await logRecordAccess(supabase, { orgId, userId, resourceType: 'student', resourceId: studentId, action: 'exported' });
 
     context.res = {
       status: 200,

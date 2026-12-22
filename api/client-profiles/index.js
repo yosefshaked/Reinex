@@ -12,7 +12,7 @@ import {
   respond,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
+import { logRecordAccess, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import {
   coerceBooleanFlag,
   coerceEmail,
@@ -214,6 +214,7 @@ export default async function handler(context, req) {
       const [profileWithStatus] = await withStatusToday(supabase, orgId, [profile]);
       const { data: student } = await withOrgScope(supabase, 'students', orgId).select('id').eq('client_profile_id', clientProfileId).maybeSingle();
       const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileId);
+      await logRecordAccess(supabase, { orgId, userId, resourceType: 'client_profile', resourceId: clientProfileId, action: 'viewed' });
       return respond(context, 200, mergeClientProfile(profileWithStatus, student?.id || null, guardian || null));
     }
 

@@ -18,7 +18,7 @@ import { before, describe, it } from 'node:test';
 
 import { executePhases, TOMBSTONE_PRESERVED_COLUMNS } from '../../api/org-purge/execute-phases.js';
 import { DELETABLE_ENTRIES } from '../../api/org-purge/purge-manifest.js';
-import { createActorClient } from '../../api/_shared/history-actor.js';
+import { createActorClient, historyLogDeleteOptions } from '../../api/_shared/history-actor.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -34,6 +34,10 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(SUPABASE_URL).hostname
 
 // Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
 const admin = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
+// As api/org-purge/execute: the purge deletes the org's history_log rows, which only this header allows.
+const purgeClient = createActorClient(
+  { supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' }, historyLogDeleteOptions('org_purge'),
+);
 
 async function insertRows(table, rows) {
   const { data, error } = await admin.from(table).insert(rows).select('*');
@@ -117,7 +121,7 @@ describe('org purge on a real database (local stack)', () => {
     seed.kept = await seedOrg('kept');
     seed.keptBefore = await countsOf(seed.kept.orgId);
     seed.purgedBefore = await countsOf(seed.purged.orgId);
-    seed.result = await executePhases(admin, seed.purged.orgId, seed.purged.name, {}, {
+    seed.result = await executePhases(purgeClient, seed.purged.orgId, seed.purged.name, {}, {
       deleteManagedFiles: async () => ({ prefixes: [], deleted: 0, byosFilesKept: 0, skipped: true, error: null }),
     });
   });

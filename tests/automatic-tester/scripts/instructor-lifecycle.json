@@ -182,14 +182,15 @@
         },
         {
           "id": "create-template",
-          "description": "An active weekly template: this instructor, that student (service key)",
+          "description": "An active weekly template: this instructor, that student (service key; templates are tracked in history_log, so the write names the fixture as the actor)",
           "action": "apiCall",
           "method": "POST",
           "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_templates",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
             "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=representation"
+            "Prefer": "return=representation",
+            "x-reinex-actor": "system:tester_fixture"
           },
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
@@ -331,7 +332,8 @@
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
             "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=minimal"
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
           },
           "ignoreStatus": [
             400

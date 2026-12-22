@@ -58,3 +58,15 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - Local export/import endpoints must remain org-scoped, owner/admin only, audit-logged, and non-destructive. Import must dry-run first, must never trust file `org_id`, must force the current authorized org, and must not implement `clearExisting`.
 - Document binary files are excluded from local export/import v1. Only `Documents` metadata may be included, and imported metadata must not point to the original provider URL/path as if the binary was available.
 - Audit logs redact sensitive values before returning them.
+
+## The audit log
+`audit_log` records who did what: the user and role, the action (`event_type`), the record by type and id, the org and when. It serves usage and terms-of-use review and the access record of the Privacy Protection (Data Security) Regulations, reg. 10 (owner decisions 2026-12-22). What an entity looked like before and after a change is the entity history, `history_log` ([`30-backend-shared-helpers.md`](30-backend-shared-helpers.md) "Who changed: history_log").
+- **No content.** A new audit write names the record by type and id and carries no personal or clinical values and no `beforeState` / `afterState`. **Limit today:** existing writers still pass states; they are removed together with the two columns once the owner decides whether client details get an entity history (plan [`student-billing-live.md`](../plans/finance/student-billing-live.md) S7f).
+- **Access to sensitive records is recorded** with `logRecordAccess(client, { orgId, userId, resourceType, resourceId, action })` from [`../../api/_shared/tenant-audit.js`](../../api/_shared/tenant-audit.js) (`action` 'viewed', 'downloaded' or 'exported'; event `access.<type>.<action>`): opening a student's file (`students-list/{id}`) or a client's file (`client-profiles/{id}`), viewing or downloading a document, exporting a student's PDF or the students' maintenance file. A new read of a whole file, a document or an export calls it.
+- **Kept at least 24 months** (reg. 10): `set_audit_log_expiry` gives a row 24 months, or 7 years for a critical event, and `purge_expired_audit_log()`, run by the nightly job (`api/backup`), deletes the expired rows. Nothing else deletes them.
+- **Append-only:** `protect_log_rows` refuses an update or a delete (the foreign key's `ON DELETE SET NULL` on `org_id` is the one update allowed).
+- **A failed write is tracked:** `logAuditEvent`, `logSystemAuditEvent` and `logTenantAuditEvent` save the failure to `error_events` (`audit_log_write_failed`) through `reportAuditWriteFailure` in [`../../api/_shared/audit-log.js`](../../api/_shared/audit-log.js), and the action goes on.
+
+The rest of the regulations (procedures, reviews, sign-ins, restore tests) is open in issue [#90](https://github.com/yosefshaked/Reinex/issues/90).
+
+**Why:** the access record must show who opened sensitive information, survive 24 months and not be changeable, or it proves nothing after a breach; and a copy of personal data in a log nobody reads is exposure with no use.

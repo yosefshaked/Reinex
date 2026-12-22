@@ -27,6 +27,11 @@ export const MANAGED_ROLES = Object.freeze(['PUBLIC', 'anon', 'authenticated', '
 export const FORBIDDEN_GRANTEES = Object.freeze(['PUBLIC', 'anon', 'app_user']);
 
 export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
+  {
+    signature: 'public.purge_expired_audit_log()',
+    grants: ['service_role'],
+    reason: 'api/backup-run (the nightly job) deletes the audit_log rows past their expiry.',
+  },
   // Called from the browser with the user's session; each raises 'unauthenticated' without a user.
   {
     signature: 'public.ensure_my_profile_exists(text, text, text, text)',
