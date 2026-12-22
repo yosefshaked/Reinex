@@ -106,6 +106,11 @@ export default function FinancialsPage() {
     }
   }, [activeOrgId, canViewFinancials, monthStart, session]);
 
+  // A policy change moves both sides: what clients are charged and what instructors are paid.
+  const reloadAfterPolicyChange = useCallback(async () => {
+    await Promise.all([loadBillingOverview(), loadPayroll()]);
+  }, [loadBillingOverview, loadPayroll]);
+
   useEffect(() => {
     if (!canViewFinancials) {
       return undefined;
@@ -187,8 +192,8 @@ export default function FinancialsPage() {
             <BillingSettingsWorkspace
               policies={billingPolicies}
               canMutateBillingPolicy={canMutateBillingPolicy}
-              onSaved={loadBillingOverview}
-              onChanged={loadBillingOverview}
+              onSaved={reloadAfterPolicyChange}
+              onChanged={reloadAfterPolicyChange}
             />
           </div>
         </DialogContent>

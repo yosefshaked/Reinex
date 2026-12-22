@@ -3,6 +3,7 @@ import { Info, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import ClientWalletWorkspace from '@/features/finance/components/ClientWalletWorkspace.jsx';
+import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
 import HmoAuthorizationManager from '@/features/students/components/HmoAuthorizationManager.jsx';
 import { isAdminRole, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { useServices } from '@/hooks/useOrgData.js';
@@ -97,8 +98,12 @@ export default function StudentBillingWorkspace({ studentId, onDataChanged = nul
   }
 
   const handleLoaded = useCallback((statement) => setIntakeNotice(statement?.intake_finance_notice || null), []);
-  // An authorization change moves charges between the fund and the client: reload the wallet.
-  const handleAuthorizationsChanged = useCallback(() => setWalletVersion((value) => value + 1), []);
+  // An authorization change moves charges between the fund and the client: reload the wallet, and
+  // tell the rest of the page (the balance in the student's header listens for the event).
+  const handleAuthorizationsChanged = useCallback(() => {
+    setWalletVersion((value) => value + 1);
+    window.dispatchEvent(new CustomEvent(WALLET_CHANGED_EVENT));
+  }, []);
 
   return (
     <div className="space-y-4">
