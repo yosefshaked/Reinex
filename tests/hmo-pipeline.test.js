@@ -160,21 +160,81 @@ test('the history says when an anomaly happened and who made it; a change before
   assert.deepEqual(line.anomaly, { reason: 'status_changed', participant_status: 'no_show', changed_at: '2027-02-05T10:00:00Z', changed_by: 'michal' });
 });
 
-test('a submitted line moved to another lesson after its submission is an anomaly; a move and a move back is not (S7e)', () => {
+test('a submitted line whose lesson moved stays in the month it was submitted for, with the new date and who moved it (S7f)', () => {
+  // Submitted for 20.01; the lesson moved to 10.02 on 06.02 (dana). The facts reach February too.
   const input = facts({
-    participants: [lesson('a', '2027-01-05'), lesson('c', '2027-01-19')],
-    submissions: [submission('sub-a', 'a'), submission('sub-c', 'c')],
+    participants: [lesson('a', '2027-02-10'), lesson('b', '2027-01-12')],
+    submissions: [submission('sub-a', 'a'), submission('sub-b', 'b')],
+  });
+  const moved = [{
+    submission_id: 'sub-a', lesson_participant_id: 'a', submitted_lesson_id: 'li-a', submitted_start: '2027-01-20T08:00:00Z',
+    current_lesson_id: 'li-a', current_start: '2027-02-10T08:00:00Z',
+  }];
+  const history = [{
+    entity_table: 'lesson_instances', entity_id: 'li-a', changed_fields: ['datetime_start'],
+    old_values: { datetime_start: '2027-01-20T08:00:00Z' }, new_values: { datetime_start: '2027-02-10T08:00:00Z' },
+    changed_by: 'dana', changed_at: '2027-02-06T10:00:00Z',
+  }];
+  const { charges } = computeLiveCharges(input, { now: NOW });
+  const january = buildHmoMonth({ facts: input, charges, provider: PROVIDER, month: '2027-01', history, moved });
+  const line = january.lines.find((row) => row.lesson_participant_id === 'a');
+  assert.equal(line.stage, 'submitted');
+  assert.equal(line.lesson_date, '2027-01-20', 'the date it was submitted for');
+  assert.deepEqual(line.moved_to, { lesson_date: '2027-02-10', datetime_start: '2027-02-10T08:00:00Z' });
+  assert.deepEqual(line.anomaly, {
+    reason: 'date_changed', submitted_date: '2027-01-20', lesson_date: '2027-02-10', changed_at: '2027-02-06T10:00:00Z', changed_by: 'dana',
+  });
+  assert.equal(january.totals.submitted.count, 2, 'the moved line still counts in January');
+  assert.equal(january.payment.expected, 56000);
+
+  const february = buildHmoMonth({ facts: input, charges, provider: PROVIDER, month: '2027-02', history, moved });
+  assert.deepEqual(february.lines.map((row) => row.lesson_participant_id), [], 'not in February: it was submitted for January');
+});
+
+test('a move to another lesson on the same date is not an anomaly; a line is only in its own month (S7f)', () => {
+  const input = facts({
+    participants: [lesson('a', '2027-01-05'), lesson('feb', '2027-02-03')],
+    submissions: [submission('sub-a', 'a')],
   });
   const history = [
     participantChange('a', '2027-02-06T10:00:00Z', ['lesson_instance_id'], { old: { lesson_instance_id: 'li-old' }, next: { lesson_instance_id: 'li-a' }, by: 'dana' }),
-    participantChange('c', '2027-02-06T10:00:00Z', ['lesson_instance_id'], { old: { lesson_instance_id: 'li-c' }, next: { lesson_instance_id: 'li-x' } }),
-    participantChange('c', '2027-02-07T10:00:00Z', ['lesson_instance_id'], { old: { lesson_instance_id: 'li-x' }, next: { lesson_instance_id: 'li-c' } }),
   ];
   const result = month(input, { history });
-  const byId = Object.fromEntries(result.lines.map((line) => [line.lesson_participant_id, line.anomaly]));
-  assert.deepEqual(byId.a, { reason: 'lesson_changed', changed_at: '2027-02-06T10:00:00Z', changed_by: 'dana' });
-  assert.equal(byId.c, null, 'back on the lesson that was submitted');
-  assert.equal(result.totals.anomalies, 1);
+  assert.deepEqual(result.lines.map((line) => [line.lesson_participant_id, line.anomaly, line.moved_to]), [['a', null, null]]);
+});
+
+test('the amount changed after the submission is an anomaly: the authorization\'s own amount, or a track price written later (S7f)', () => {
+  const own = facts({
+    participants: [lesson('a', '2027-01-05')],
+    authorizations: [authorization({ covered_insurer_claim_amount: 30000 })],
+    submissions: [submission('sub-a', 'a')],
+  });
+  const ownChange = (oldAmount, newAmount, at) => ({
+    entity_table: 'hmo_authorizations', entity_id: 'auth-1', changed_fields: ['covered_insurer_claim_amount'],
+    old_values: { covered_insurer_claim_amount: oldAmount }, new_values: { covered_insurer_claim_amount: newAmount },
+    changed_by: 'yossi', changed_at: at,
+  });
+  const [changedLine] = month(own, { history: [ownChange(28000, 30000, '2027-02-08T10:00:00Z')] }).lines;
+  assert.deepEqual(changedLine.anomaly, { reason: 'amount_changed', changed_at: '2027-02-08T10:00:00Z', changed_by: 'yossi' });
+  const [backLine] = month(facts({ ...own, authorizations: [authorization({ covered_insurer_claim_amount: 28000 })] }), {
+    history: [ownChange(28000, 30000, '2027-02-08T10:00:00Z'), ownChange(30000, 28000, '2027-02-09T10:00:00Z')],
+  }).lines;
+  assert.equal(backLine.anomaly, null, 'changed and changed back');
+
+  const track = facts({
+    participants: [lesson('a', '2027-01-05')],
+    submissions: [submission('sub-a', 'a')],
+    trackPriceRows: [
+      { track_id: 'tr-1', effective_date: '2000-01-01', customer_charge_amount: 4500, insurer_claim_amount: 28000, post_coverage_customer_charge_amount: null, created_at: '2026-01-01T00:00:00Z' },
+      { track_id: 'tr-1', effective_date: '2027-01-01', customer_charge_amount: 4500, insurer_claim_amount: 31000, post_coverage_customer_charge_amount: null, created_at: '2027-02-10T09:00:00Z', created_by: 'michal' },
+    ],
+  });
+  const [trackLine] = month(track).lines;
+  assert.deepEqual(trackLine.anomaly, { reason: 'amount_changed', changed_at: '2027-02-10T09:00:00Z', changed_by: 'michal' });
+  assert.equal(trackLine.claim_amount, 31000, 'the amount today');
+
+  const before = facts({ ...track, trackPriceRows: track.trackPriceRows.map((row) => ({ ...row, created_at: '2026-12-01T00:00:00Z' })) });
+  assert.equal(month(before).lines[0].anomaly, null, 'a price written before the submission is what was submitted');
 });
 
 test('an authorization changed after the submission so the lesson is no longer covered: the authorization change is the cause (S7e)', () => {

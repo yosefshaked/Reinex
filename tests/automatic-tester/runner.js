@@ -229,6 +229,9 @@ function buildDynamicVars() {
     CURRENT_MONTH_KEY: todayKey().slice(0, 7),
     NEXT_MONTH_FIRST_DAY: addMonths(firstDayOfMonth(todayKey()), 1),
     NEXT_MONTH_FIRST_DAY_DISPLAY: addMonths(firstDayOfMonth(todayKey()), 1).split('-').reverse().join('.'),
+    // The first of next month as the HMO screen shows a day ('DD.MM'), and its month key.
+    NEXT_MONTH_FIRST_DAY_MONTH: addMonths(firstDayOfMonth(todayKey()), 1).slice(5).split('-').reverse().join('.'),
+    NEXT_MONTH_KEY: addMonths(firstDayOfMonth(todayKey()), 1).slice(0, 7),
     // A future range for a scheduled suspension and its return date (dated client status).
     MONTH_AFTER_NEXT_FIRST_DAY: addMonths(firstDayOfMonth(todayKey()), 2),
     MONTH_AFTER_NEXT_FIRST_DAY_DISPLAY: addMonths(firstDayOfMonth(todayKey()), 2).split('-').reverse().join('.'),

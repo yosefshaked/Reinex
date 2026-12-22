@@ -435,4 +435,38 @@ describe('the HMO pipeline month (local stack)', () => {
     assert.equal(after.anomaly.changed_by, userId, 'the trigger records who made the change');
     assert.ok(Date.parse(after.anomaly.changed_at) > Date.parse(before.submission.submitted_at), 'after the submission');
   });
+
+  it('a submitted lesson moved to another month stays in the month it was submitted for (S7f)', async () => {
+    const { orgId, userId } = seed.org;
+    const asUser = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { userId });
+    const beforeMonth = await view();
+    const before = beforeMonth.lines.find((line) => line.lesson_participant_id === seed.third.id);
+    assert.equal(before.stage, 'submitted');
+    const moveTo = async (datetimeStart) => {
+      const { error } = await asUser.from('lesson_instances').update({ datetime_start: datetimeStart })
+        .eq('org_id', orgId).eq('id', seed.third.lesson_instance_id);
+      assert.ifError(error);
+    };
+    await moveTo('2027-02-09T08:00:00Z');
+
+    const { data: moved, error } = await admin.rpc('hmo_moved_submissions', { p_org_id: orgId, p_from: '2027-01-01', p_to: '2027-01-31' });
+    assert.ifError(error);
+    assert.deepEqual(moved.map((row) => [row.submission_id, Date.parse(row.submitted_start)]), [[before.submission.id, Date.parse('2027-01-19T08:00:00Z')]]);
+
+    const january = await view();
+    const line = january.lines.find((row) => row.lesson_participant_id === seed.third.id);
+    assert.equal(line.lesson_date, '2027-01-19', 'the date it was submitted for');
+    assert.equal(line.moved_to.lesson_date, '2027-02-09');
+    assert.equal(line.anomaly.reason, 'date_changed');
+    assert.equal(line.anomaly.changed_by, userId, 'who moved the lesson');
+    assert.equal(january.payment.expected, beforeMonth.payment.expected, 'January still expects it');
+
+    const february = await fetchHmoMonth(admin, { orgId, providerId: seed.provider.id, month: '2027-02', now: NOW });
+    assert.equal(february.lines.some((row) => row.lesson_participant_id === seed.third.id), false, 'not in February');
+
+    await moveTo('2027-01-19T08:00:00Z');
+    const back = (await view()).lines.find((row) => row.lesson_participant_id === seed.third.id);
+    assert.equal(back.moved_to, null);
+    assert.notEqual(back.anomaly?.reason, 'date_changed', 'back on its date');
+  });
 });

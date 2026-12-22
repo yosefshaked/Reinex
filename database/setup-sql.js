@@ -7573,6 +7573,82 @@ BEGIN
 END;
 $function$;
 
+-- The HMO lines whose lesson date changed after their submission (stage 7 S7f; owner decision
+-- 2026-12-22): a submitted line stays in the month it was submitted for, so the pipeline needs the
+-- lesson's date at the moment of submission. Nothing is copied at submission: the date is derived
+-- from history_log, from the participant's lesson then (the old value of its first lesson change
+-- after the submission) and that lesson's start then (the old value of its first start change after
+-- the submission; otherwise its start today, or the start it had when it was deleted). Returns only
+-- the lines whose local date differs today, with p_from/p_to those whose date then or today is in
+-- the range. Rejected lines are included: a rejection belongs to its submission's month.
+CREATE OR REPLACE FUNCTION public.hmo_moved_submissions(
+  p_org_id uuid,
+  p_from date DEFAULT NULL,
+  p_to date DEFAULT NULL,
+  p_time_zone text DEFAULT 'Asia/Jerusalem'
+)
+RETURNS TABLE (
+  submission_id uuid,
+  lesson_participant_id uuid,
+  submitted_lesson_id uuid,
+  submitted_start timestamptz,
+  current_lesson_id uuid,
+  current_start timestamptz
+)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+  WITH subs AS (
+    SELECT s.id, s.lesson_participant_id, s.submitted_at, p.lesson_instance_id AS current_lesson_id, li.datetime_start AS current_start
+    FROM public.insurance_submissions s
+    JOIN public.lesson_participants p ON p.org_id = s.org_id AND p.id = s.lesson_participant_id
+    JOIN public.lesson_instances li ON li.org_id = s.org_id AND li.id = p.lesson_instance_id
+    WHERE s.org_id = p_org_id AND s.voided_at IS NULL
+  ), at_submission AS (
+    SELECT subs.*, COALESCE((
+      SELECT NULLIF(h.old_values ->> 'lesson_instance_id', '')::uuid
+      FROM public.history_log h
+      WHERE h.org_id = p_org_id AND h.entity_table = 'lesson_participants' AND h.entity_id = subs.lesson_participant_id
+        AND h.operation = 'update' AND 'lesson_instance_id' = ANY (h.changed_fields) AND h.changed_at > subs.submitted_at
+      ORDER BY h.changed_at, h.id
+      LIMIT 1
+    ), subs.current_lesson_id) AS submitted_lesson_id
+    FROM subs
+  ), dated AS (
+    SELECT a.*, COALESCE(
+      (
+        SELECT NULLIF(h.old_values ->> 'datetime_start', '')::timestamptz
+        FROM public.history_log h
+        WHERE h.org_id = p_org_id AND h.entity_table = 'lesson_instances' AND h.entity_id = a.submitted_lesson_id
+          AND h.operation = 'update' AND 'datetime_start' = ANY (h.changed_fields) AND h.changed_at > a.submitted_at
+        ORDER BY h.changed_at, h.id
+        LIMIT 1
+      ),
+      (SELECT li.datetime_start FROM public.lesson_instances li WHERE li.org_id = p_org_id AND li.id = a.submitted_lesson_id),
+      (
+        SELECT NULLIF(h.old_values ->> 'datetime_start', '')::timestamptz
+        FROM public.history_log h
+        WHERE h.org_id = p_org_id AND h.entity_table = 'lesson_instances' AND h.entity_id = a.submitted_lesson_id
+          AND h.operation = 'delete'
+        ORDER BY h.changed_at DESC, h.id
+        LIMIT 1
+      )
+    ) AS submitted_start
+    FROM at_submission a
+  )
+  SELECT d.id, d.lesson_participant_id, d.submitted_lesson_id, d.submitted_start, d.current_lesson_id, d.current_start
+  FROM dated d
+  WHERE d.submitted_start IS NOT NULL
+    AND (d.submitted_start AT TIME ZONE p_time_zone)::date <> (d.current_start AT TIME ZONE p_time_zone)::date
+    AND (
+      p_from IS NULL OR p_to IS NULL
+      OR (d.submitted_start AT TIME ZONE p_time_zone)::date BETWEEN p_from AND p_to
+      OR (d.current_start AT TIME ZONE p_time_zone)::date BETWEEN p_from AND p_to
+    );
+$function$;
+
 -- =================================================================
 -- Saving and cancelling a leave entry (owner decision 2026-12-22; api/employee-leave). One
 -- transaction each: the entry, its leave days and their balance usage are written together, so a
@@ -7940,6 +8016,8 @@ REVOKE ALL ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) FROM
 GRANT EXECUTE ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.hmo_moved_submissions(uuid, date, date, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.hmo_moved_submissions(uuid, date, date, text) TO service_role;
 REVOKE ALL ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

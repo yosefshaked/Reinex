@@ -82,8 +82,10 @@ export function describeLineNote(line) {
     switch (line.anomaly.reason) {
       case 'status_changed':
         return `הוגש${submittedOn}, ואחר כך סומן "${describeParticipantStatus(line.anomaly.participant_status) || 'ללא נוכחות'}"${change}. יש לעדכן את הקופה.`;
-      case 'lesson_changed':
-        return `הוגש${submittedOn}, ואחר כך השיעור הועבר${change}. יש לבדוק מול הקופה את התאריך שהוגש.`;
+      case 'date_changed':
+        return `השיעור הוגש לתאריך ${formatDayMonth(line.anomaly.submitted_date)} והועבר אחר כך ל-${formatDayMonth(line.anomaly.lesson_date)}${change}. יש לעדכן את הקופה.`;
+      case 'amount_changed':
+        return `הוגש${submittedOn}, ומאז השתנה הסכום שהקופה משלמת על השיעור${change}. יש לבדוק מול הקופה.`;
       case 'coverage_changed':
         return `הוגש${submittedOn}, ומאז השיעור כבר לא מכוסה באישור${change}. יש לבדוק מול הקופה.`;
       default:

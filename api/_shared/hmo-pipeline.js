@@ -8,17 +8,21 @@
  *   - `unmarked`: a past lesson nobody marked; it is never submitted until it is marked attended;
  *   - `exception`: marked attended but the fund cannot be billed, with its reasons;
  *   - `ready`: covered by a valid authorization, nothing missing;
- *   - `submitted`: marked as submitted; `anomaly` says the lesson changed after its submission, and
- *     when and by whom, from history_log (stage 7 S7e);
+ *   - `submitted`: marked as submitted; `anomaly` says the lesson changed after its submission in a
+ *     way that harms the claim (its date, status, authorization or amount), and when and by whom,
+ *     from history_log (stage 7 S7e, S7f);
  *   - `rejected`: the fund rejected it and it is still open (owner decisions 2026-12-16): it leaves
  *     the expected amount and frees its slot; it is submitted again or closed;
  *   - `closed`: a rejected line closed without a new submission (it stays not paid).
  * A no-show or a cancellation is never submitted and is not a line, unless it was submitted first.
+ * A submitted (or rejected) line belongs to the month of its lesson date at the submission, even when
+ * the lesson moved later (hmo_moved_submissions derives that date from history_log; owner decision
+ * 2026-12-22); `moved_to` then gives the lesson's date today. Any other line is in its lesson's month.
  * A month paid less than submitted is closed with its gap only when no rejected line is open.
  */
 import { buildAccountDisplayName } from './account-profile.js';
 import { coerceAgorot } from './currency.js';
-import { currentMonthKey, diffDays, localDateKey, localMonthKey, todayKey } from './local-time.js';
+import { currentMonthKey, diffDays, localDateKey, localMonthKey, resolveOrgTimeZone, todayKey } from './local-time.js';
 import { computeLiveCharges, loadBillingFacts } from './billing-facts.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
@@ -85,54 +89,74 @@ function rowsAfter(rows, since) {
 
 const changed = (row, field) => (row.changed_fields || []).includes(field);
 
+const sortByTime = (rows) => rows.sort((left, right) => timeOf(left.changed_at) - timeOf(right.changed_at));
+
 /**
- * Whether the participant was moved to another lesson or student after the submission: the value
- * before the first such change is what was submitted, and it differs from today's. A move and a
- * move back is no change.
+ * The changes behind a different claim amount since the submission, or [] when it is the same: the
+ * authorization's own claim amount changed (and is not back to what it was), or, when it has none,
+ * the track price in force on the lesson date was written after the submission.
  */
-function movedAfterSubmission(participantRows, charge) {
-  for (const field of ['lesson_instance_id', 'student_id']) {
-    const first = participantRows.find((row) => changed(row, field));
-    const current = field === 'lesson_instance_id' ? charge.lesson_instance_id : charge.student_id;
-    if (first && text(first.old_values?.[field]) !== text(current)) return true;
+function amountChangeCauses({ charge, submission, authorization, authorizationRows, trackPriceRows }) {
+  if (!authorization) return [];
+  const ownChanges = authorizationRows.filter((row) => changed(row, 'covered_insurer_claim_amount'));
+  const own = authorization.covered_insurer_claim_amount;
+  if (ownChanges.length > 0) {
+    const before = ownChanges[0].old_values?.covered_insurer_claim_amount ?? null;
+    if (String(before ?? '') !== String(own ?? '')) return ownChanges;
   }
-  return false;
+  if (own !== null && own !== undefined) return [];
+  const trackId = text(authorization.provider_track_id);
+  const inForce = (trackPriceRows || [])
+    .filter((row) => text(row.track_id) === trackId && text(row.effective_date).slice(0, 10) <= text(charge.lesson_date))
+    .sort((left, right) => text(right.effective_date).localeCompare(text(left.effective_date)))[0];
+  const writtenAt = timeOf(inForce?.created_at);
+  const submittedAt = timeOf(submission.submitted_at);
+  if (!inForce || writtenAt === null || submittedAt === null || writtenAt <= submittedAt) return [];
+  return [{ changed_at: inForce.created_at, changed_by: inForce.created_by || null }];
 }
 
 /**
- * What changed in a submitted line since its submission; null when nothing did. The live facts say
- * what is different today; history_log (`history`, the rows of the participant and of
- * the submitted authorization) adds a move to another lesson or student, which the facts cannot
- * see, and the latest change behind the anomaly: `changed_at` and `changed_by` (null when the
- * history has no such row, for example a change from before the history existed).
+ * What changed in a submitted line since its submission that harms the claim; null when nothing did
+ * (owner decision 2026-12-22: only its status, its date, its coverage or authorization, or its
+ * amount; a move to another lesson on the same date is not one). `moved` is the line's
+ * hmo_moved_submissions row when its lesson date changed. history_log (`history`: the rows of the
+ * participant, of its lessons and of the submitted authorization) gives the latest change behind the
+ * anomaly: `changed_at` and `changed_by` (null when the history has no such row, for example a change
+ * from before the history existed).
  */
-function anomalyOf({ charge, submission, history }) {
+function anomalyOf({ charge, submission, history, moved, authorization, trackPriceRows }) {
   const participantRows = rowsAfter(history.participant.get(text(charge.lesson_participant_id)), submission.submitted_at);
+  const authorizationRows = rowsAfter(history.authorization.get(text(submission.hmo_authorization_id)), submission.submitted_at);
   let anomaly = null;
   let causes = [];
   if (charge.status !== ATTENDED) {
     anomaly = { reason: 'status_changed', participant_status: charge.status };
     causes = participantRows.filter((row) => changed(row, 'participant_status'));
-  } else if (movedAfterSubmission(participantRows, charge)) {
-    anomaly = { reason: 'lesson_changed' };
-    causes = participantRows.filter((row) => changed(row, 'lesson_instance_id') || changed(row, 'student_id'));
+  } else if (moved) {
+    anomaly = { reason: 'date_changed', submitted_date: localDateKey(moved.submitted_start), lesson_date: charge.lesson_date };
+    const lessonIds = [text(moved.submitted_lesson_id), text(charge.lesson_instance_id)];
+    causes = sortByTime([
+      ...participantRows.filter((row) => changed(row, 'lesson_instance_id')),
+      ...lessonIds.flatMap((id) => rowsAfter(history.lesson.get(id), submission.submitted_at).filter((row) => changed(row, 'datetime_start'))),
+    ]);
   } else if (charge.coverage_status !== 'covered' || text(charge.hmo_authorization_id) !== text(submission.hmo_authorization_id)) {
     anomaly = charge.coverage_status !== 'covered'
       ? { reason: 'coverage_changed', coverage_status: charge.coverage_status }
       : { reason: 'authorization_changed' };
-    causes = [
-      ...participantRows,
-      ...rowsAfter(history.authorization.get(text(submission.hmo_authorization_id)), submission.submitted_at),
-    ].sort((left, right) => timeOf(left.changed_at) - timeOf(right.changed_at));
+    causes = sortByTime([...participantRows, ...authorizationRows]);
+  } else {
+    causes = sortByTime(amountChangeCauses({ charge, submission, authorization, authorizationRows, trackPriceRows }));
+    if (causes.length > 0) anomaly = { reason: 'amount_changed' };
   }
   if (!anomaly) return null;
   const latest = causes[causes.length - 1] || null;
   return { ...anomaly, changed_at: latest?.changed_at || null, changed_by: latest?.changed_by || null };
 }
 
-/** The history_log rows by participant and by authorization. */
+/** The history_log rows by participant, by lesson and by authorization. */
 function indexHistory(rows = []) {
   const participant = new Map();
+  const lesson = new Map();
   const authorization = new Map();
   const push = (map, key, row) => {
     if (!key) return;
@@ -141,9 +165,10 @@ function indexHistory(rows = []) {
   };
   for (const row of rows) {
     if (row.entity_table === 'lesson_participants') push(participant, text(row.entity_id), row);
+    else if (row.entity_table === 'lesson_instances') push(lesson, text(row.entity_id), row);
     else if (row.entity_table === 'hmo_authorizations') push(authorization, text(row.entity_id), row);
   }
-  return { participant, authorization };
+  return { participant, lesson, authorization };
 }
 
 /**
@@ -184,10 +209,15 @@ function resubmitDecision({ charge, providerAuthorizations, client, provider, ac
  * its received payments for the month (`{ amount }`, reversals already removed); `closure` is the
  * month's active closure with a gap, if any. `history` is history_log of the submitted
  * lines (loadSubmissionHistory); without it an anomaly still shows, without when and by whom.
+ * `moved` are the hmo_moved_submissions rows of the month: a submitted line is in the month of its
+ * date at the submission, so the facts must also hold the lessons the month's moved lines are on now.
  */
-export function buildHmoMonth({ facts, charges, provider, month, payments = [], closure = null, history = [] }) {
+export function buildHmoMonth({ facts, charges, provider, month, payments = [], closure = null, history = [], moved = [] }) {
   const providerId = text(provider?.id);
   const historyIndex = indexHistory(history);
+  const range = monthRange(month);
+  const inMonth = (dateKey) => !range || (text(dateKey) >= range.from && text(dateKey) <= range.to);
+  const movedBySubmission = new Map((moved || []).map((row) => [text(row.submission_id), row]));
   const authorizations = facts?.authorizations || [];
   const authorizationById = new Map(authorizations.map((row) => [text(row.id), row]));
   const providerAuthorizationsOf = (studentId, serviceId) => authorizations.filter((row) => (
@@ -220,6 +250,10 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
     const submittedAuthorization = submittedRow ? authorizationById.get(text(submittedRow.hmo_authorization_id)) : null;
     const coveringAuthorization = authorizationById.get(text(charge.hmo_authorization_id)) || null;
     const providerAuthorizations = providerAuthorizationsOf(charge.student_id, charge.service_id);
+    // A submitted line is in the month of its lesson date at the submission; any other, of its lesson.
+    const movedRow = submittedRow ? movedBySubmission.get(text(submittedRow.id)) || null : null;
+    const lineDate = movedRow ? localDateKey(movedRow.submitted_start) : charge.lesson_date;
+    if (!inMonth(lineDate)) continue;
 
     // The line belongs to this fund by its submission, else by the authorization that covers it,
     // else by any authorization of this fund for the student and service.
@@ -235,7 +269,9 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
     let resubmitAuthorization = null;
     if (submission) {
       stage = 'submitted';
-      anomaly = anomalyOf({ charge, submission, history: historyIndex });
+      anomaly = anomalyOf({
+        charge, submission, history: historyIndex, moved: movedRow, authorization: submittedAuthorization, trackPriceRows: facts?.trackPriceRows,
+      });
     } else if (rejection) {
       stage = text(rejection.resolution) === 'closed' ? 'closed' : 'rejected';
       if (stage === 'rejected') {
@@ -264,8 +300,10 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
       client_profile_id: charge.client_profile_id,
       client_name: fullName(client),
       identity_number: text(client?.identity_number) || null,
-      lesson_date: charge.lesson_date,
-      datetime_start: charge.datetime_start,
+      lesson_date: lineDate,
+      datetime_start: movedRow ? movedRow.submitted_start : charge.datetime_start,
+      // The lesson's date today, when it moved after the submission.
+      moved_to: movedRow ? { lesson_date: charge.lesson_date, datetime_start: charge.datetime_start } : null,
       service_name: row.service_name || null,
       instructor_name: row.instructor_name || null,
       participant_status: charge.status,
@@ -443,12 +481,38 @@ async function loadMonthClosures(client, orgId, providerId, serviceMonth) {
   return data || [];
 }
 
-/** The month view of one fund, or null when the fund is not in the organisation. */
+/**
+ * The submitted lines whose lesson date changed after their submission (hmo_moved_submissions), with
+ * from/to those whose date then or today is in the range; all of them without a range.
+ */
+export async function loadMovedSubmissions(client, orgId, { from = null, to = null } = {}) {
+  const { data, error } = await client.rpc('hmo_moved_submissions', {
+    p_org_id: orgId,
+    p_from: from || null,
+    p_to: to || null,
+    p_time_zone: resolveOrgTimeZone(orgId),
+  });
+  if (error) throw error;
+  return data || [];
+}
+
+/**
+ * The facts of a month and its moved lines: the facts also reach the days the month's moved lines
+ * are on today, so their lessons are computed and kept in the month they were submitted for.
+ */
+async function loadMonthFacts(client, orgId, range) {
+  const moved = await loadMovedSubmissions(client, orgId, range);
+  const days = [range.from, range.to, ...moved.map((row) => localDateKey(row.current_start)).filter(Boolean)].sort();
+  const facts = await loadBillingFacts(client, orgId, { from: days[0], to: days[days.length - 1] });
+  return { facts, moved };
+}
+
 /**
  * The history (history_log) of a fund's submitted lines since their submission: the rows of each
- * submitted participant and of each submitted authorization, from the earliest submission on.
+ * submitted participant, of its lesson then and today, and of each submitted authorization, from the
+ * earliest submission on.
  */
-export async function loadSubmissionHistory(client, orgId, { submissions = [], authorizations = [], providerId }) {
+export async function loadSubmissionHistory(client, orgId, { submissions = [], authorizations = [], providerId, participants = [], moved = [] }) {
   const providerAuthorizationIds = new Set((authorizations || [])
     .filter((row) => text(row.provider_id) === text(providerId))
     .map((row) => text(row.id)));
@@ -463,13 +527,20 @@ export async function loadSubmissionHistory(client, orgId, { submissions = [], a
     .gte('changed_at', since);
   const participantIds = [...new Set(active.map((row) => text(row.lesson_participant_id)))];
   const authorizationIds = [...new Set(active.map((row) => text(row.hmo_authorization_id)))];
-  const [participants, authorizationRows] = await Promise.all([
+  const lessonByParticipant = new Map((participants || []).map((row) => [text(row.id), text(row.lesson_instance_id)]));
+  const lessonIds = [...new Set([
+    ...participantIds.map((id) => lessonByParticipant.get(id)),
+    ...(moved || []).map((row) => text(row.submitted_lesson_id)),
+  ].filter(Boolean))];
+  const [participantRows, lessonRows, authorizationRows] = await Promise.all([
     selectInChunks(query('lesson_participants'), 'entity_id', participantIds),
+    selectInChunks(query('lesson_instances'), 'entity_id', lessonIds),
     selectInChunks(query('hmo_authorizations'), 'entity_id', authorizationIds),
   ]);
-  if (participants.error) throw participants.error;
+  if (participantRows.error) throw participantRows.error;
+  if (lessonRows.error) throw lessonRows.error;
   if (authorizationRows.error) throw authorizationRows.error;
-  return [...(participants.data || []), ...(authorizationRows.data || [])];
+  return [...(participantRows.data || []), ...(lessonRows.data || []), ...(authorizationRows.data || [])];
 }
 
 export async function fetchHmoMonth(client, { orgId, providerId, month, now = new Date() }) {
@@ -477,16 +548,16 @@ export async function fetchHmoMonth(client, { orgId, providerId, month, now = ne
   if (!range) throw new Error('invalid_month');
   const provider = await loadProvider(client, orgId, normalizeString(providerId));
   if (!provider) return null;
-  const [facts, payments, closures] = await Promise.all([
-    loadBillingFacts(client, orgId, { from: range.from, to: range.to }),
+  const [{ facts, moved }, payments, closures] = await Promise.all([
+    loadMonthFacts(client, orgId, range),
     loadMonthPayments(client, orgId, provider.id, range.from),
     loadMonthClosures(client, orgId, provider.id, range.from),
   ]);
   const history = await loadSubmissionHistory(client, orgId, {
-    submissions: facts.submissions, authorizations: facts.authorizations, providerId: provider.id,
+    submissions: facts.submissions, authorizations: facts.authorizations, providerId: provider.id, participants: facts.participants, moved,
   });
   const { charges } = computeLiveCharges(facts, { now });
-  const view = buildHmoMonth({ facts, charges, provider, month, payments, closure: closures[0] || null, history });
+  const view = buildHmoMonth({ facts, charges, provider, month, payments, closure: closures[0] || null, history, moved });
   return { ...view, lines: await withActorNames(client, view.lines), payments };
 }
 
@@ -525,7 +596,7 @@ const WAITING_ORDER = { true: 1, false: 0 };
  * then what waits for the fund, then what is done; and the active funds with no lesson in the month.
  * Every fund is built from one load of the month's facts.
  */
-export function buildHmoFunds({ facts, charges, providers, month, paymentsByProvider = new Map(), closureByProvider = new Map() }) {
+export function buildHmoFunds({ facts, charges, providers, month, paymentsByProvider = new Map(), closureByProvider = new Map(), moved = [] }) {
   const funds = [];
   const withoutLessons = [];
   for (const provider of providers || []) {
@@ -536,6 +607,7 @@ export function buildHmoFunds({ facts, charges, providers, month, paymentsByProv
       month,
       payments: paymentsByProvider.get(text(provider.id)) || [],
       closure: closureByProvider.get(text(provider.id)) || null,
+      moved,
     });
     if (!view.progress) {
       withoutLessons.push({ id: view.provider.id, name: view.provider.name });
@@ -573,14 +645,14 @@ export async function fetchHmoFunds(client, { orgId, month, now = new Date() }) 
     .select('id, name, is_active, requires_authorization_reference')
     .eq('is_active', true);
   if (error) throw error;
-  const [facts, payments, closures] = await Promise.all([
-    loadBillingFacts(client, orgId, { from: range.from, to: range.to }),
+  const [{ facts, moved }, payments, closures] = await Promise.all([
+    loadMonthFacts(client, orgId, range),
     loadMonthPayments(client, orgId, null, range.from),
     loadMonthClosures(client, orgId, null, range.from),
   ]);
   const { charges } = computeLiveCharges(facts, { now });
   const closureByProvider = new Map(closures.map((row) => [text(row.hmo_provider_id), row]));
-  return buildHmoFunds({ facts, charges, providers: providers || [], month, paymentsByProvider: groupByProvider(payments), closureByProvider });
+  return buildHmoFunds({ facts, charges, providers: providers || [], month, paymentsByProvider: groupByProvider(payments), closureByProvider, moved });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -643,12 +715,13 @@ export async function fetchHmoOpenMonthCandidates(client, { orgId, now = new Dat
     .select('hmo_provider_id, service_month')
     .is('voided_at', null);
   if (closureError) throw closureError;
+  // A line is in the month of its lesson at the submission, even when the lesson moved later.
+  const movedStart = new Map((await loadMovedSubmissions(client, orgId)).map((row) => [text(row.submission_id), row.submitted_start]));
 
-  const submissions = rows.map((row) => ({
-    provider_id: row.authorization?.provider_id,
-    month: row.participant?.instance?.datetime_start ? localMonthKey(row.participant.instance.datetime_start) : null,
-    submitted_at: row.submitted_at,
-  }));
+  const submissions = rows.map((row) => {
+    const start = movedStart.get(text(row.id)) || row.participant?.instance?.datetime_start;
+    return { provider_id: row.authorization?.provider_id, month: start ? localMonthKey(start) : null, submitted_at: row.submitted_at };
+  });
   const grouped = groupOpenMonthCandidates({ submissions, closures: closures || [], currentMonth: currentMonthKey(undefined, now) });
 
   const { data: providers, error: providerError } = await selectInChunks(
@@ -676,7 +749,7 @@ export async function fetchHmoOpenMonthCandidates(client, { orgId, now = new Dat
  * line in the month. `open` is true when the month is not paid or partly paid, or has a rejected line
  * still open; `missing` is what the fund has not paid of the submitted amount.
  */
-export function buildHmoMonthBalances({ facts, charges, providers, month, paymentsByProvider = new Map(), closureByProvider = new Map() }) {
+export function buildHmoMonthBalances({ facts, charges, providers, month, paymentsByProvider = new Map(), closureByProvider = new Map(), moved = [] }) {
   const funds = [];
   for (const provider of providers || []) {
     const view = buildHmoMonth({
@@ -686,6 +759,7 @@ export function buildHmoMonthBalances({ facts, charges, providers, month, paymen
       month,
       payments: paymentsByProvider.get(text(provider.id)) || [],
       closure: closureByProvider.get(text(provider.id)) || null,
+      moved,
     });
     const { totals, payment } = view;
     if (totals.submitted.count === 0 && totals.rejected.count === 0 && payment.received === 0) continue;
@@ -710,14 +784,14 @@ export async function fetchHmoMonthBalances(client, { orgId, month, now = new Da
   const { data: providers, error } = await withOrgScope(client, 'hmo_providers', orgId)
     .select('id, name, is_active, requires_authorization_reference');
   if (error) throw error;
-  const [facts, payments, closures] = await Promise.all([
-    loadBillingFacts(client, orgId, { from: range.from, to: range.to }),
+  const [{ facts, moved }, payments, closures] = await Promise.all([
+    loadMonthFacts(client, orgId, range),
     loadMonthPayments(client, orgId, null, range.from),
     loadMonthClosures(client, orgId, null, range.from),
   ]);
   const { charges } = computeLiveCharges(facts, { now });
   const closureByProvider = new Map(closures.map((row) => [text(row.hmo_provider_id), row]));
-  return buildHmoMonthBalances({ facts, charges, providers: providers || [], month, paymentsByProvider: groupByProvider(payments), closureByProvider });
+  return buildHmoMonthBalances({ facts, charges, providers: providers || [], month, paymentsByProvider: groupByProvider(payments), closureByProvider, moved });
 }
 
 /**

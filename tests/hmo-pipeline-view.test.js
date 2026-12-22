@@ -83,11 +83,13 @@ test('an anomaly says when and by whom it changed, in the organisation\'s days (
   });
   assert.equal(describeLineNote(absent), 'הוגש ב-02.02, ואחר כך סומן "היעדרות" (05.02, מיכל). יש לעדכן את הקופה.', '22:30 UTC is the next day in Israel');
   const moved = line('m', {
-    stage: 'submitted', submission, anomaly: { reason: 'lesson_changed', changed_at: '2027-02-06T10:00:00Z', changed_by_name: null },
+    stage: 'submitted', submission, anomaly: { reason: 'date_changed', submitted_date: '2027-01-20', lesson_date: '2027-02-10', changed_at: '2027-02-06T10:00:00Z', changed_by_name: 'דנה' },
   });
-  assert.equal(describeLineNote(moved), 'הוגש ב-02.02, ואחר כך השיעור הועבר (06.02). יש לבדוק מול הקופה את התאריך שהוגש.');
+  assert.equal(describeLineNote(moved), 'השיעור הוגש לתאריך 20.01 והועבר אחר כך ל-10.02 (06.02, דנה). יש לעדכן את הקופה.');
   const uncovered = line('u', { stage: 'submitted', submission, anomaly: { reason: 'coverage_changed', changed_at: null } });
   assert.equal(describeLineNote(uncovered), 'הוגש ב-02.02, ומאז השיעור כבר לא מכוסה באישור. יש לבדוק מול הקופה.');
+  const amount = line('p', { stage: 'submitted', submission, anomaly: { reason: 'amount_changed', changed_at: '2027-02-10T09:00:00Z', changed_by_name: 'מיכל' } });
+  assert.equal(describeLineNote(amount), 'הוגש ב-02.02, ומאז השתנה הסכום שהקופה משלמת על השיעור (10.02, מיכל). יש לבדוק מול הקופה.');
 });
 
 test('the lines in one list, ordered by student, date or weekday', () => {

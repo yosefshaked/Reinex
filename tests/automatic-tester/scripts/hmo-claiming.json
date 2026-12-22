@@ -20,7 +20,9 @@
         "POST /api/lesson-instances",
         "PUT /api/calendar-attendance",
         "POST /api/billing",
-        "GET /api/billing"
+        "GET /api/billing",
+        "PUT /api/calendar/instances",
+        "POST /api/calendar/attendance"
       ]
     }
   },
@@ -1285,6 +1287,102 @@
           "id": "screenshot-anomaly",
           "action": "screenshot",
           "name": "hmo-pipeline-anomaly"
+        }
+      ]
+    },
+    {
+      "id": "ui-moved-line-stays-in-month",
+      "name": "UI – A submitted lesson moved to next month stays in the month it was submitted for (stage 7 S7f)",
+      "description": "The current month's line is marked attended again, then its lesson is moved to the first of next month through the real calendar endpoint. The line stays in this month with the date it was submitted for, its note gives the new date and the day of the move (read from the change history), and next month does not show it.",
+      "steps": [
+        {
+          "id": "mark-attended-again",
+          "action": "apiCall",
+          "description": "Mark the submitted lesson attended again",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{CURR_INSTANCE_ID}}",
+            "participant_id": "{{CURR_PARTICIPANT_ID}}",
+            "participant_status": "attended",
+            "is_excused": false
+          },
+          "expectedStatus": 200
+        },
+        {
+          "id": "move-lesson",
+          "action": "apiCall",
+          "description": "Move the lesson to the first of next month",
+          "method": "PUT",
+          "endpoint": "/api/calendar/instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "id": "{{CURR_INSTANCE_ID}}",
+            "datetime_start": "{{NEXT_MONTH_FIRST_DAY}}T08:00:00Z",
+            "metadata": {
+              "scheduling_override": {
+                "reason": "בדיקת העברת שיעור שהוגש לקופה"
+              }
+            }
+          },
+          "expectedStatus": 200
+        },
+        {
+          "id": "month-keeps-line",
+          "action": "apiCall",
+          "description": "This month keeps the line, with the date it was submitted for and the new one",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{CURRENT_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.lesson_participant_id": "{{CURR_PARTICIPANT_ID}}",
+            "lines.0.stage": "submitted",
+            "lines.0.anomaly.reason": "date_changed",
+            "lines.0.moved_to.lesson_date": "{{NEXT_MONTH_FIRST_DAY}}",
+            "totals.submitted.count": 1
+          }
+        },
+        {
+          "id": "next-month-without-line",
+          "action": "apiCall",
+          "description": "Next month does not show it: it was submitted for this month",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{NEXT_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.length": 0,
+            "totals.submitted.count": 0
+          }
+        },
+        {
+          "id": "click-payroll-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('שכר')",
+          "description": "Leave the funds tab, so entering it again loads the month again"
+        },
+        {
+          "id": "click-funds-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('גורמים מממנים')",
+          "description": "Back to the funds tab"
+        },
+        {
+          "id": "pick-provider",
+          "action": "click",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "Pick this run's fund"
+        },
+        {
+          "id": "assert-moved-note",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']",
+          "value": "והועבר אחר כך ל-{{NEXT_MONTH_FIRST_DAY_MONTH}} ({{TODAY_DAY_MONTH}}",
+          "description": "The note gives the new date and the day of the move"
+        },
+        {
+          "id": "screenshot-moved",
+          "action": "screenshot",
+          "name": "hmo-pipeline-moved-line"
         }
       ]
     }
