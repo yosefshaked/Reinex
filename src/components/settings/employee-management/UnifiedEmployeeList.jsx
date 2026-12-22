@@ -222,7 +222,7 @@ function DenseStat({ label, value, accent = 'slate' }) {
   return (
     <div className={cn('rounded-2xl border px-3 py-3 shadow-sm', accentClasses[accent] || accentClasses.slate)}>
       <div className="text-[11px] font-medium text-slate-500">{label}</div>
-      <div className="mt-1 text-xl font-extrabold leading-none">{value}</div>
+      <div className="mt-1 text-xl font-bold leading-none">{value}</div>
     </div>
   );
 }
@@ -942,7 +942,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     >
                       <div className="text-[11px] font-medium text-slate-500">חוסרים בכרטיס</div>
                       <div className="mt-1">
-                        <span className="text-xl font-extrabold leading-none">{currentEmployeeMissingCount}</span>
+                        <span className="text-xl font-bold leading-none">{currentEmployeeMissingCount}</span>
                       </div>
                     </div>
                   </PopoverTrigger>

@@ -9,7 +9,6 @@
   --calendar-primary: hsl(var(--primary));
   
   direction: rtl;
-  font-family: 'Nunito', system-ui, sans-serif;
 }
 
 /* Override default React Big Calendar styles with modern design */

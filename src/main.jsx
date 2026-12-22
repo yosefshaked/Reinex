@@ -2,6 +2,11 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+// The app font, bundled with the app (no request to an outside font server): the weights in use, 400-700.
+import '@fontsource/assistant/400.css';
+import '@fontsource/assistant/500.css';
+import '@fontsource/assistant/600.css';
+import '@fontsource/assistant/700.css';
 import './index.css';
 import { installNumberInputWheelGuard } from './lib/number-input-wheel-guard.js';
 import AppShell from './components/layout/AppShell.jsx';

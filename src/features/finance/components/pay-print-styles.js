@@ -2,8 +2,7 @@
  * The pay printouts' own document (see PrintPortal in PaySummaryPrint.jsx): the printout is laid out
  * in a hidden iframe, never in the app's page, so these styles apply only there.
  *
- * Font: the app itself loads no Hebrew web font (Tailwind's "Nunito" is not loaded; the screen uses
- * system fonts), so the printout uses installed fonts that have Hebrew: Arial (Windows, macOS, iOS),
+ * Font: the screen uses the Assistant web font, but the printout uses installed fonts that have Hebrew: Arial (Windows, macOS, iOS),
  * then Segoe UI and Tahoma (Windows), then Noto Sans Hebrew (Android, ChromeOS, Linux). Installed
  * fonts are embedded in "Save as PDF" as real fonts with selectable text; a downloaded web font
  * (Google's Noto Sans Hebrew) came out as Type3 glyph drawings, so none is loaded.
