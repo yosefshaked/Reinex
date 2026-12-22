@@ -38,6 +38,7 @@ import { findBlockingReportParticipantIds } from '../_shared/session-reports-gua
 import { buildLessonHistoryEvents, collectLessonHistoryReferenceIds } from '../_shared/lesson-history.js';
 import { checkInstructorRateForLesson } from '../_shared/employee-finance.js';
 import { createActorClient } from '../_shared/history-actor.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 
 function respondLessonInstanceError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -192,13 +193,9 @@ async function loadCreatedInstanceResponse(client, orgId, instanceId, fallbackIn
   }
 }
 
-const LESSON_HISTORY_AUDIT_ROW_LIMIT = 500;
-const LESSON_HISTORY_AUDIT_COLUMNS = 'id, event_type, action_category, resource_type, resource_id, actor_user_id, actor_email, actor_role, before_state, after_state, details, created_at';
+const LESSON_HISTORY_ROW_LIMIT = 500;
+const LESSON_HISTORY_COLUMNS = 'id, entity_table, entity_id, operation, changed_fields, old_values, new_values, changed_by, changed_by_system, request_id, changed_at';
 const LESSON_HISTORY_CORRECTION_COLUMNS = 'id, status, reason_text, instance_patch, participant_patches, effective_state, created_by, created_at';
-
-function emptyQueryResult() {
-  return Promise.resolve({ data: [], error: null });
-}
 
 function uniqueUuids(values = []) {
   return [...new Set(values.map((value) => normalizeUuid(value)).filter(Boolean))];
@@ -213,61 +210,53 @@ function buildPersonNameMap(rows) {
   return names;
 }
 
-// Lesson history for the dialog history tab: audit rows of the lesson and its participants plus
-// locked-lesson corrections, mapped to typed Hebrew events by lesson-history.js.
+// Lesson history for the dialog history tab: the lesson's history_log rows and those of the
+// participants whose related_ids name it, plus locked-lesson corrections, mapped to typed Hebrew
+// events by lesson-history.js.
 async function loadLessonHistoryEvents(client, orgId, instance, log) {
-  const participantIds = uniqueUuids((instance.participants || []).map((participant) => participant?.id));
-  const auditQuery = () => withOrgScope(client, 'audit_log', orgId).select(LESSON_HISTORY_AUDIT_COLUMNS);
-
-  const [lessonAudit, participantAudit, correctionsResult] = await Promise.all([
-    auditQuery()
-      .eq('resource_type', 'lesson_instance')
-      .eq('resource_id', instance.id)
-      .order('created_at', { ascending: false })
-      .limit(LESSON_HISTORY_AUDIT_ROW_LIMIT),
-    participantIds.length > 0
-      ? auditQuery()
-        .eq('resource_type', 'lesson_participant')
-        .in('resource_id', participantIds)
-        .order('created_at', { ascending: false })
-        .limit(LESSON_HISTORY_AUDIT_ROW_LIMIT)
-      : emptyQueryResult(),
+  const historyQuery = () => withOrgScope(client, 'history_log', orgId).select(LESSON_HISTORY_COLUMNS);
+  const [lessonRows, participantRows, correctionsResult] = await Promise.all([
+    historyQuery()
+      .eq('entity_table', 'lesson_instances')
+      .eq('entity_id', instance.id)
+      .order('changed_at', { ascending: false })
+      .limit(LESSON_HISTORY_ROW_LIMIT),
+    historyQuery()
+      .eq('entity_table', 'lesson_participants')
+      .contains('related_ids', [instance.id])
+      .order('changed_at', { ascending: false })
+      .limit(LESSON_HISTORY_ROW_LIMIT),
     withOrgScope(client, 'calendar_instance_corrections', orgId)
       .select(LESSON_HISTORY_CORRECTION_COLUMNS)
       .eq('original_instance_id', instance.id)
       .order('created_at', { ascending: true }),
   ]);
-  const failed = [lessonAudit, participantAudit, correctionsResult].find((result) => result?.error);
+  const failed = [lessonRows, participantRows, correctionsResult].find((result) => result?.error);
   if (failed) {
     throw failed.error;
   }
 
-  const auditRows = [...(lessonAudit.data || []), ...(participantAudit.data || [])];
+  const historyRows = [...(lessonRows.data || []), ...(participantRows.data || [])];
   const corrections = correctionsResult.data || [];
-  const { instructorIds, serviceIds } = collectLessonHistoryReferenceIds({ auditRows, corrections });
-  const employeeIds = uniqueUuids(instructorIds);
-  const serviceUuids = uniqueUuids(serviceIds);
-  const actorIds = uniqueUuids([
-    ...auditRows.map((row) => row?.actor_user_id),
-    ...corrections.map((row) => row?.created_by),
-    instance.created_by,
-  ]);
+  const { instructorIds, serviceIds, clientProfileIds, actorIds } = collectLessonHistoryReferenceIds({ historyRows, corrections });
 
-  // Display names are best-effort: a failed lookup falls back to generic labels / emails.
-  const [employeesResult, servicesResult, profilesResult] = await Promise.all([
-    employeeIds.length > 0
-      ? withOrgScope(client, 'Employees', orgId).select('id, first_name, last_name').in('id', employeeIds)
-      : emptyQueryResult(),
-    serviceUuids.length > 0
-      ? withOrgScope(client, 'Services', orgId).select('id, name').in('id', serviceUuids)
-      : emptyQueryResult(),
-    actorIds.length > 0
-      ? client.from('profiles').select('id, first_name, last_name').in('id', actorIds)
-      : emptyQueryResult(),
+  // A client cancellation that touched several lessons in one request gets the bulk note.
+  const bulkRequestIds = [...new Set(historyRows
+    .filter((row) => row?.entity_table === 'lesson_participants' && row?.new_values?.participant_status === 'cancelled_student')
+    .map((row) => normalizeString(row?.request_id))
+    .filter(Boolean))];
+
+  // Display names are best-effort: a failed lookup falls back to generic labels.
+  const [employeesResult, servicesResult, profilesResult, clientsResult, requestRowsResult] = await Promise.all([
+    selectInChunks(() => withOrgScope(client, 'Employees', orgId).select('id, first_name, last_name'), 'id', uniqueUuids(instructorIds)),
+    selectInChunks(() => withOrgScope(client, 'Services', orgId).select('id, name'), 'id', uniqueUuids(serviceIds)),
+    selectInChunks(() => client.from('profiles').select('id, first_name, last_name'), 'id', uniqueUuids([...actorIds, instance.created_by])),
+    selectInChunks(() => withOrgScope(client, 'client_profiles', orgId).select('id, first_name, last_name'), 'id', uniqueUuids(clientProfileIds)),
+    selectInChunks(() => withOrgScope(client, 'history_log', orgId).select('request_id, new_values').eq('entity_table', 'lesson_participants'), 'request_id', bulkRequestIds),
   ]);
-  for (const [lookup, result] of [['employees', employeesResult], ['services', servicesResult], ['profiles', profilesResult]]) {
+  for (const [lookup, result] of [['employees', employeesResult], ['services', servicesResult], ['profiles', profilesResult], ['clients', clientsResult], ['requests', requestRowsResult]]) {
     if (result?.error) {
-      log?.warn?.('lesson-instances history name lookup failed', { lookup, message: result.error.message });
+      log?.warn?.('lesson-instances history lookup failed', { lookup, message: result.error.message });
     }
   }
 
@@ -277,23 +266,25 @@ async function loadLessonHistoryEvents(client, orgId, instance, log) {
     if (row?.id && name) serviceNames.set(String(row.id), name);
   }
 
-  // Participant rows carry no email; reuse the one a control row recorded for the same user.
-  const actorEmails = new Map();
-  for (const row of auditRows) {
-    const actorUserId = normalizeUuid(row?.actor_user_id);
-    const actorEmail = normalizeString(row?.actor_email);
-    if (actorUserId && actorEmail && !actorEmails.has(actorUserId)) actorEmails.set(actorUserId, actorEmail);
+  const lessonsOfRequest = new Map();
+  for (const row of requestRowsResult.data || []) {
+    const requestId = normalizeString(row?.request_id);
+    const lessonId = normalizeString(row?.new_values?.lesson_instance_id);
+    if (!requestId || !lessonId) continue;
+    if (!lessonsOfRequest.has(requestId)) lessonsOfRequest.set(requestId, new Set());
+    lessonsOfRequest.get(requestId).add(lessonId);
   }
 
   return buildLessonHistoryEvents({
     instance,
     participants: instance.participants,
-    auditRows,
+    historyRows,
     corrections,
     actorNamesByUserId: buildPersonNameMap(profilesResult.data),
-    actorEmailsByUserId: actorEmails,
     instructorNamesById: buildPersonNameMap(employeesResult.data),
     serviceNamesById: serviceNames,
+    clientNamesById: buildPersonNameMap(clientsResult.data),
+    lessonsByRequest: new Map([...lessonsOfRequest].map(([requestId, lessons]) => [requestId, lessons.size])),
   });
 }
 

@@ -2,22 +2,21 @@
 /**
  * Lesson history mapping (pure: no DB access).
  *
- * Turns org-scoped `audit_log` rows (resource_type `lesson_instance` / `lesson_participant`)
- * and `calendar_instance_corrections` rows into the typed event list returned by
+ * Turns history_log rows of a lesson (the lesson's own rows, and the participant rows whose
+ * related_ids name it) and calendar_instance_corrections rows into the typed event list returned by
  * `GET /api/lesson-instances/{id}?view=history` for the lesson dialog history tab.
  *
- * Endpoint writes usually produce more than one audit row per user action:
- * - a control row from `logAuditEvent` (has `action_category` + `actor_email`, details only), and
- * - a tenant row from `logTenantAuditEvent` (no email, but `before_state` / `after_state`),
- * - plus, for attendance, a separate status-transition row.
- * Those duplicates are merged here so one user action becomes one history entry.
+ * history_log is written by triggers, one row per changed row, so there are no duplicates to merge.
+ * The rows one request wrote share a request_id: a participant cancelled by the same request that
+ * cancelled the lesson gets the note "בעקבות ביטול השיעור", one cancelled by a request that
+ * cancelled the client's lessons in several lessons gets the bulk note, and the participants the
+ * lesson was created with are part of its creation entry.
  */
 import { normalizeLessonInstanceStatus } from './lesson-instance-status.js';
 import { formatLocalDateTime } from './local-time.js';
 
 export const LESSON_HISTORY_EVENT_LIMIT = 200;
 
-const MERGE_WINDOW_MS = 2 * 60 * 1000;
 const EMPTY_VALUE = '—';
 const FALLBACK_PARTICIPANT_NAME = 'משתתף/ת';
 const SYSTEM_ACTOR_LABEL = 'מערכת';
@@ -29,8 +28,6 @@ export const PARTICIPANT_STATUS_LABELS = Object.freeze({
   cancelled_student: 'ביטול ע"י הלקוח',
   cancelled_clinic: 'ביטול ע"י המכון',
 });
-
-const ABSENCE_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
 
 const LESSON_STATUS_LABELS = Object.freeze({
   scheduled: 'מתוכנן',
@@ -54,42 +51,12 @@ const LESSON_FIELD_LABELS = Object.freeze({
 
 const LESSON_EDIT_FIELDS = ['datetime_start', 'duration_minutes', 'instructor_employee_id', 'service_id'];
 
-const LESSON_CREATE_EVENTS = new Set([
-  'calendar.instance_created',
-  'calendar.instance.created',
-  'calendar.lesson_instance.created',
-]);
-
-const LESSON_UPDATE_EVENTS = new Set([
-  'calendar.instance_updated',
-  'calendar.instance_cancelled',
-  'calendar.instance.updated',
-  'calendar.lesson_instance.updated',
-]);
-
-const CORRECTION_APPLIED_EVENTS = new Set(['locked_correction.applied', 'calendar.instance.corrected']);
-const CORRECTION_BLOCKED_EVENTS = new Set([
-  'locked_correction.blocked_paid_claim',
-  'calendar.instance.correction_blocked_paid_claim',
-]);
-const CORRECTION_ATTEMPT_EVENTS = new Set([
-  'locked_correction.blocked_attempt_task_created',
-  'calendar.instance.blocked_attempt_task_created',
-]);
-
 const CORRECTION_APPLIED_TEXT = 'בוצע תיקון לשיעור';
 const CORRECTION_BLOCKED_TEXT = 'תיקון לשיעור נחסם בגלל תביעה ששולמה';
-const CORRECTION_ATTEMPT_TEXT = 'ניסיון תיקון חסום הועבר לבדיקה ידנית';
 
-// Participant status events, mapped to the optional note that explains a cascaded change.
-const PARTICIPANT_STATUS_EVENT_NOTES = Object.freeze({
-  'calendar.lesson_participant.attendance_updated': null,
-  'calendar.lesson_participant.status_transition_applied': null,
-  'calendar.lesson_participant.restored_to_scheduled': null,
-  'calendar.lesson_participant.cancelled_by_instance': 'בעקבות ביטול השיעור',
-  'calendar.lesson_participant.attended_by_instance_completion': 'בעקבות סימון השיעור כהושלם',
-  'calendar.lesson_participant.cancelled_student_bulk': 'במסגרת ביטול מרוכז של שיעורי הלקוח',
-});
+const NOTE_LESSON_CANCELLED = 'בעקבות ביטול השיעור';
+const NOTE_LESSON_COMPLETED = 'בעקבות סימון השיעור כהושלם';
+const NOTE_BULK_CANCEL = 'במסגרת ביטול מרוכז של שיעורי הלקוח';
 
 const CREATED_SOURCE_NOTES = Object.freeze({
   weekly_generation: 'נוצר ביצירה שבועית מתבניות',
@@ -254,31 +221,20 @@ function describeParticipantStatus(status, name) {
   }
 }
 
-function createActorResolver({ actorNamesByUserId, actorEmailsByUserId }) {
+function createActorResolver(actorNamesByUserId) {
   const names = createLookup(actorNamesByUserId);
-  const emails = createLookup(actorEmailsByUserId);
   return {
     forRow(row) {
-      if (text(row?.actor_role).toLowerCase() === 'system') return SYSTEM_ACTOR_LABEL;
-      const userId = text(row?.actor_user_id);
-      return names.get(userId) || text(row?.actor_email) || emails.get(userId) || null;
+      if (text(row?.changed_by_system)) return SYSTEM_ACTOR_LABEL;
+      return names.get(text(row?.changed_by)) || null;
     },
     forUserId(userId) {
-      const normalizedUserId = text(userId);
-      return names.get(normalizedUserId) || emails.get(normalizedUserId) || null;
+      return names.get(text(userId)) || null;
     },
   };
 }
 
-function buildContext({
-  instance,
-  participants,
-  corrections,
-  actorNamesByUserId,
-  actorEmailsByUserId,
-  instructorNamesById,
-  serviceNamesById,
-}) {
+function buildContext({ instance, participants, historyRows, corrections, actorNamesByUserId, instructorNamesById, serviceNamesById, clientNamesById, lessonsByRequest }) {
   const lesson = plainObject(instance);
   const participantRows = asArray(participants).length > 0 ? asArray(participants) : asArray(lesson.participants);
 
@@ -304,174 +260,165 @@ function buildContext({
     serviceNames.set(text(lessonService.id), text(lessonService.name));
   }
 
+  // What each request did to this lesson, for the notes of the participant rows it also wrote.
+  const lessonStatusByRequest = new Map();
+  let createRequestId = '';
+  for (const row of asArray(historyRows)) {
+    const requestId = text(row?.request_id);
+    if (!requestId || text(row?.entity_table) !== 'lesson_instances' || text(row?.entity_id) !== text(lesson.id)) continue;
+    if (text(row.operation) === 'insert') createRequestId = requestId;
+    if (!asArray(row.changed_fields).includes('status')) continue;
+    lessonStatusByRequest.set(requestId, normalizeLessonStatusValue(plainObject(row.new_values).status));
+  }
+
+  const clientNames = createLookup(clientNamesById);
   return {
     instance: lesson,
     participantNames,
     participantStatuses,
-    participantName: (participantId) => participantNames.get(text(participantId)) || FALLBACK_PARTICIPANT_NAME,
+    participantName(participantId, values = {}) {
+      return participantNames.get(text(participantId))
+        || clientNames.get(text(values.client_profile_id))
+        || FALLBACK_PARTICIPANT_NAME;
+    },
     instructorNames,
     serviceNames,
+    lessonStatusByRequest,
+    createRequestId,
+    lessonsByRequest: lessonsByRequest instanceof Map ? lessonsByRequest : new Map(Object.entries(plainObject(lessonsByRequest))),
     correctionIds: new Set(asArray(corrections).map((row) => text(row?.id)).filter(Boolean)),
-    actors: createActorResolver({ actorNamesByUserId, actorEmailsByUserId }),
+    actors: createActorResolver(actorNamesByUserId),
   };
 }
 
-function mapLessonUpdateRow(eventType, base, { details, before, after }, ctx) {
-  const hasStates = Object.keys(before).length > 0 && Object.keys(after).length > 0;
-  const beforeStatus = normalizeLessonStatusValue(hasStates ? before.status : details.previous_status);
-  const afterStatus = eventType === 'calendar.instance_cancelled'
-    ? 'cancelled'
-    : normalizeLessonStatusValue(hasStates ? after.status : details.status);
-  const statusChanged = Boolean(afterStatus) && afterStatus !== beforeStatus;
-  const isBulkCancel = text(details.action) === 'bulk-cancel';
+function baseEvent(row, ctx) {
+  const time = Date.parse(row?.changed_at);
+  return {
+    id: `history:${text(row?.id)}`,
+    time,
+    occurred_at: new Date(time).toISOString(),
+    actor: ctx.actors.forRow(row),
+    participant_id: null,
+    participant_name: null,
+  };
+}
 
-  // A student bulk-cancel that leaves the lesson running is fully described by the participant rows.
-  if (isBulkCancel && !statusChanged) return null;
+function mapLessonRow(row, base, ctx) {
+  const operation = text(row.operation);
+  const before = plainObject(row.old_values);
+  const after = plainObject(row.new_values);
 
-  const changes = hasStates ? diffLessonFields(before, after, LESSON_EDIT_FIELDS, ctx) : [];
-  const overrideReasonAfter = hasStates ? readOverrideReason(after.metadata) : '';
-  const overrideReasonChanged = overrideReasonAfter && overrideReasonAfter !== readOverrideReason(before.metadata);
-
-  let note = null;
-  if (isBulkCancel) {
-    note = PARTICIPANT_STATUS_EVENT_NOTES['calendar.lesson_participant.cancelled_student_bulk'];
-  } else if (overrideReasonChanged) {
-    note = `סיבת החריגה: ${overrideReasonAfter}`;
+  if (operation === 'insert') {
+    const reason = readOverrideReason(after.metadata);
+    return {
+      ...base,
+      type: 'create',
+      text: 'השיעור נוצר',
+      note: reason ? `סיבת החריגה: ${reason}` : (CREATED_SOURCE_NOTES[text(after.created_source)] || null),
+      changes: [],
+    };
   }
+  if (operation === 'delete') {
+    return { ...base, type: 'other', text: 'השיעור נמחק', note: null, changes: [] };
+  }
+
+  const changes = diffLessonFields(before, after, LESSON_EDIT_FIELDS, ctx);
+  const beforeStatus = normalizeLessonStatusValue(before.status);
+  const afterStatus = normalizeLessonStatusValue(after.status);
+  const statusChanged = Boolean(afterStatus) && afterStatus !== beforeStatus;
+  const overrideReason = readOverrideReason(after.metadata);
+  const overrideChanged = Boolean(overrideReason) && overrideReason !== readOverrideReason(before.metadata);
+  if (!statusChanged && changes.length === 0 && !overrideChanged) return null;
 
   return {
     ...base,
     type: statusChanged ? 'status' : 'edit',
     text: statusChanged
       ? (LESSON_STATUS_TEXT[afterStatus] || 'סטטוס השיעור עודכן')
-      : describeLessonEdit(changes.map((change) => change.field)),
-    note,
+      : (changes.length > 0 ? describeLessonEdit(changes.map((change) => change.field)) : 'פרטי השיעור עודכנו'),
+    note: overrideChanged ? `סיבת החריגה: ${overrideReason}` : null,
     changes,
-    dedupe: { key: 'lesson:update', crossOrigin: true },
   };
 }
 
-function mapLessonAuditRow(eventType, base, payload, ctx) {
-  const { details, after } = payload;
-
-  if (LESSON_CREATE_EVENTS.has(eventType)) {
-    const reason = text(details.scheduling_override_reason) || readOverrideReason(after.metadata);
-    return {
-      ...base,
-      type: 'create',
-      text: 'השיעור נוצר',
-      note: reason ? `סיבת החריגה: ${reason}` : null,
-      changes: [],
-      // A lesson is created once; every create row describes the same action.
-      dedupe: { key: 'lesson:create', windowMs: Number.POSITIVE_INFINITY },
-    };
-  }
-
-  if (LESSON_UPDATE_EVENTS.has(eventType)) {
-    return mapLessonUpdateRow(eventType, base, payload, ctx);
-  }
-
-  if (CORRECTION_APPLIED_EVENTS.has(eventType) || CORRECTION_BLOCKED_EVENTS.has(eventType)) {
-    const correctionId = text(details.correction_id) || text(after.id);
-    // The corrections table row is the richer source (reason + patch diff); skip its audit echo.
-    if (correctionId && ctx.correctionIds.has(correctionId)) return null;
-    return {
-      ...base,
-      type: 'correction',
-      text: CORRECTION_BLOCKED_EVENTS.has(eventType) ? CORRECTION_BLOCKED_TEXT : CORRECTION_APPLIED_TEXT,
-      note: text(after.reason_text) || null,
-      changes: [],
-      dedupe: { key: `correction:${correctionId || base.id}`, crossOrigin: true },
-    };
-  }
-
-  if (CORRECTION_ATTEMPT_EVENTS.has(eventType)) {
-    return {
-      ...base,
-      type: 'correction',
-      text: CORRECTION_ATTEMPT_TEXT,
-      note: null,
-      changes: [],
-      dedupe: { key: `correction-attempt:${text(details.dashboard_task_id) || base.id}`, crossOrigin: true },
-    };
-  }
-
-  return { ...base, type: 'other', text: 'בוצעה פעולה בשיעור', note: null, changes: [] };
+function statusNote(row, status, ctx) {
+  const requestId = text(row.request_id);
+  if (!requestId) return null;
+  const lessonStatus = ctx.lessonStatusByRequest.get(requestId);
+  if (lessonStatus === 'cancelled' && status.startsWith('cancelled')) return NOTE_LESSON_CANCELLED;
+  if (lessonStatus === 'completed' && status === 'attended') return NOTE_LESSON_COMPLETED;
+  if (status === 'cancelled_student' && (ctx.lessonsByRequest.get(requestId) || 0) > 1) return NOTE_BULK_CANCEL;
+  return null;
 }
 
-function mapParticipantAuditRow(eventType, base, { details, before, after }, participantId, ctx) {
-  const name = ctx.participantName(participantId);
-  const participantBase = {
+function mapParticipantRow(row, base, ctx) {
+  const lessonId = text(ctx.instance.id);
+  const participantId = text(row.entity_id);
+  const before = plainObject(row.old_values);
+  const after = plainObject(row.new_values);
+  const name = ctx.participantName(participantId, { ...before, ...after });
+  const event = {
     ...base,
     participant_id: participantId || null,
-    participant_name: ctx.participantNames.get(participantId) || null,
+    participant_name: name === FALLBACK_PARTICIPANT_NAME ? null : name,
+    note: null,
+    changes: [],
   };
+  const operation = text(row.operation);
+  const fields = new Set(asArray(row.changed_fields));
 
-  if (eventType === 'calendar.lesson_participant.added') {
-    return { ...participantBase, type: 'participant', text: `${name} נוסף/ה לשיעור`, note: null, changes: [] };
+  if (operation === 'insert') {
+    // The participants the lesson was created with are part of its creation.
+    if (ctx.createRequestId && text(row.request_id) === ctx.createRequestId) return null;
+    return { ...event, type: 'participant', text: `${name} נוסף/ה לשיעור` };
+  }
+  if (operation === 'delete') return { ...event, type: 'participant', text: `${name} הוסר/ה מהשיעור` };
+
+  if (fields.has('lesson_instance_id')) {
+    const movedIn = text(after.lesson_instance_id) === lessonId;
+    return { ...event, type: 'participant', text: movedIn ? `${name} הועבר/ה לשיעור הזה` : `${name} הועבר/ה לשיעור אחר` };
   }
 
-  if (eventType === 'calendar.lesson_participant.reminder_updated') {
-    return { ...participantBase, type: 'reminder', text: describeReminder(before, after, name), note: null, changes: [] };
-  }
-
-  if (hasOwn(PARTICIPANT_STATUS_EVENT_NOTES, eventType)) {
-    const note = PARTICIPANT_STATUS_EVENT_NOTES[eventType];
-    const beforeStatus = normalizeParticipantStatus(before.participant_status || details.previous_status);
-    let afterStatus = normalizeParticipantStatus(after.participant_status || details.next_status);
-    if (!afterStatus && eventType === 'calendar.lesson_participant.restored_to_scheduled') {
-      afterStatus = 'scheduled';
+  if (fields.has('participant_status')) {
+    const beforeStatus = normalizeParticipantStatus(before.participant_status);
+    const afterStatus = normalizeParticipantStatus(after.participant_status);
+    const headline = describeParticipantStatus(afterStatus, name);
+    if (headline) {
+      return {
+        ...event,
+        ...headline,
+        note: statusNote(row, afterStatus, ctx),
+        changes: PARTICIPANT_STATUS_LABELS[beforeStatus]
+          ? [{ label: 'סטטוס השתתפות', before: PARTICIPANT_STATUS_LABELS[beforeStatus], after: PARTICIPANT_STATUS_LABELS[afterStatus] }]
+          : [],
+      };
     }
-
-    const headline = afterStatus !== beforeStatus ? describeParticipantStatus(afterStatus, name) : null;
-    if (!headline) {
-      return { ...participantBase, type: 'other', text: `פרטי ההשתתפות של ${name} עודכנו`, note, changes: [] };
-    }
-
-    const changes = PARTICIPANT_STATUS_LABELS[beforeStatus]
-      ? [{ label: 'סטטוס השתתפות', before: PARTICIPANT_STATUS_LABELS[beforeStatus], after: PARTICIPANT_STATUS_LABELS[afterStatus] }]
-      : [];
-
-    return {
-      ...participantBase,
-      ...headline,
-      note,
-      changes,
-      // attendance_updated + status_transition_applied/restored_to_scheduled describe one transition.
-      dedupe: { key: `participant:${participantId}:status:${beforeStatus}:${afterStatus}` },
-    };
   }
 
-  return { ...participantBase, type: 'other', text: `בוצעה פעולה עבור ${name}`, note: null, changes: [] };
+  if (fields.has('charge_waived_at')) {
+    if (text(after.charge_waived_at)) {
+      const reason = text(after.charge_waiver_reason);
+      return { ...event, type: 'other', text: `סומן "לא לחייב" עבור ${name}`, note: reason ? `סיבה: ${reason}` : null };
+    }
+    return { ...event, type: 'other', text: `הסימון "לא לחייב" עבור ${name} בוטל` };
+  }
+
+  if (fields.has('reminder_sent') || fields.has('reminder_seen')) {
+    return { ...event, type: 'reminder', text: describeReminder(before, after, name) };
+  }
+
+  return { ...event, type: 'other', text: `פרטי ההשתתפות של ${name} עודכנו` };
 }
 
-function mapAuditRow(row, ctx) {
-  const eventType = text(row?.event_type);
-  // UAT/debug tooling rows are diagnostics, not lesson history.
-  if (!eventType || eventType.startsWith('debug_uat.') || eventType.endsWith('_debug_uat')) return null;
-
-  const time = Date.parse(row?.created_at);
-  if (!Number.isFinite(time)) return null;
-
-  const base = {
-    id: `audit:${text(row.id) || time}`,
-    time,
-    occurred_at: new Date(time).toISOString(),
-    origin: text(row.action_category) ? 'control' : 'tenant',
-    actor: ctx.actors.forRow(row),
-    participant_id: null,
-    participant_name: null,
-  };
-  const payload = {
-    details: plainObject(row.details),
-    before: plainObject(row.before_state),
-    after: plainObject(row.after_state),
-  };
-
-  if (text(row.resource_type) === 'lesson_participant') {
-    return mapParticipantAuditRow(eventType, base, payload, text(row.resource_id), ctx);
+function mapHistoryRow(row, ctx) {
+  if (!Number.isFinite(Date.parse(row?.changed_at))) return null;
+  const base = baseEvent(row, ctx);
+  const entityTable = text(row.entity_table);
+  if (entityTable === 'lesson_instances') {
+    return text(row.entity_id) === text(ctx.instance.id) ? mapLessonRow(row, base, ctx) : null;
   }
-  return mapLessonAuditRow(eventType, base, payload, ctx);
+  if (entityTable === 'lesson_participants') return mapParticipantRow(row, base, ctx);
+  return null;
 }
 
 function buildCorrectionEvents(corrections, ctx) {
@@ -532,42 +479,6 @@ function buildCorrectionEvents(corrections, ctx) {
   return events;
 }
 
-function canMerge(candidate, event) {
-  if (!candidate.dedupe || candidate.dedupe.key !== event.dedupe.key) return false;
-  const windowMs = event.dedupe.windowMs ?? MERGE_WINDOW_MS;
-  if (Math.abs(event.time - candidate.time) > windowMs) return false;
-  // Lesson-level pairs are one control row + one tenant row; two tenant rows are two real actions.
-  if (event.dedupe.crossOrigin && candidate.origins.has(event.origin)) return false;
-  return true;
-}
-
-function absorb(target, event) {
-  target.origins.add(event.origin);
-  const eventIsRicher = event.changes.length > target.changes.length;
-  const eventIsStatus = event.type === 'status' && target.type !== 'status';
-  const targetKeepsStatus = target.type === 'status' && event.type !== 'status';
-  if (eventIsStatus || (eventIsRicher && !targetKeepsStatus)) {
-    target.type = event.type;
-    target.text = event.text;
-  }
-  if (eventIsRicher) target.changes = event.changes;
-  if (!target.actor && event.actor) target.actor = event.actor;
-  if (!target.note && event.note) target.note = event.note;
-}
-
-function mergeDuplicateEvents(events) {
-  const merged = [];
-  for (const event of [...events].sort((left, right) => left.time - right.time)) {
-    const target = event.dedupe ? merged.find((candidate) => canMerge(candidate, event)) : null;
-    if (target) {
-      absorb(target, event);
-    } else {
-      merged.push({ ...event, origins: new Set([event.origin]) });
-    }
-  }
-  return merged;
-}
-
 function buildSyntheticCreateEvent(ctx) {
   const lesson = ctx.instance;
   const time = Date.parse(lesson.created_at);
@@ -601,69 +512,74 @@ function toResponseEvent(event) {
 }
 
 /**
- * Collect instructor/service ids referenced by audit states and correction patches,
- * so the endpoint can resolve display names before calling buildLessonHistoryEvents.
+ * The ids the endpoint resolves to names before calling buildLessonHistoryEvents: instructors and
+ * services named by the lesson's history and its corrections, the client profiles of its
+ * participant rows (a participant who left is no longer on the lesson), and the users who changed it.
  */
-export function collectLessonHistoryReferenceIds({ auditRows = [], corrections = [] } = {}) {
+export function collectLessonHistoryReferenceIds({ historyRows = [], corrections = [] } = {}) {
   const instructorIds = new Set();
   const serviceIds = new Set();
+  const clientProfileIds = new Set();
+  const actorIds = new Set();
   const collect = (source) => {
     const row = plainObject(source);
     if (text(row.instructor_employee_id)) instructorIds.add(text(row.instructor_employee_id));
     if (text(row.service_id)) serviceIds.add(text(row.service_id));
+    if (text(row.client_profile_id)) clientProfileIds.add(text(row.client_profile_id));
   };
 
-  for (const row of asArray(auditRows)) {
-    collect(row?.before_state);
-    collect(row?.after_state);
-    collect(row?.details);
+  for (const row of asArray(historyRows)) {
+    collect(row?.old_values);
+    collect(row?.new_values);
+    if (text(row?.changed_by)) actorIds.add(text(row.changed_by));
   }
   for (const row of asArray(corrections)) {
     collect(row?.instance_patch);
     collect(plainObject(row?.effective_state).instance);
+    if (text(row?.created_by)) actorIds.add(text(row.created_by));
   }
 
-  return { instructorIds: [...instructorIds], serviceIds: [...serviceIds] };
+  return {
+    instructorIds: [...instructorIds],
+    serviceIds: [...serviceIds],
+    clientProfileIds: [...clientProfileIds],
+    actorIds: [...actorIds],
+  };
 }
 
 /**
  * Build the lesson history response events (newest first, capped).
  *
  * @param {object} params
- * @param {object} [params.instance] lesson_instances row (used for the synthetic create entry and correction baselines)
+ * @param {object} [params.instance] lesson_instances row (the synthetic create entry and correction baselines)
  * @param {object[]} [params.participants] lesson participants with `client_profile` names (defaults to instance.participants)
- * @param {object[]} [params.auditRows] audit_log rows for the lesson and its participants
+ * @param {object[]} [params.historyRows] history_log rows of the lesson and of its participants
  * @param {object[]} [params.corrections] calendar_instance_corrections rows for the lesson
  * @param {Map|object} [params.actorNamesByUserId] user id -> display name
- * @param {Map|object} [params.actorEmailsByUserId] user id -> email (fallback when no name)
  * @param {Map|object} [params.instructorNamesById] employee id -> display name
  * @param {Map|object} [params.serviceNamesById] service id -> name
+ * @param {Map|object} [params.clientNamesById] client profile id -> display name
+ * @param {Map|object} [params.lessonsByRequest] request id -> how many lessons it changed
  * @param {number} [params.limit]
  */
 export function buildLessonHistoryEvents({
   instance = null,
   participants = [],
-  auditRows = [],
+  historyRows = [],
   corrections = [],
   actorNamesByUserId = null,
-  actorEmailsByUserId = null,
   instructorNamesById = null,
   serviceNamesById = null,
+  clientNamesById = null,
+  lessonsByRequest = null,
   limit = LESSON_HISTORY_EVENT_LIMIT,
 } = {}) {
   const ctx = buildContext({
-    instance,
-    participants,
-    corrections,
-    actorNamesByUserId,
-    actorEmailsByUserId,
-    instructorNamesById,
-    serviceNamesById,
+    instance, participants, historyRows, corrections, actorNamesByUserId, instructorNamesById, serviceNamesById, clientNamesById, lessonsByRequest,
   });
 
-  const auditEvents = asArray(auditRows).map((row) => mapAuditRow(row, ctx)).filter(Boolean);
   const events = [
-    ...mergeDuplicateEvents(auditEvents),
+    ...asArray(historyRows).map((row) => mapHistoryRow(row, ctx)).filter(Boolean),
     ...buildCorrectionEvents(corrections, ctx),
   ];
 
