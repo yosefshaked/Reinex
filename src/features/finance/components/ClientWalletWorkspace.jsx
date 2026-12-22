@@ -84,6 +84,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
   const [notChargeLine, setNotChargeLine] = useState(null);
   const [unmarkedOpen, setUnmarkedOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const loadData = useCallback(async () => {
     if ((!studentId && !clientProfileId) || !activeOrgId || !canView) return;
@@ -99,10 +100,14 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
         },
       });
       setStatement(payload || null);
+      setLoadFailed(false);
       if (typeof onLoaded === 'function') onLoaded(payload || null);
     } catch (error) {
       console.error('Failed to load the client wallet', error);
-      toast.error(error?.message || 'טעינת הארנק נכשלה.');
+      // The balance is unknown, not zero: the screen says so and offers no entry until it loads.
+      setStatement(null);
+      setLoadFailed(true);
+      toast.apiError(error, { fallback: 'טעינת הארנק נכשלה.' });
     } finally {
       setLoading(false);
     }
@@ -166,7 +171,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
       setEntryMode('');
       await refresh();
     } catch (error) {
-      toast.error(error?.message || 'השמירה נכשלה.');
+      toast.apiError(error, { fallback: 'השמירה נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -179,13 +184,20 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
       await authenticatedFetch('billing', {
         session,
         method: 'POST',
-        body: { org_id: activeOrgId, action: 'reverse_transaction', transaction_id: cancelLine.id, reason_code: 'manual_reversal' },
+        // Dated now: the statement shows the cancellation on the day it was made, not on the payment's date.
+        body: {
+          org_id: activeOrgId,
+          action: 'reverse_transaction',
+          transaction_id: cancelLine.id,
+          reason_code: 'manual_reversal',
+          effective_at: new Date().toISOString(),
+        },
       });
       toast.success(cancelLine.kind === 'payment' ? 'התשלום בוטל.' : 'ההתאמה בוטלה.');
       setCancelLine(null);
       await refresh();
     } catch (error) {
-      toast.error(error?.message || 'הביטול נכשל.');
+      toast.apiError(error, { fallback: 'הביטול נכשל.' });
     } finally {
       setSaving(false);
     }
@@ -210,7 +222,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
             <div className="min-w-0">
               <div className="text-xs font-semibold text-slate-500">{client?.name ? `יתרה · ${client.name}` : 'יתרה'}</div>
               <div data-testid="wallet-balance" className={`mt-0.5 text-3xl font-bold leading-tight ${balanceTone}`} dir="ltr">
-                {loading && !statement ? '—' : formatSignedCurrency(balance)}
+                {!statement ? '—' : formatSignedCurrency(balance)}
               </div>
               {wallet.unmarked_count > 0 ? (
                 <button
@@ -223,7 +235,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
               ) : null}
             </div>
             <span className="flex-1" />
-            {canMutate ? (
+            {canMutate && statement && resolvedClientProfileId ? (
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" onClick={() => setEntryMode('adjustment')}>התאמה ידנית</Button>
                 <Button type="button" onClick={() => setEntryMode('payment')}>רישום תשלום</Button>
@@ -237,6 +249,12 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
             <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
               <Loader2 className="h-4 w-4 animate-spin" />
               טוען...
+            </div>
+          ) : null}
+          {loadFailed && !loading ? (
+            <div className="flex flex-col items-center gap-2 py-10 text-sm text-slate-600">
+              <span>לא הצלחנו לטעון את הארנק, ולכן היתרה לא ידועה.</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void loadData()}>נסו שוב</Button>
             </div>
           ) : null}
           {statement && months.length === 0 ? (
