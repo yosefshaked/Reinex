@@ -9,6 +9,7 @@ import {
 } from '../_shared/calendar-editing.js';
 import {
   ensureMembership,
+  isAdminOrOffice,
   isAdminRole,
   normalizeNullableId,
   readEnv,
@@ -253,6 +254,7 @@ export default async function (context, req) {
   const isAdmin = isAdminRole(role);
 
   return await handleMarkAttendance(context, body, { client: supabase, orgId }, userId, isAdmin, {
+    canManageAllLessons: isAdminOrOffice(role),
     supabase,
     orgId,
     userEmail: authResult.data.user.email || null,
@@ -260,7 +262,7 @@ export default async function (context, req) {
   });
 }
 
-async function handleUpdateReminder(context, body, dbContext, userId) {
+async function handleUpdateReminder(context, body, dbContext, userId, canManageAllLessons = false) {
   const { client, orgId } = dbContext;
   if (!body.instance_id) {
     return respond(context, 400, { message: 'missing_instance_id' });
@@ -287,8 +289,22 @@ async function handleUpdateReminder(context, body, dbContext, userId) {
     return respondTracked(context, 500, { message: 'failed_to_load_attendance_state' }, undefined, { error: mutationStateError });
   }
 
-  if (!mutationState.instance || !mutationState.participant) {
+  // The participant must be one of this lesson's: another lesson's id is not found.
+  if (!mutationState.instance || !mutationState.participant
+    || mutationState.participant.lesson_instance_id !== mutationState.instance.id) {
     return respond(context, 404, { message: 'attendance_target_not_found' });
+  }
+
+  // An instructor changes the reminder marks of their own lessons only; admin and office, of any lesson.
+  if (!canManageAllLessons) {
+    const { instructorId, error: instructorError } = await resolveActorInstructorId(client, orgId, userId);
+    if (instructorError) {
+      context.log?.error?.('calendar/attendance failed to resolve actor instructor (reminder)', { message: instructorError.message, userId });
+      return respondTracked(context, 500, { message: 'failed_to_resolve_actor_instructor' }, undefined, { error: instructorError });
+    }
+    if (!instructorId || instructorId !== mutationState.instance.instructor_employee_id) {
+      return respond(context, 403, { message: 'forbidden_can_only_mark_attendance_for_your_own_lessons' });
+    }
   }
 
 
@@ -498,17 +514,22 @@ async function buildParticipantStatusPreview(client, orgId, body, {
   // Instructor pay and lesson hours before and after the change, by the same rules every pay
   // screen uses. A lesson that ended with unmarked participants already counts as attended.
   const now = new Date();
-  const payOf = (participants) => resolveCountedLesson({
+  const payOf = (participants, waived) => resolveCountedLesson({
     instance: instanceDetail,
     participants,
     policies,
-    waivedParticipantIds,
+    waivedParticipantIds: waived,
     rateRows,
     servicePaymentModel: serviceRow?.payment_model,
     now,
   });
-  const currentPay = payOf(currentParticipants);
-  const projectedPay = payOf(projectedParticipants);
+  // The pay after the change reads the waiver the change leaves (set, kept or removed), as the save will.
+  const projectedWaivedParticipantIds = new Set(projectedParticipants
+    .filter((row) => row?.charge_waived_at)
+    .map((row) => String(row.id))
+    .filter(Boolean));
+  const currentPay = payOf(currentParticipants, waivedParticipantIds);
+  const projectedPay = payOf(projectedParticipants, projectedWaivedParticipantIds);
   const currentShouldInstructorEarn = currentPay.counted;
   const projectedShouldInstructorEarn = projectedPay.counted;
   const lessonEarningAmount = coerceAgorot(currentPay.payout_amount);
@@ -714,7 +735,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
 async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, auditContext = {}) {
   const { client, orgId } = dbContext;
   if (body.action === 'update-reminder') {
-    return handleUpdateReminder(context, body, dbContext, userId);
+    return handleUpdateReminder(context, body, dbContext, userId, auditContext.canManageAllLessons === true);
   }
   if (body.action === 'status-requirements') {
     const requestedStatus = typeof body.participant_status === 'string'
@@ -795,7 +816,8 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
   const instance = mutationState.instance;
   const participant = mutationState.participant;
 
-  if (!instance || !participant) {
+  // The participant must be one of this lesson's: a preview or a save never reads another lesson's.
+  if (!instance || !participant || participant.lesson_instance_id !== instance.id) {
     return respond(context, 404, { message: 'instance_not_found' });
   }
 
@@ -1002,11 +1024,13 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
       : currentParticipantMetadata;
     participantUpdate.metadata = mergeParticipantWorkflowMetadata(metadataBase, workflowPatch);
 
-    if (requestedGraceExcuse) {
+    // A waiver already in place stays as it is (who waived it, when and why); a re-save of the
+    // absence (for example to edit its notes) sends the excuse again and must not rewrite it.
+    if (requestedGraceExcuse && !participant?.charge_waived_at) {
       participantUpdate.charge_waived_at = new Date().toISOString();
       participantUpdate.charge_waiver_reason = graceReason || null;
       participantUpdate.charge_waived_by = userId || null;
-    } else if (!resolveWaiverAfterSave(participant?.charge_waived_at || null, participantStatus, excuseField)
+    } else if (!requestedGraceExcuse && !resolveWaiverAfterSave(participant?.charge_waived_at || null, participantStatus, excuseField)
       && participant?.charge_waived_at) {
       participantUpdate.charge_waived_at = null;
       participantUpdate.charge_waiver_reason = null;
