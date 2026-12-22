@@ -10,7 +10,6 @@ import {
 import {
   ensureMembership,
   isAdminOrOffice,
-  isAdminRole,
   normalizeNullableId,
   readEnv,
   respond,
@@ -251,10 +250,11 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const isAdmin = isAdminRole(role);
+  // Admin, owner and office mark attendance on any lesson (the instructor or the office marks it,
+  // business process S4.1, and the lesson dialog offers it to them); an instructor, on their own.
+  const canManageAllLessons = isAdminOrOffice(role);
 
-  return await handleMarkAttendance(context, body, { client: supabase, orgId }, userId, isAdmin, {
-    canManageAllLessons: isAdminOrOffice(role),
+  return await handleMarkAttendance(context, body, { client: supabase, orgId }, userId, canManageAllLessons, {
     supabase,
     orgId,
     userEmail: authResult.data.user.email || null,
@@ -732,10 +732,10 @@ async function buildParticipantStatusPreview(client, orgId, body, {
   };
 }
 
-async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, auditContext = {}) {
+async function handleMarkAttendance(context, body, dbContext, userId, canManageAllLessons, auditContext = {}) {
   const { client, orgId } = dbContext;
   if (body.action === 'update-reminder') {
-    return handleUpdateReminder(context, body, dbContext, userId, auditContext.canManageAllLessons === true);
+    return handleUpdateReminder(context, body, dbContext, userId, canManageAllLessons);
   }
   if (body.action === 'status-requirements') {
     const requestedStatus = typeof body.participant_status === 'string'
@@ -840,8 +840,8 @@ async function handleMarkAttendance(context, body, dbContext, userId, isAdmin, a
     });
   }
 
-  // Non-admin users can only mark attendance for their own lessons
-  if (!isAdmin) {
+  // An instructor marks attendance on their own lessons only
+  if (!canManageAllLessons) {
     const { instructorId, error: instructorError } = await resolveActorInstructorId(client, orgId, userId);
     if (instructorError) {
       context.log?.error?.('calendar/attendance failed to resolve actor instructor', { message: instructorError.message, userId });

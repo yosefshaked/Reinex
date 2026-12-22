@@ -42,15 +42,15 @@ async function insertRow(table, row) {
   return data;
 }
 
-async function seedOrg() {
-  const email = `attendance-status-${RUN_ID}@test.local`;
+async function seedOrg(role = 'admin') {
+  const email = `attendance-status-${RUN_ID}-${role}@test.local`;
   const password = crypto.randomBytes(12).toString('hex');
   const { data: created, error: userError } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (userError) throw new Error(`create user failed: ${userError.message}`);
   const org = await insertRow('organizations', {
-    name: `attendance-status ${RUN_ID}`, slug: `attendance-status-${RUN_ID}`, created_by: created.user.id,
+    name: `attendance-status ${RUN_ID} ${role}`, slug: `attendance-status-${RUN_ID}-${role}`, created_by: created.user.id,
   });
-  await insertRow('org_memberships', { org_id: org.id, user_id: created.user.id, role: 'admin' });
+  await insertRow('org_memberships', { org_id: org.id, user_id: created.user.id, role });
   const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data: session, error: signInError } = await anon.auth.signInWithPassword({ email, password });
   if (signInError) throw new Error(`sign in failed: ${signInError.message}`);
@@ -140,5 +140,12 @@ describe('attendance moves the lesson status (local stack)', () => {
     assert.equal((await readLesson(lesson.id)).status, 'cancelled');
     await mark(org, lesson.id, participants[1].id, 'attended');
     assert.notEqual((await readLesson(lesson.id)).status, 'cancelled', 'a lesson with an attended participant is not cancelled');
+  });
+
+  it('the office marks attendance on a lesson it does not teach (business process S4.1)', async () => {
+    const office = await seedOrg('office');
+    const { lesson, participants } = await seedPastLesson(office, 1);
+    await mark(office, lesson.id, participants[0].id, 'attended');
+    assert.equal((await readLesson(lesson.id)).status, 'completed');
   });
 });
