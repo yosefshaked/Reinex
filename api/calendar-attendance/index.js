@@ -38,6 +38,7 @@ import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-pri
 import { buildAttendanceTransitionAuditChanges } from '../_shared/attendance-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -211,11 +212,11 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('calendar/attendance failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -226,6 +227,8 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'calendar/attendance' });
   const orgId = resolveOrgId(req, body);
 

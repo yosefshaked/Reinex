@@ -84,6 +84,10 @@ export const SETUP_SQL_SCRIPT = String.raw`-- ==================================
 -- - Destructive changes are forbidden unless the user explicitly types: "ALLOW DESTRUCTIVE CHANGES".
 -- =================================================================
 
+-- Every tracked change this script makes (its data normalisations) is recorded in history_log as
+-- the system's: see public.history_log.
+SELECT set_config('reinex.actor', 'system:setup_sql', false);
+
 CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE EXTENSION IF NOT EXISTS "pgjwt" WITH SCHEMA extensions;
@@ -3976,53 +3980,80 @@ BEGIN
 END $$;
 
 -- =================================================================
--- public.money_change_history (stage 7 S4, owner decision 13)
+-- public.history_log (owner decisions 13 and 2026-12-22)
 -- =================================================================
--- The change history of the facts money is computed from: a participant's status, an HMO
--- authorization, and a client's dated status and personal price (client_settings_history). Only the
--- triggers below write it, in the same transaction as the change, so no write path can skip it.
--- audit_log is not used for this: it is a best-effort user-action log with retention.
---   * lesson_participants: an UPDATE that changes the status, the lesson, the student or the waiver,
---     and a DELETE (an insert is a scheduled lesson, which carries no money until its status changes).
---   * hmo_authorizations and client_settings_history: every INSERT and DELETE, and an UPDATE that
---     changes a money field.
--- old_values / new_values hold only the tracked fields. source_id is the changed row's id and stays
--- when that row is deleted; the typed foreign key to it is then NULL. changed_by is the user id the
--- writer put on the row (updated_by / created_by) or the session user (auth.uid()), else NULL. It has
--- no foreign key: checking it would need auth.users, and a history row must never fail a write.
+-- The detailed history of entities, for the system itself: every tracked change of a lesson, a
+-- participant, an HMO authorization and a client's dated settings. Only record_history writes it,
+-- from triggers in the same transaction as the change, so no write path can skip it, and nothing
+-- expires it. audit_log is a different record: who did what, for usage and terms-of-use review,
+-- with no student data.
+--   * entity_table / entity_id: the changed row; entity_id stays when that row is deleted.
+--   * related_ids: the lessons, students and client profiles of the change, before and after it,
+--     so a lesson's history also finds a participant that moved in or out of it.
+--   * old_values / new_values hold only the tracked fields (the trigger's arguments).
+--   * "who changed" is mandatory: changed_by (a user id) or changed_by_system (a code for a change
+--     the system made by itself, such as 'restore' or 'migration:0017_history_log'). record_history
+--     reads it from, in order: the signed-in user (auth.uid()); the x-reinex-actor request header,
+--     accepted only from the service role, which api/_shared/history-actor.js sends; the
+--     reinex.actor setting (set_config) for SQL run directly. A tracked change with none of them
+--     fails. 'unrecorded' marks rows from before the rule.
+--   * request_id: the x-reinex-request-id header (the API invocation) or the reinex.request_id
+--     setting, so the rows one action wrote group together.
+-- changed_by has no foreign key: checking it would need auth.users.
 
-CREATE TABLE IF NOT EXISTS public.money_change_history (
+CREATE TABLE IF NOT EXISTS public.history_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id uuid NOT NULL REFERENCES public.organizations(id),
-  source_table text NOT NULL,
-  source_id uuid NOT NULL,
+  entity_table text NOT NULL,
+  entity_id uuid NOT NULL,
   operation text NOT NULL,
-  lesson_participant_id uuid NULL REFERENCES public.lesson_participants(id) ON DELETE SET NULL,
-  hmo_authorization_id uuid NULL REFERENCES public.hmo_authorizations(id) ON DELETE SET NULL,
-  client_profile_id uuid NULL REFERENCES public.client_profiles(id) ON DELETE CASCADE,
+  related_ids uuid[] NOT NULL DEFAULT '{}',
   changed_fields text[] NOT NULL DEFAULT '{}',
   old_values jsonb NULL,
   new_values jsonb NULL,
   changed_by uuid NULL,
+  changed_by_system text NULL,
+  request_id text NULL,
   changed_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT money_change_history_source_table_check
-    CHECK (source_table IN ('lesson_participants', 'hmo_authorizations', 'client_settings_history')),
-  CONSTRAINT money_change_history_operation_check CHECK (operation IN ('insert', 'update', 'delete'))
+  CONSTRAINT history_log_actor_check CHECK (num_nonnulls(changed_by, changed_by_system) = 1)
 );
 
-CREATE INDEX IF NOT EXISTS money_change_history_participant_idx
-  ON public.money_change_history (org_id, lesson_participant_id) WHERE lesson_participant_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS money_change_history_authorization_idx
-  ON public.money_change_history (org_id, hmo_authorization_id) WHERE hmo_authorization_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS money_change_history_client_idx
-  ON public.money_change_history (org_id, client_profile_id) WHERE client_profile_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS money_change_history_source_idx
-  ON public.money_change_history (org_id, source_table, source_id, changed_at);
+DO $$
+BEGIN
+  ALTER TABLE public.history_log DROP CONSTRAINT IF EXISTS history_log_entity_table_check;
+  ALTER TABLE public.history_log ADD CONSTRAINT history_log_entity_table_check
+    CHECK (entity_table IN ('lesson_instances', 'lesson_participants', 'hmo_authorizations', 'client_settings_history'));
+  ALTER TABLE public.history_log DROP CONSTRAINT IF EXISTS history_log_operation_check;
+  ALTER TABLE public.history_log ADD CONSTRAINT history_log_operation_check
+    CHECK (operation IN ('insert', 'update', 'delete'));
+END $$;
+
+CREATE INDEX IF NOT EXISTS history_log_entity_idx
+  ON public.history_log (org_id, entity_table, entity_id, changed_at);
+CREATE INDEX IF NOT EXISTS history_log_related_idx
+  ON public.history_log USING gin (related_ids);
+CREATE INDEX IF NOT EXISTS history_log_request_idx
+  ON public.history_log (org_id, request_id) WHERE request_id IS NOT NULL;
+
+-- Reads an actor value: 'user:<uuid>' or 'system:<code>'. NULL when it is neither.
+CREATE OR REPLACE FUNCTION public.parse_history_actor(p_value text, OUT user_id uuid, OUT system_code text)
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+BEGIN
+  IF p_value ~* '^user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+    user_id := substr(p_value, 6)::uuid;
+  ELSIF p_value ~ '^system:[a-z0-9_.:-]{1,80}$' THEN
+    system_code := substr(p_value, 8);
+  END IF;
+END;
+$$;
 
 -- The tracked fields are the trigger's arguments. Runs as the writer, as the other triggers here.
--- It reads nothing outside the changed row (service_role cannot read auth.users), so recording a
--- change can never fail the change.
-CREATE OR REPLACE FUNCTION public.record_money_change()
+-- It reads nothing outside the changed row and the request, so recording a change fails only when
+-- no actor is known.
+CREATE OR REPLACE FUNCTION public.record_history()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = public
@@ -4035,10 +4066,12 @@ DECLARE
   v_changed text[] := '{}';
   v_old_values jsonb := NULL;
   v_new_values jsonb := NULL;
+  v_related uuid[];
   v_field text;
-  v_actor uuid;
-  v_source_id uuid := (v_row ->> 'id')::uuid;
-  v_live boolean := TG_OP <> 'DELETE';
+  v_headers json;
+  v_user uuid := auth.uid();
+  v_system text;
+  v_request text;
 BEGIN
   FOREACH v_field IN ARRAY v_fields LOOP
     IF TG_OP <> 'UPDATE' OR (v_old -> v_field) IS DISTINCT FROM (v_new -> v_field) THEN
@@ -4049,6 +4082,30 @@ BEGIN
     RETURN NULL;
   END IF;
 
+  BEGIN
+    v_headers := NULLIF(current_setting('request.headers', true), '')::json;
+  EXCEPTION WHEN others THEN
+    v_headers := NULL;
+  END;
+
+  IF v_user IS NULL AND auth.role() = 'service_role' THEN
+    SELECT a.user_id, a.system_code INTO v_user, v_system
+    FROM public.parse_history_actor(v_headers ->> 'x-reinex-actor') AS a;
+  END IF;
+  IF v_user IS NULL AND v_system IS NULL THEN
+    SELECT a.user_id, a.system_code INTO v_user, v_system
+    FROM public.parse_history_actor(NULLIF(current_setting('reinex.actor', true), '')) AS a;
+  END IF;
+  IF v_user IS NULL AND v_system IS NULL THEN
+    RAISE EXCEPTION 'history_actor_missing: % on % has no actor', TG_OP, TG_TABLE_NAME
+      USING HINT = 'Write through api/_shared/history-actor.js, or set_config(''reinex.actor'', ''system:<code>'', true).';
+  END IF;
+
+  v_request := left(COALESCE(
+    NULLIF(v_headers ->> 'x-reinex-request-id', ''),
+    NULLIF(current_setting('reinex.request_id', true), '')
+  ), 120);
+
   IF v_old IS NOT NULL THEN
     SELECT jsonb_object_agg(f, v_old -> f) INTO v_old_values FROM unnest(v_fields) AS f;
   END IF;
@@ -4056,60 +4113,65 @@ BEGIN
     SELECT jsonb_object_agg(f, v_new -> f) INTO v_new_values FROM unnest(v_fields) AS f;
   END IF;
 
-  BEGIN
-    v_actor := COALESCE(
-      NULLIF(v_new ->> 'updated_by', '')::uuid,
-      NULLIF(v_new ->> 'created_by', '')::uuid,
-      auth.uid()
-    );
-  EXCEPTION WHEN invalid_text_representation THEN
-    v_actor := auth.uid();
-  END;
+  SELECT COALESCE(array_agg(DISTINCT v::uuid), '{}') INTO v_related
+  FROM (
+    SELECT v_old ->> k AS v FROM unnest(ARRAY['lesson_instance_id', 'student_id', 'client_profile_id']) AS k
+    UNION ALL
+    SELECT v_new ->> k FROM unnest(ARRAY['lesson_instance_id', 'student_id', 'client_profile_id']) AS k
+  ) AS ids
+  WHERE v IS NOT NULL AND v <> '';
 
-  INSERT INTO public.money_change_history (
-    org_id, source_table, source_id, operation,
-    lesson_participant_id, hmo_authorization_id, client_profile_id,
-    changed_fields, old_values, new_values, changed_by
+  INSERT INTO public.history_log (
+    org_id, entity_table, entity_id, operation, related_ids,
+    changed_fields, old_values, new_values, changed_by, changed_by_system, request_id
   ) VALUES (
     (v_row ->> 'org_id')::uuid,
     TG_TABLE_NAME,
-    v_source_id,
+    (v_row ->> 'id')::uuid,
     lower(TG_OP),
-    CASE WHEN TG_TABLE_NAME = 'lesson_participants' AND v_live THEN v_source_id END,
-    CASE WHEN TG_TABLE_NAME = 'hmo_authorizations' AND v_live THEN v_source_id END,
-    -- A client_settings_history delete cascading from a deleted client profile leaves no profile.
-    (SELECT cp.id FROM public.client_profiles AS cp WHERE cp.id = NULLIF(v_row ->> 'client_profile_id', '')::uuid),
+    v_related,
     v_changed,
     v_old_values,
     v_new_values,
-    v_actor
+    v_user,
+    CASE WHEN v_user IS NULL THEN v_system END,
+    v_request
   );
   RETURN NULL;
 END;
 $$;
 
 -- CREATE OR REPLACE: a change to the tracked fields reaches a database that has the trigger.
-CREATE OR REPLACE TRIGGER trg_lesson_participants_money_change
-  AFTER UPDATE OR DELETE ON public.lesson_participants
+CREATE OR REPLACE TRIGGER trg_lesson_instances_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.lesson_instances
   FOR EACH ROW
-  EXECUTE FUNCTION public.record_money_change(
-    'participant_status', 'lesson_instance_id', 'student_id', 'charge_waived_at', 'charge_waiver_reason'
+  EXECUTE FUNCTION public.record_history(
+    'datetime_start', 'duration_minutes', 'instructor_employee_id', 'service_id', 'status',
+    'template_id', 'created_source', 'metadata'
   );
 
-CREATE OR REPLACE TRIGGER trg_hmo_authorizations_money_change
+CREATE OR REPLACE TRIGGER trg_lesson_participants_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.lesson_participants
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history(
+    'participant_status', 'lesson_instance_id', 'student_id', 'client_profile_id', 'commitment_id',
+    'charge_waived_at', 'charge_waiver_reason', 'reminder_sent', 'reminder_seen'
+  );
+
+CREATE OR REPLACE TRIGGER trg_hmo_authorizations_history
   AFTER INSERT OR UPDATE OR DELETE ON public.hmo_authorizations
   FOR EACH ROW
-  EXECUTE FUNCTION public.record_money_change(
+  EXECUTE FUNCTION public.record_history(
     'student_id', 'service_id', 'provider_track_id', 'authorized_lessons', 'valid_from', 'expires_at',
     'covered_customer_charge_amount', 'covered_insurer_claim_amount', 'post_coverage_policy',
     'post_coverage_customer_charge_amount', 'customer_charge_amount_override',
     'insurer_claim_amount_override', 'contracted_rate_amount', 'status'
   );
 
-CREATE OR REPLACE TRIGGER trg_client_settings_history_money_change
+CREATE OR REPLACE TRIGGER trg_client_settings_history_history
   AFTER INSERT OR UPDATE OR DELETE ON public.client_settings_history
   FOR EACH ROW
-  EXECUTE FUNCTION public.record_money_change('setting_key', 'effective_date', 'settings_value');
+  EXECUTE FUNCTION public.record_history('setting_key', 'effective_date', 'settings_value');
 
 -- =================================================================
 -- Tenant Public Domain Tables — RLS + Diagnostics
@@ -4620,7 +4682,7 @@ ALTER TABLE public.service_price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hmo_track_price_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.insurance_submissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hmo_month_closures ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.money_change_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.history_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
 
 DO $$
@@ -4674,7 +4736,7 @@ BEGIN
     'hmo_track_price_history',
     'insurance_submissions',
     'hmo_month_closures',
-    'money_change_history',
+    'history_log',
     'Documents'
   ]
   LOOP
@@ -4773,7 +4835,7 @@ GRANT ALL ON TABLE public.service_price_history TO app_user;
 GRANT ALL ON TABLE public.hmo_track_price_history TO app_user;
 GRANT ALL ON TABLE public.insurance_submissions TO app_user;
 GRANT ALL ON TABLE public.hmo_month_closures TO app_user;
-GRANT ALL ON TABLE public.money_change_history TO app_user;
+GRANT ALL ON TABLE public.history_log TO app_user;
 GRANT ALL ON TABLE public."Documents" TO app_user;
 
 GRANT app_user TO postgres, authenticated, anon;
@@ -5051,7 +5113,7 @@ DECLARE
     'hmo_track_price_history',
     'insurance_submissions',
     'hmo_month_closures',
-    'money_change_history',
+    'history_log',
     'Documents'
   ];
   table_name text;

@@ -62,6 +62,7 @@ import {
   validateClientPriceVersion,
   withClientPriceToday,
 } from '../_shared/client-price.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 const CLIENT_PROFILE_FIELD_NAMES = new Set([
   'first_name',
@@ -958,11 +959,11 @@ export default async function handler(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('students-list failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -973,6 +974,8 @@ export default async function handler(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET' ? parseRequestBody(null) : parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
 

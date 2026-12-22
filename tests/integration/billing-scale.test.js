@@ -18,6 +18,7 @@ import { createClient } from '@supabase/supabase-js';
 
 import billingHandler from '../../api/billing/index.js';
 import { addDays } from '../../api/_shared/local-time.js';
+import { createActorClient } from '../../api/_shared/history-actor.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -33,9 +34,8 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(SUPABASE_URL).hostname
   process.exit(1);
 }
 
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
+const admin = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
 
 async function insertRows(table, rows) {
   const inserted = [];

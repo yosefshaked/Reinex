@@ -53,10 +53,10 @@ function month(input, { provider = PROVIDER, payments = [], closure = null, hist
   return buildHmoMonth({ facts: input, charges, provider, month: '2027-01', payments, closure, history });
 }
 
-/** A money change history row of a participant. */
+/** A history_log row of a participant. */
 function participantChange(participantId, changedAt, fields, { old = {}, next = {}, by = 'user-1' } = {}) {
   return {
-    source_table: 'lesson_participants', source_id: participantId, lesson_participant_id: participantId, hmo_authorization_id: null,
+    entity_table: 'lesson_participants', entity_id: participantId,
     changed_fields: fields, old_values: old, new_values: next, changed_by: by, changed_at: changedAt,
   };
 }
@@ -184,7 +184,7 @@ test('an authorization changed after the submission so the lesson is no longer c
     submissions: [submission('sub-a', 'a')],
   });
   const history = [{
-    source_table: 'hmo_authorizations', source_id: 'auth-1', lesson_participant_id: null, hmo_authorization_id: 'auth-1',
+    entity_table: 'hmo_authorizations', entity_id: 'auth-1',
     changed_fields: ['expires_at'], old_values: { expires_at: '2027-12-31' }, new_values: { expires_at: '2027-01-10' },
     changed_by: 'yossi', changed_at: '2027-02-08T10:00:00Z',
   }];

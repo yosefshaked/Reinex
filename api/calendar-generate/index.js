@@ -24,6 +24,7 @@ import {
 import { resolveLessonCoverageDecision } from '../_shared/hmo.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { clientStatusOnDate, loadClientStatusRows } from '../_shared/client-status.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 
 const MAX_BODY_BYTES = 128 * 1024;
@@ -542,13 +543,13 @@ export default async function calendarGenerate(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig, {
+  const authClient = createSupabaseAdminClient(adminConfig, {
     global: { headers: { 'Cache-Control': 'no-store' } },
   });
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('calendar/generate failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -559,6 +560,10 @@ export default async function calendarGenerate(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId }, {
+    global: { headers: { 'Cache-Control': 'no-store' } },
+  });
   const userEmail = normalizeString(authResult.data.user.email) || `missing-email-${userId}`;
 
   const body = parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'calendar/generate' });

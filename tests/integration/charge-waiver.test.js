@@ -1,7 +1,7 @@
 /**
  * The waiver ("ביטול גבייה", stage 7 S5, #57) against a local Supabase stack: the waiver is one fact on
  * the participant (lesson_participants.charge_waived_*). The live charge frees the student; removing the
- * waiver brings the charge back; each change is in the money change history.
+ * waiver brings the charge back; each change is in history_log.
  *
  * Required env vars: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. Seeds a new org on each run and
  * refuses any Supabase URL that is not on this machine.
@@ -11,10 +11,10 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import process from 'node:process';
 import { before, describe, it } from 'node:test';
-import { createClient } from '@supabase/supabase-js';
 
 import { computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 import { loadWaivedParticipantIds } from '../../api/_shared/employee-finance.js';
+import { createActorClient } from '../../api/_shared/history-actor.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -28,9 +28,8 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(SUPABASE_URL).hostname
   process.exit(1);
 }
 
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
+const admin = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
 
 async function insertRows(table, rows) {
   const { data, error } = await admin.from(table).insert(rows).select('*');
@@ -46,7 +45,8 @@ async function liveChargeOf(orgId, clientProfileId, participantId) {
 }
 
 async function setWaiver(participantId, waived, userId) {
-  const { error } = await admin.from('lesson_participants').update(waived
+  const asUser = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { userId });
+  const { error } = await asUser.from('lesson_participants').update(waived
     ? { charge_waived_at: new Date().toISOString(), charge_waiver_reason: 'חולה', charge_waived_by: userId, updated_by: userId }
     : { charge_waived_at: null, charge_waiver_reason: null, charge_waived_by: null, updated_by: userId })
     .eq('id', participantId);
@@ -99,12 +99,12 @@ describe('the charge waiver (local stack)', () => {
     assert.equal(await charge(), 10000);
   });
 
-  it('each waiver change is in the money change history, with who made it', async () => {
-    const { data, error } = await admin.from('money_change_history')
-      .select('changed_fields, new_values, changed_by')
-      .eq('org_id', seed.orgId).eq('source_id', seed.participantId).order('changed_at').order('id');
+  it('each waiver change is in history_log, with who made it', async () => {
+    const { data, error } = await admin.from('history_log')
+      .select('operation, changed_fields, new_values, changed_by')
+      .eq('org_id', seed.orgId).eq('entity_id', seed.participantId).order('changed_at').order('id');
     assert.ifError(error);
-    const waiverRows = data.filter((row) => row.changed_fields.includes('charge_waived_at'));
+    const waiverRows = data.filter((row) => row.operation === 'update' && row.changed_fields.includes('charge_waived_at'));
     assert.equal(waiverRows.length, 2, JSON.stringify(data));
     assert.ok(waiverRows[0].new_values.charge_waived_at);
     assert.equal(waiverRows[0].new_values.charge_waiver_reason, 'חולה');

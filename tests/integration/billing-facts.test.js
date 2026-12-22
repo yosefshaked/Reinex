@@ -16,7 +16,6 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import process from 'node:process';
 import { before, describe, it } from 'node:test';
-import { createClient } from '@supabase/supabase-js';
 
 import { computeClientWallets, computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 import { fetchClientWallet, fetchClientsOverview } from '../../api/_shared/student-billing.js';
@@ -31,6 +30,7 @@ import {
   voidHmoSubmission,
 } from '../../api/_shared/hmo-pipeline.js';
 import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
+import { createActorClient } from '../../api/_shared/history-actor.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -44,9 +44,8 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(SUPABASE_URL).hostname
   process.exit(1);
 }
 
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
+const admin = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
 
 // Every lesson below has ended by then.
 const NOW = new Date('2027-06-01T12:00:00Z');
@@ -421,12 +420,13 @@ describe('the HMO pipeline month (local stack)', () => {
     assert.equal(month.payment.status, 'partly_paid');
   });
 
-  it('a submitted line marked absent afterwards: the anomaly says when and who, from the money change history (S7e)', async () => {
+  it('a submitted line marked absent afterwards: the anomaly says when and who, from history_log (S7e)', async () => {
     const { orgId, userId } = seed.org;
+    const asUser = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { userId });
     const before = (await view()).lines.find((line) => line.lesson_participant_id === seed.first.id);
     assert.equal(before.stage, 'submitted');
     assert.equal(before.anomaly, null);
-    const { error } = await admin.from('lesson_participants')
+    const { error } = await asUser.from('lesson_participants')
       .update({ participant_status: 'no_show', updated_by: userId })
       .eq('org_id', orgId).eq('id', seed.first.id);
     assert.ifError(error);

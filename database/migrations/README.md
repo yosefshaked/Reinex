@@ -92,3 +92,9 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   note); the active-row unique index also excludes rejected rows; `hmo_month_closures` holds a fund's
   month closed with a gap. Run it before `setup-sql.js`, which adds the closures' active index, RLS,
   grants and the RPC `resubmit_insurance_submission`.
+- `0017_history_log.sql` - `money_change_history` becomes `history_log`, the general entity history:
+  `source_table`/`source_id` become `entity_table`/`entity_id`; the three typed foreign keys become
+  `related_ids` (filled from each row's own values); `changed_by_system` and `request_id` are added,
+  and "who changed" becomes mandatory (`changed_by` or `changed_by_system`, exactly one; rows that
+  recorded no user get 'unrecorded'). The old triggers and `record_money_change` are dropped. Run it
+  before `setup-sql.js`, which creates `record_history` and the triggers, now also on `lesson_instances`.

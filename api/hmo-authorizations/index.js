@@ -22,6 +22,7 @@ import {
 } from '../_shared/hmo.js';
 import { coerceAgorot } from '../_shared/currency.js';
 import { loadBillingFacts, summarizeAuthorizationUsage } from '../_shared/billing-facts.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -74,10 +75,10 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch {
     return respond(context, 401, { message: 'invalid_or_expired_token' });
   }
@@ -86,6 +87,8 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET'
     ? {}
     : parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'hmo-authorizations' });

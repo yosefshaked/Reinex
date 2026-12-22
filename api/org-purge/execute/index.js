@@ -39,6 +39,7 @@ import { logAuditEvent } from '../../_shared/audit-log.js';
 import { runDriftChecks } from '../drift-check.js';
 import { executePhases } from '../execute-phases.js';
 import { MANIFEST_VERSION } from '../purge-manifest.js';
+import { createActorClient } from '../../_shared/history-actor.js';
 
 const ACTIVE_ROUTING_CATEGORY = 'org_purge_plan';
 
@@ -217,8 +218,10 @@ export default async function executePurge(context, req) {
     // 8. Execute all 14 phases (phases 1–13 hard delete, 8 storage-aware, 14 tombstone).
     context.log?.info?.('[org-purge/execute] starting phase runner', { orgId, planId, adminId: admin.userId });
 
+    // The deletions carry the system admin to history_log (api/_shared/history-actor.js).
+    const purgeClient = createActorClient(env, { userId: admin.userId, requestId: context.invocationId });
     const { aborted, deletedCounts, tombstonedOrg, phaseErrors, storage } =
-      await executePhases(client, orgId, orgName, env);
+      await executePhases(purgeClient, orgId, orgName, env);
 
     if (aborted) {
       // No row was deleted: the org stays as it was, except for the files already removed. Run

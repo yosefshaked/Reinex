@@ -24,7 +24,7 @@ export const INTEGRATION_FILES = [
   'tests/integration/client-status.test.js',
   'tests/integration/dated-billing.test.js',
   'tests/integration/hmo-track-prices.test.js',
-  'tests/integration/money-change-history.test.js',
+  'tests/integration/history-log.test.js',
   'tests/integration/org-purge.test.js',
   'tests/integration/rls-isolation.test.js',
 ];

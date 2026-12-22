@@ -9,7 +9,7 @@
  *   - `exception`: marked attended but the fund cannot be billed, with its reasons;
  *   - `ready`: covered by a valid authorization, nothing missing;
  *   - `submitted`: marked as submitted; `anomaly` says the lesson changed after its submission, and
- *     when and by whom, from the money change history (stage 7 S7e);
+ *     when and by whom, from history_log (stage 7 S7e);
  *   - `rejected`: the fund rejected it and it is still open (owner decisions 2026-12-16): it leaves
  *     the expected amount and frees its slot; it is submitted again or closed;
  *   - `closed`: a rejected line closed without a new submission (it stays not paid).
@@ -101,7 +101,7 @@ function movedAfterSubmission(participantRows, charge) {
 
 /**
  * What changed in a submitted line since its submission; null when nothing did. The live facts say
- * what is different today; the money change history (`history`, the rows of the participant and of
+ * what is different today; history_log (`history`, the rows of the participant and of
  * the submitted authorization) adds a move to another lesson or student, which the facts cannot
  * see, and the latest change behind the anomaly: `changed_at` and `changed_by` (null when the
  * history has no such row, for example a change from before the history existed).
@@ -130,7 +130,7 @@ function anomalyOf({ charge, submission, history }) {
   return { ...anomaly, changed_at: latest?.changed_at || null, changed_by: latest?.changed_by || null };
 }
 
-/** The money change history rows by participant and by authorization. */
+/** The history_log rows by participant and by authorization. */
 function indexHistory(rows = []) {
   const participant = new Map();
   const authorization = new Map();
@@ -140,8 +140,8 @@ function indexHistory(rows = []) {
     map.get(key).push(row);
   };
   for (const row of rows) {
-    if (row.source_table === 'lesson_participants') push(participant, text(row.lesson_participant_id || row.source_id), row);
-    else if (row.source_table === 'hmo_authorizations') push(authorization, text(row.hmo_authorization_id || row.source_id), row);
+    if (row.entity_table === 'lesson_participants') push(participant, text(row.entity_id), row);
+    else if (row.entity_table === 'hmo_authorizations') push(authorization, text(row.entity_id), row);
   }
   return { participant, authorization };
 }
@@ -182,7 +182,7 @@ function resubmitDecision({ charge, providerAuthorizations, client, provider, ac
  * The month of one fund. `facts` and `charges` are the organisation's for the month
  * (loadBillingFacts with from/to, computeLiveCharges); `provider` is the fund's row; `payments` are
  * its received payments for the month (`{ amount }`, reversals already removed); `closure` is the
- * month's active closure with a gap, if any. `history` is the money change history of the submitted
+ * month's active closure with a gap, if any. `history` is history_log of the submitted
  * lines (loadSubmissionHistory); without it an anomaly still shows, without when and by whom.
  */
 export function buildHmoMonth({ facts, charges, provider, month, payments = [], closure = null, history = [] }) {
@@ -445,7 +445,7 @@ async function loadMonthClosures(client, orgId, providerId, serviceMonth) {
 
 /** The month view of one fund, or null when the fund is not in the organisation. */
 /**
- * The money change history of a fund's submitted lines since their submission: the rows of each
+ * The history (history_log) of a fund's submitted lines since their submission: the rows of each
  * submitted participant and of each submitted authorization, from the earliest submission on.
  */
 export async function loadSubmissionHistory(client, orgId, { submissions = [], authorizations = [], providerId }) {
@@ -456,16 +456,16 @@ export async function loadSubmissionHistory(client, orgId, { submissions = [], a
   if (active.length === 0) return [];
   const since = active.map((row) => text(row.submitted_at)).filter(Boolean).sort()[0];
   if (!since) return [];
-  const columns = 'source_table, source_id, lesson_participant_id, hmo_authorization_id, changed_fields, old_values, new_values, changed_by, changed_at';
-  const query = (sourceTable) => () => withOrgScope(client, 'money_change_history', orgId)
+  const columns = 'entity_table, entity_id, changed_fields, old_values, new_values, changed_by, changed_by_system, changed_at';
+  const query = (entityTable) => () => withOrgScope(client, 'history_log', orgId)
     .select(columns)
-    .eq('source_table', sourceTable)
+    .eq('entity_table', entityTable)
     .gte('changed_at', since);
   const participantIds = [...new Set(active.map((row) => text(row.lesson_participant_id)))];
   const authorizationIds = [...new Set(active.map((row) => text(row.hmo_authorization_id)))];
   const [participants, authorizationRows] = await Promise.all([
-    selectInChunks(query('lesson_participants'), 'lesson_participant_id', participantIds),
-    selectInChunks(query('hmo_authorizations'), 'hmo_authorization_id', authorizationIds),
+    selectInChunks(query('lesson_participants'), 'entity_id', participantIds),
+    selectInChunks(query('hmo_authorizations'), 'entity_id', authorizationIds),
   ]);
   if (participants.error) throw participants.error;
   if (authorizationRows.error) throw authorizationRows.error;

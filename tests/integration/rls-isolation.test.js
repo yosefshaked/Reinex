@@ -17,6 +17,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
+import { createActorClient } from '../../api/_shared/history-actor.js';
 
 // ---------------------------------------------------------------------------
 // Config
@@ -41,10 +42,9 @@ const PASSWORD = 'TestP@ssw0rd!';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
 function adminClient() {
-  return createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  return createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SERVICE_ROLE_KEY }, { system: 'test_seed' });
 }
 
 function anonClientWithOrg(orgId) {

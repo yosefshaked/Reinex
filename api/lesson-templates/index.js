@@ -26,6 +26,7 @@ import { ensureStudentForClientProfile } from '../_shared/client-profiles.js';
 import { applyStatusToday, loadStatusTodayByProfile, withStatusToday } from '../_shared/client-status.js';
 import { ceilClockTimeToGrid } from '../_shared/time-grid.js';
 import { respondTrackedError } from '../_shared/error-events.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 function normalizeUuid(value) {
   const normalized = normalizeString(value);
@@ -574,13 +575,13 @@ export default async function lessonTemplates(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig, {
+  const authClient = createSupabaseAdminClient(adminConfig, {
     global: { headers: { 'Cache-Control': 'no-store' } },
   });
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('lesson-templates failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -591,6 +592,10 @@ export default async function lessonTemplates(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId }, {
+    global: { headers: { 'Cache-Control': 'no-store' } },
+  });
   const userEmail = normalizeString(authResult.data.user.email) || `missing-email-${userId}`;
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);

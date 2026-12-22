@@ -378,11 +378,11 @@ export const PURGE_MANIFEST = [
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
-    // After every tracked table (participants, HMO authorizations, client_settings_history): their
-    // deletions above wrote history rows.
+    // After every tracked table (lessons, participants, HMO authorizations, client_settings_history):
+    // their deletions above wrote history rows.
     phase: 12, step: '12.5',
-    table: 'money_change_history',   pgName: 'money_change_history',
-    schemaQuoted: 'public.money_change_history',
+    table: 'history_log',            pgName: 'history_log',
+    schemaQuoted: 'public.history_log',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {

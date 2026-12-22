@@ -18,6 +18,7 @@ import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-a
 import { ACTIVE_LESSON_INSTANCE_STATUSES, normalizeLessonInstanceStatus } from '../_shared/lesson-instance-status.js';
 import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 
 const MAX_BODY_BYTES = 128 * 1024;
@@ -128,10 +129,10 @@ export default async function calendarCorrections(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (authError) {
     context.log?.error?.('calendar-corrections failed to validate token', { message: authError?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -141,6 +142,8 @@ export default async function calendarCorrections(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET'
     ? {}
     : parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'calendar-corrections' });

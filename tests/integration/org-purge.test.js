@@ -15,10 +15,10 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { before, describe, it } from 'node:test';
-import { createClient } from '@supabase/supabase-js';
 
 import { executePhases, TOMBSTONE_PRESERVED_COLUMNS } from '../../api/org-purge/execute-phases.js';
 import { DELETABLE_ENTRIES } from '../../api/org-purge/purge-manifest.js';
+import { createActorClient } from '../../api/_shared/history-actor.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -32,9 +32,8 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(SUPABASE_URL).hostname
   process.exit(1);
 }
 
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
+const admin = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
 
 async function insertRows(table, rows) {
   const { data, error } = await admin.from(table).insert(rows).select('*');
@@ -124,7 +123,7 @@ describe('org purge on a real database (local stack)', () => {
   });
 
   it('the seed reached the tables the purge must clear', () => {
-    for (const table of ['students', 'lesson_participants', 'hmo_authorizations', 'money_change_history', 'org_memberships']) {
+    for (const table of ['students', 'lesson_participants', 'hmo_authorizations', 'history_log', 'org_memberships']) {
       assert.ok(seed.purgedBefore[table] > 0, `the seed wrote no ${table} row`);
     }
   });
