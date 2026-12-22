@@ -30,6 +30,7 @@ export const API_ERROR_MESSAGES = {
   invalid_or_expired_token: 'ההתחברות פגה. התחברו מחדש ונסו שוב.',
   invalid_phone: 'מספר הטלפון אינו תקין.',
   missing_contact: 'יש להזין טלפון או אימייל.',
+  missing_valid_from: 'יש להזין את תאריך תחילת האישור.',
   invalid_report_form_id: 'טופס הדיווח שנבחר אינו תקין.',
   invalid_service_id: 'השירות שנבחר אינו תקין.',
   invalid_status: 'הסטטוס שנבחר אינו תקין.',

@@ -9,8 +9,8 @@
  * An authorization follows its track: an amount left empty (NULL) on the authorization is the
  * track's amount on the lesson's date, and an amount set on the authorization is its own and wins,
  * as the personal price wins over the service price. `authorizationOnDate` returns the
- * authorization with the amounts in force on a date; `resolveLessonCoverageDecision` (hmo.js) and
- * the charge engine (billing-calculation.js) read amounts only through it.
+ * authorization with the amounts in force on a date; the charge engine (billing-calculation.js)
+ * reads amounts only through it.
  *
  * API rows of a track keep the fields the screens read (`default_customer_charge_amount`,
  * `default_insurer_claim_amount`, `default_post_coverage_customer_charge_amount`) as the amounts

@@ -2118,7 +2118,9 @@ CREATE TABLE IF NOT EXISTS public.hmo_authorizations (
   provider_track_id uuid NOT NULL,
   authorization_reference text NULL,
   authorized_lessons int NOT NULL DEFAULT 0,
-  valid_from date NULL,
+  -- Required (migrations/0019): without a start date every earlier lesson of the student in the
+  -- service would take the authorization's slots.
+  valid_from date NOT NULL,
   expires_at date NULL,
   reminder_date date NULL,
   -- An empty amount follows the track's amount on the lesson date (hmo_track_price_history); a set

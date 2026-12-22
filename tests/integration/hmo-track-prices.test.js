@@ -18,7 +18,6 @@ import { createClient } from '@supabase/supabase-js';
 import providersHandler from '../../api/settings-medical-providers/index.js';
 import authorizationsHandler from '../../api/hmo-authorizations/index.js';
 import { computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
-import { resolveLessonCoverageDecision } from '../../api/_shared/hmo.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
@@ -148,10 +147,12 @@ describe('HMO track amounts by date (local stack)', () => {
     seed.ownJanuary = await addAttendedLesson(seed.org, seed.own, '2027-01-04T11:00:00+02:00');
   });
 
-  const decide = (student, { lesson, participant }) => resolveLessonCoverageDecision(admin, {
-    orgId: seed.org.orgId, studentId: student.id, serviceId: seed.org.serviceId,
-    lessonDate: lesson.datetime_start, lessonParticipantId: participant.id,
-  });
+  // The live charge of a seeded lesson (the engine the wallet uses).
+  const decide = async (student, { participant }) => {
+    const facts = await loadBillingFacts(admin, seed.org.orgId, { clientProfileId: student.client_profile_id });
+    const charge = computeLiveCharges(facts).charges.find((row) => row.lesson_participant_id === participant.id);
+    return { status: charge.coverage_status, copay: charge.amount, claim: charge.hmo_claim_amount };
+  };
 
   it('a new track has its amounts from the beginning, and an authorization saved without amounts stores none', async () => {
     const { data: versions } = await admin.from('hmo_track_price_history').select('effective_date, customer_charge_amount, insurer_claim_amount')
@@ -174,11 +175,11 @@ describe('HMO track amounts by date (local stack)', () => {
     assert.deepEqual(saved.body.authorizations_not_following.map((row) => row.id), [seed.ownAuthorizationId]);
 
     const december = await decide(seed.follows, seed.december);
-    assert.deepEqual([december.status, december.covered_customer_charge_amount, december.covered_insurer_claim_amount], ['covered', 4500, 5000]);
+    assert.deepEqual([december.status, december.copay, december.claim], ['covered', 4500, 5000]);
     const january = await decide(seed.follows, seed.january);
-    assert.deepEqual([january.status, january.covered_customer_charge_amount, january.covered_insurer_claim_amount], ['covered', 3500, 15500]);
+    assert.deepEqual([january.status, january.copay, january.claim], ['covered', 3500, 15500]);
     const ownJanuary = await decide(seed.own, seed.ownJanuary);
-    assert.deepEqual([ownJanuary.covered_customer_charge_amount, ownJanuary.covered_insurer_claim_amount], [2000, 15500]);
+    assert.deepEqual([ownJanuary.copay, ownJanuary.claim], [2000, 15500]);
   });
 
   it('the live charge of a January lesson takes the January amounts', async () => {
@@ -199,5 +200,19 @@ describe('HMO track amounts by date (local stack)', () => {
     const { count } = await admin.from('hmo_track_price_history').select('id', { count: 'exact', head: true })
       .eq('org_id', seed.org.orgId).eq('track_id', seed.trackId);
     assert.equal(count, 2);
+  });
+
+  it('an authorization needs a start date: the API refuses one without it, and so does the database', async () => {
+    const student = await addStudent(seed.org, 'בלי-תאריך');
+    const refused = await callHandler(authorizationsHandler, seed.org, 'POST', { body: {
+      student_id: student.id, provider_id: seed.providerId, provider_track_id: seed.trackId, authorized_lessons: 10, status: 'active',
+    } });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.message, 'missing_valid_from');
+    const { error } = await admin.from('hmo_authorizations').insert({
+      org_id: seed.org.orgId, student_id: student.id, service_id: seed.org.serviceId, provider_id: seed.providerId,
+      provider_track_id: seed.trackId, authorized_lessons: 10, status: 'active',
+    });
+    assert.equal(error?.code, '23502', 'valid_from is NOT NULL (migration 0019)');
   });
 });

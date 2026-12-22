@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { resolveLessonCoverageDecision } from '../api/_shared/hmo.js';
+import { resolveParticipantCharge } from '../api/_shared/billing-calculation.js';
+import { buildFinancePolicies } from '../api/_shared/employee-finance.js';
+import { normalizeAuthorizationRow } from '../api/_shared/hmo.js';
 import {
   authorizationOnDate,
   authorizationsWithOwnAmounts,
@@ -9,7 +11,6 @@ import {
   trackPriceFields,
   validateTrackPriceVersion,
 } from '../api/_shared/hmo-track-prices.js';
-import { createMockSupabaseClient } from './support/mock-supabase-client.js';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
 
@@ -27,87 +28,77 @@ const TRACK_PRICES = [
   trackVersion('2027-01-01', 3500, 15500, 9000),
 ];
 
-function clientWith({ authorization = {}, usedSlots = 0, authorizedLessons = 10 } = {}) {
-  return createMockSupabaseClient({
-    hmo_providers: [{ id: 'hmo-1', org_id: ORG, name: 'קופה', is_active: true }],
-    hmo_provider_tracks: [{
-      id: 'track-1', org_id: ORG, provider_id: 'hmo-1', service_id: 'svc-1', name: 'מסלול', is_active: true,
-      default_post_coverage_policy: 'explicit_customer_charge',
-    }],
-    hmo_track_price_history: TRACK_PRICES,
-    hmo_authorizations: [{
-      id: 'auth-1', org_id: ORG, student_id: 'student-1', service_id: 'svc-1', provider_id: 'hmo-1',
-      provider_track_id: 'track-1', authorized_lessons: authorizedLessons, status: 'active',
-      covered_customer_charge_amount: null, covered_insurer_claim_amount: null,
-      post_coverage_policy: 'explicit_customer_charge',
-      post_coverage_customer_charge_amount: null,
-      created_at: '2026-01-01T00:00:00Z',
-      ...authorization,
-    }],
-    ledger_transactions: Array.from({ length: usedSlots }, (_, index) => ({
-      id: `tx-${index}`, org_id: ORG, hmo_authorization_id: 'auth-1', lesson_participant_id: `part-used-${index}`, source_type: 'lesson_charge',
-    })),
+const POLICIES = buildFinancePolicies([{
+  key: 'billing_consumption_policy', effective_date: '2000-01-01',
+  settings_value: { attended: true, no_show: false, cancelled_student: false, cancelled_clinic: false },
+}]);
+
+// The authorization as the live engine reads it (billing-facts.js): the row normalized with its
+// track's post-coverage policy and price versions.
+function authorizationWith(row = {}, trackPrices = TRACK_PRICES) {
+  return normalizeAuthorizationRow({
+    id: 'auth-1', student_id: 'student-1', service_id: 'svc-1', provider_track_id: 'track-1',
+    authorized_lessons: 10, status: 'active', valid_from: '2026-01-01',
+    covered_customer_charge_amount: null, covered_insurer_claim_amount: null,
+    post_coverage_policy: 'explicit_customer_charge', post_coverage_customer_charge_amount: null,
+    ...row,
+  }, {
+    trackPostCoveragePolicy: 'explicit_customer_charge',
+    trackPriceVersions: trackPriceFields(trackPrices, 'track-1', '2026-12-10').price_versions,
   });
 }
 
-const decide = (client, lessonDate) => resolveLessonCoverageDecision(client, {
-  orgId: ORG, studentId: 'student-1', serviceId: 'svc-1', lessonDate, lessonParticipantId: 'part-1',
+// The live charge of an attended lesson on a date, covered or past the quota.
+const chargeOn = (lessonDate, coverageStatus, authorization = authorizationWith()) => resolveParticipantCharge({
+  instance: { id: 'lesson-1', datetime_start: lessonDate, duration_minutes: 45, status: 'completed', service_id: 'svc-1' },
+  participant: { id: 'part-1', participant_status: 'attended', student_id: 'student-1', client_profile_id: 'client-1' },
+  policies: POLICIES,
+  servicePriceRows: [{ service_id: 'svc-1', effective_date: '2000-01-01', amount: 18000 }],
+  coverage: { status: coverageStatus, authorization },
+  now: new Date('2027-06-01T12:00:00Z'),
 });
 
 describe('an authorization follows its track by the lesson date', () => {
-  it('an empty amount is the track amount on the lesson date: the old one before 1.1.2027, the new one from it', async () => {
-    const december = await decide(clientWith(), '2026-12-31T10:00:00+02:00');
-    assert.equal(december.status, 'covered');
-    assert.equal(december.covered_customer_charge_amount, 4500);
-    assert.equal(december.covered_insurer_claim_amount, 5000);
-
-    const january = await decide(clientWith(), '2027-01-01T10:00:00+02:00');
-    assert.equal(january.covered_customer_charge_amount, 3500);
-    assert.equal(january.covered_insurer_claim_amount, 15500);
-    assert.equal(january.authorization.amount_sources.covered_customer_charge_amount, 'track');
+  it('an empty amount is the track amount on the lesson date: the old one before 1.1.2027, the new one from it', () => {
+    const december = chargeOn('2026-12-31T10:00:00+02:00', 'covered');
+    assert.equal(december.amount, 4500);
+    assert.equal(december.hmo_claim_amount, 5000);
+    const january = chargeOn('2027-01-01T10:00:00+02:00', 'covered');
+    assert.equal(january.amount, 3500);
+    assert.equal(january.hmo_claim_amount, 15500);
+    assert.equal(authorizationOnDate(authorizationWith(), '2027-01-01').amount_sources.covered_customer_charge_amount, 'track');
   });
 
-  it('an amount set on the authorization stays its own after the track changes', async () => {
-    const january = await decide(clientWith({ authorization: { covered_customer_charge_amount: 2000 } }), '2027-01-10T10:00:00+02:00');
-    assert.equal(january.covered_customer_charge_amount, 2000);
-    assert.equal(january.covered_insurer_claim_amount, 15500, 'the other amount still follows the track');
-    assert.equal(january.authorization.amount_sources.covered_customer_charge_amount, 'authorization');
+  it('an amount set on the authorization stays its own after the track changes', () => {
+    const own = authorizationWith({ covered_customer_charge_amount: 2000 });
+    const january = chargeOn('2027-01-10T10:00:00+02:00', 'covered', own);
+    assert.equal(january.amount, 2000);
+    assert.equal(january.hmo_claim_amount, 15500, 'the other amount still follows the track');
+    assert.equal(authorizationOnDate(own, '2027-01-10').amount_sources.covered_customer_charge_amount, 'authorization');
   });
 
-  it('a track with no amounts on the date blocks instead of charging zero', async () => {
-    const client = clientWith();
-    client._store.hmo_track_price_history = [trackVersion('2027-01-01', 3500, 15500)];
-    const decision = await decide(client, '2026-12-01T10:00:00+02:00');
-    assert.equal(decision.status, 'blocked');
-    assert.equal(decision.reason, 'missing_authorization_pricing');
+  it('a track with no amounts on the date blocks instead of charging zero', () => {
+    const decision = chargeOn('2026-12-01T10:00:00+02:00', 'covered', authorizationWith({}, [trackVersion('2027-01-01', 3500, 15500)]));
+    assert.equal(decision.amount, 0);
+    assert.equal(decision.blocked, 'missing_authorization_pricing');
   });
 });
 
 describe('the price after an HMO authorization is used up', () => {
-  it('is the amount stored on the authorization, whatever the track says', async () => {
-    const decision = await decide(
-      clientWith({ authorization: { post_coverage_customer_charge_amount: 8000 }, usedSlots: 1, authorizedLessons: 1 }),
-      '2026-03-01T10:00:00+02:00',
-    );
-    assert.equal(decision.status, 'post_coverage');
-    assert.equal(decision.post_coverage_customer_charge_amount, 8000);
+  it('is the amount stored on the authorization, whatever the track says', () => {
+    const decision = chargeOn('2026-03-01T10:00:00+02:00', 'post_coverage', authorizationWith({ post_coverage_customer_charge_amount: 8000 }));
+    assert.equal(decision.amount, 8000);
+    assert.equal(decision.price_source, 'hmo_post_coverage');
   });
 
-  it('without one, it is the track amount on the lesson date, never the amount today', async () => {
-    const client = clientWith({ usedSlots: 1, authorizedLessons: 1 });
-    const march = await decide(client, '2026-03-01T10:00:00+02:00');
-    assert.equal(march.status, 'post_coverage');
-    assert.equal(march.post_coverage_customer_charge_amount, 9900);
-    const january = await decide(client, '2027-01-05T10:00:00+02:00');
-    assert.equal(january.post_coverage_customer_charge_amount, 9000);
+  it('without one, it is the track amount on the lesson date, never the amount today', () => {
+    assert.equal(chargeOn('2026-03-01T10:00:00+02:00', 'post_coverage').amount, 9900);
+    assert.equal(chargeOn('2027-01-05T10:00:00+02:00', 'post_coverage').amount, 9000);
   });
 
-  it('is blocked when neither the authorization nor the track has one on the date', async () => {
-    const client = clientWith({ usedSlots: 1, authorizedLessons: 1 });
-    client._store.hmo_track_price_history = [trackVersion('2000-01-01', 4500, 5000, null)];
-    const decision = await decide(client, '2026-03-01T10:00:00+02:00');
-    assert.equal(decision.status, 'blocked');
-    assert.equal(decision.reason, 'missing_post_coverage_policy');
+  it('is blocked when neither the authorization nor the track has one on the date', () => {
+    const decision = chargeOn('2026-03-01T10:00:00+02:00', 'post_coverage', authorizationWith({}, [trackVersion('2000-01-01', 4500, 5000, null)]));
+    assert.equal(decision.blocked, 'missing_post_coverage_amount');
   });
 });
 

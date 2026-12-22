@@ -86,6 +86,8 @@ function getBillingPreviewBlockMessage(billingReason) {
       return 'לא ניתן לחשב חיוב כי קיימים שני אישורים חופפים לאותו שיעור.';
     case 'missing_post_coverage_amount':
       return 'לא ניתן לחשב חיוב אחרי ניצול הזכאות כי לא הוגדר מחיר המשך.';
+    case 'missing_authorization_pricing':
+      return 'לא ניתן לחשב חיוב כי לאישור ולמסלול שלו אין מחיר בתאריך השיעור.';
     case 'post_coverage_manual_block':
       return 'הזכאות נוצלה במלואה והוגדרה חסימה להחלטה ידנית.';
     default:

@@ -103,3 +103,6 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   with a shorter expiry `created_at + 24 months`. Run it before `setup-sql.js`, which adds the history
   triggers on templates, session reports, the pay facts and `insurance_submissions`, makes `audit_log`
   and `history_log` append-only (`protect_log_rows`), and adds `purge_expired_audit_log()`.
+- `0019_hmo_authorization_start_date.sql` - an HMO authorization without a start date gets the local day
+  it was created on, and `hmo_authorizations.valid_from` becomes NOT NULL: without one, every earlier
+  lesson of the student in the service took its slots.

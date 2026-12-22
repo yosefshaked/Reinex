@@ -1,9 +1,10 @@
 // @ts-check
 /* eslint-env node */
 import { normalizeString, withOrgScope } from './org-bff.js';
+import { selectInChunks } from './query-chunks.js';
 import { coerceAgorot } from './currency.js';
-import { localDateKey, todayKey } from './local-time.js';
-import { authorizationOnDate, loadTrackPriceRows, trackPriceFields } from './hmo-track-prices.js';
+import { localDateKey } from './local-time.js';
+import { loadTrackPriceRows, trackPriceFields } from './hmo-track-prices.js';
 
 // HMO providers, tracks and authorizations belong to one organisation; a read without one is a bug.
 function requireHmoOrgId(orgId) {
@@ -157,50 +158,49 @@ export async function loadHmoAuthorizations(tenantClient, {
   orgId = '',
   authorizationIds = [],
   studentId = '',
+  studentIds = [],
   serviceId = '',
   activeOnly = false,
 } = {}) {
   const normalizedOrgId = normalizeString(orgId);
-  let query = withOrgScope(tenantClient, 'hmo_authorizations', requireHmoOrgId(normalizedOrgId))
-    .select(`
-      id,
-      student_id,
-      service_id,
-      provider_id,
-      provider_track_id,
-      authorization_reference,
-      authorized_lessons,
-      valid_from,
-      expires_at,
-      reminder_date,
-      covered_customer_charge_amount,
-      covered_insurer_claim_amount,
-      post_coverage_policy,
-      post_coverage_customer_charge_amount,
-      status,
-      notes,
-      metadata,
-      created_at,
-      updated_at
-    `)
-    .order('created_at', { ascending: false });
-
-
-  const ids = Array.from(new Set((authorizationIds || []).map((value) => normalizeString(value)).filter(Boolean)));
-  if (ids.length > 0) {
-    query = query.in('id', ids);
-  }
-  if (normalizeString(studentId)) {
-    query = query.eq('student_id', studentId);
-  }
-  if (normalizeString(serviceId)) {
-    query = query.eq('service_id', serviceId);
-  }
-  if (activeOnly) {
-    query = query.eq('status', 'active');
-  }
-
-  const { data, error } = await query;
+  const buildQuery = () => {
+    let query = withOrgScope(tenantClient, 'hmo_authorizations', requireHmoOrgId(normalizedOrgId))
+      .select(`
+        id,
+        student_id,
+        service_id,
+        provider_id,
+        provider_track_id,
+        authorization_reference,
+        authorized_lessons,
+        valid_from,
+        expires_at,
+        reminder_date,
+        covered_customer_charge_amount,
+        covered_insurer_claim_amount,
+        post_coverage_policy,
+        post_coverage_customer_charge_amount,
+        status,
+        notes,
+        metadata,
+        created_at,
+        updated_at
+      `);
+    if (normalizeString(studentId)) query = query.eq('student_id', studentId);
+    if (normalizeString(serviceId)) query = query.eq('service_id', serviceId);
+    if (activeOnly) query = query.eq('status', 'active');
+    return query;
+  };
+  const uniqueIds = (values) => Array.from(new Set((values || []).map((value) => normalizeString(value)).filter(Boolean)));
+  const ids = uniqueIds(authorizationIds);
+  const students = uniqueIds(studentIds);
+  let result;
+  if (ids.length > 0) result = await selectInChunks(buildQuery, 'id', ids);
+  else if (students.length > 0) result = await selectInChunks(buildQuery, 'student_id', students);
+  else result = await buildQuery();
+  const { error } = result;
+  // Newest first, also across chunks.
+  const data = [...(result.data || [])].sort((left, right) => String(right.created_at || '').localeCompare(String(left.created_at || '')));
   if (error) {
     if (error.code === '42P01') {
       return [];
@@ -275,204 +275,3 @@ export function isAuthorizationDateCovered(row, lessonDate = '') {
   return true;
 }
 
-async function countAuthorizationCoveredLessons(tenantClient, {
-  orgId = '',
-  authorizationId = '',
-  excludedLessonParticipantId = '',
-} = {}) {
-  const normalizedOrgId = normalizeString(orgId);
-  const normalizedAuthorizationId = normalizeString(authorizationId);
-  if (!normalizedOrgId || !normalizedAuthorizationId) {
-    return 0;
-  }
-
-  const { data, error } = await tenantClient
-    .from('ledger_transactions')
-    .select('id, lesson_participant_id, source_type, reverses_transaction_id')
-    .eq('org_id', normalizedOrgId)
-    .eq('hmo_authorization_id', normalizedAuthorizationId)
-    .in('source_type', ['lesson_charge', 'reversal']);
-
-  if (error) {
-    throw error;
-  }
-
-  const rows = Array.isArray(data) ? data : [];
-  const reversedIds = new Set(rows
-    .filter((row) => normalizeString(row?.source_type) === 'reversal' && row?.reverses_transaction_id)
-    .map((row) => row.reverses_transaction_id));
-
-  const coveredLessonParticipantIds = new Set();
-  for (const row of rows) {
-    if (normalizeString(row?.source_type) !== 'lesson_charge') continue;
-    if (reversedIds.has(row.id)) continue;
-    const lessonParticipantId = normalizeString(row?.lesson_participant_id);
-    if (!lessonParticipantId) continue;
-    if (excludedLessonParticipantId && lessonParticipantId === excludedLessonParticipantId) continue;
-    coveredLessonParticipantIds.add(lessonParticipantId);
-  }
-
-  return coveredLessonParticipantIds.size;
-}
-
-export async function resolveLessonCoverageDecision(tenantClient, {
-  orgId = '',
-  studentId = '',
-  serviceId = '',
-  lessonDate = '',
-  lessonParticipantId = '',
-  usageOffsetsByAuthorizationId = null,
-} = {}) {
-  const normalizedOrgId = normalizeString(orgId);
-  const normalizedStudentId = normalizeString(studentId);
-  const normalizedServiceId = normalizeString(serviceId);
-  const normalizedLessonParticipantId = normalizeString(lessonParticipantId);
-  if (!normalizedStudentId || !normalizedServiceId) {
-    return {
-      status: 'standard_uncovered',
-      reason: 'missing_student_or_service',
-      authorization_id: null,
-      matched_authorization_count: 0,
-      remaining_authorized_lessons: null,
-      covered_customer_charge_amount: null,
-      covered_insurer_claim_amount: null,
-      post_coverage_policy: null,
-      post_coverage_customer_charge_amount: null,
-      authorization: null,
-    };
-  }
-
-  const authorizations = await loadHmoAuthorizations(tenantClient, {
-    orgId: normalizedOrgId,
-    studentId: normalizedStudentId,
-    serviceId: normalizedServiceId,
-    activeOnly: false,
-  });
-  const matchingRows = authorizations.filter((row) => (
-    normalizeString(row?.student_id) === normalizedStudentId
-    && normalizeString(row?.service_id) === normalizedServiceId
-  ));
-  const activeRows = matchingRows.filter((row) => row.status === 'active');
-  const activeInRangeRows = activeRows
-    .filter((row) => isAuthorizationDateCovered(row, lessonDate))
-    .sort((left, right) => String(right.created_at || '').localeCompare(String(left.created_at || '')));
-
-  if (activeInRangeRows.length === 0) {
-    const reason = matchingRows.length === 0
-      ? 'no_authorization_found'
-      : (activeRows.length === 0 ? 'no_active_authorization' : 'no_active_authorization_for_date');
-    return {
-      status: 'standard_uncovered',
-      reason,
-      authorization_id: null,
-      matched_authorization_count: 0,
-      remaining_authorized_lessons: null,
-      covered_customer_charge_amount: null,
-      covered_insurer_claim_amount: null,
-      post_coverage_policy: null,
-      post_coverage_customer_charge_amount: null,
-      authorization: null,
-    };
-  }
-
-  if (activeInRangeRows.length > 1) {
-    return {
-      status: 'blocked',
-      reason: 'authorization_conflict',
-      authorization_id: null,
-      matched_authorization_count: activeInRangeRows.length,
-      remaining_authorized_lessons: null,
-      covered_customer_charge_amount: null,
-      covered_insurer_claim_amount: null,
-      post_coverage_policy: null,
-      post_coverage_customer_charge_amount: null,
-      authorization: null,
-    };
-  }
-
-  // The amounts in force on the lesson's date: the authorization's own, otherwise its track's.
-  const authorization = authorizationOnDate(activeInRangeRows[0], localDateKey(lessonDate) || todayKey());
-  const hasCoveredPricing = authorization?.covered_customer_charge_amount != null
-    && authorization?.covered_insurer_claim_amount != null;
-  if (!hasCoveredPricing) {
-    return {
-      status: 'blocked',
-      reason: 'missing_authorization_pricing',
-      authorization_id: authorization.id,
-      matched_authorization_count: 1,
-      remaining_authorized_lessons: null,
-      covered_customer_charge_amount: authorization?.covered_customer_charge_amount ?? null,
-      covered_insurer_claim_amount: authorization?.covered_insurer_claim_amount ?? null,
-      post_coverage_policy: authorization?.post_coverage_policy || null,
-      post_coverage_customer_charge_amount: authorization?.post_coverage_customer_charge_amount ?? null,
-      authorization,
-    };
-  }
-
-  const coveredUsageCount = await countAuthorizationCoveredLessons(tenantClient, {
-    orgId: normalizedOrgId,
-    authorizationId: authorization.id,
-    excludedLessonParticipantId: normalizedLessonParticipantId,
-  });
-  const usageOffset = usageOffsetsByAuthorizationId instanceof Map
-    ? Number(usageOffsetsByAuthorizationId.get(authorization.id) || 0)
-    : 0;
-  const effectiveCoveredUsageCount = coveredUsageCount + Math.max(0, usageOffset);
-  const remainingAuthorizedLessons = Math.max(
-    0,
-    Math.max(0, Number(authorization?.authorized_lessons || 0)) - effectiveCoveredUsageCount,
-  );
-
-  if (remainingAuthorizedLessons <= 0) {
-    const postCoveragePolicy = normalizePostCoveragePolicy(authorization?.post_coverage_policy, '');
-    const requiresExplicitPostCoverageAmount = postCoveragePolicy === 'explicit_customer_charge';
-    // The authorization's own amount, otherwise the track's amount on the lesson date (never the
-    // track's amount today: a past lesson keeps the amount of its own date).
-    const explicitPostCoverageAmount = authorization?.post_coverage_customer_charge_amount ?? null;
-    if (!postCoveragePolicy || (requiresExplicitPostCoverageAmount && explicitPostCoverageAmount == null)) {
-      return {
-        status: 'blocked',
-        reason: 'missing_post_coverage_policy',
-        authorization_id: authorization.id,
-        matched_authorization_count: 1,
-        remaining_authorized_lessons: 0,
-        covered_customer_charge_amount: authorization.covered_customer_charge_amount,
-        covered_insurer_claim_amount: authorization.covered_insurer_claim_amount,
-        post_coverage_policy: postCoveragePolicy || null,
-        post_coverage_customer_charge_amount: explicitPostCoverageAmount,
-        authorization,
-      };
-    }
-
-    return {
-      status: 'post_coverage',
-      reason: 'authorization_exhausted',
-      authorization_id: authorization.id,
-      matched_authorization_count: 1,
-      remaining_authorized_lessons: 0,
-      covered_customer_charge_amount: authorization.covered_customer_charge_amount,
-      covered_insurer_claim_amount: authorization.covered_insurer_claim_amount,
-      post_coverage_policy: postCoveragePolicy,
-      post_coverage_customer_charge_amount: explicitPostCoverageAmount,
-      authorization,
-    };
-  }
-
-  return {
-    status: 'covered',
-    reason: 'authorization_applies',
-    authorization_id: authorization.id,
-    matched_authorization_count: 1,
-    remaining_authorized_lessons: remainingAuthorizedLessons,
-    covered_customer_charge_amount: authorization.covered_customer_charge_amount,
-    covered_insurer_claim_amount: authorization.covered_insurer_claim_amount,
-    post_coverage_policy: authorization.post_coverage_policy || null,
-    post_coverage_customer_charge_amount: authorization.post_coverage_customer_charge_amount,
-    authorization,
-  };
-}
-
-export async function resolveActiveAuthorizationForStudentService(tenantClient, options = {}) {
-  const decision = await resolveLessonCoverageDecision(tenantClient, options);
-  return decision?.status === 'covered' ? decision.authorization || null : null;
-}

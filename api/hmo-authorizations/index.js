@@ -199,6 +199,11 @@ export default async function (context, req) {
         valid_from: normalizeOptionalDate(body?.valid_from),
         expires_at: normalizeOptionalDate(body?.expires_at),
       };
+      // A start date is required: without one every earlier lesson of the student in the service,
+      // paid privately before the authorization, would take its slots.
+      if (!proposedWindow.valid_from) {
+        return respond(context, 400, { message: 'missing_valid_from' });
+      }
       if (proposedWindow.valid_from && proposedWindow.expires_at && proposedWindow.valid_from > proposedWindow.expires_at) {
         return respond(context, 400, { message: 'invalid_authorization_window' });
       }

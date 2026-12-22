@@ -101,6 +101,8 @@ function mapAuthorizationErrorMessage(code) {
       return 'לא ניתן לשמור מדיניות מחיר המשך מפורש בלי סכום המשך ללקוח.';
     case 'authorization_overlap_conflict':
       return 'קיים כבר אישור פעיל חופף לאותו תלמיד ולאותו שירות בטווח שבחרת.';
+    case 'missing_valid_from':
+      return 'יש להזין את תאריך תחילת האישור.';
     case 'invalid_authorization_window':
       return 'טווח התאריכים של האישור אינו תקין: תאריך התחלה מאוחר מתאריך הסיום.';
     default:
@@ -312,6 +314,10 @@ export default function HmoAuthorizationManager({
       toast.error('יש להזין כמות מפגשים מאושרת.');
       return;
     }
+    if (!form.validFrom) {
+      toast.error(mapAuthorizationErrorMessage('missing_valid_from'));
+      return;
+    }
     if (preview.blockingReason) {
       toast.error(mapAuthorizationErrorMessage(preview.blockingReason));
       return;
@@ -336,7 +342,7 @@ export default function HmoAuthorizationManager({
           post_coverage_customer_charge_amount: form.postCoveragePolicy === 'explicit_customer_charge'
             ? authorizationAmountForSave(form.postCoverageCustomerChargeAmount)
             : null,
-          valid_from: form.validFrom || null,
+          valid_from: form.validFrom,
           expires_at: form.expiresAt || null,
           reminder_date: form.reminderDate || null,
           status: form.status,
@@ -688,7 +694,7 @@ export default function HmoAuthorizationManager({
                 <div className="grid gap-3 md:grid-cols-3">
                   <div className="space-y-2">
                     <Label htmlFor="valid-from">תקף מ־</Label>
-                    <Input id="valid-from" type="date" value={form.validFrom} onChange={(event) => setForm((current) => ({ ...current, validFrom: event.target.value }))} disabled={saving} />
+                    <Input id="valid-from" type="date" required value={form.validFrom} onChange={(event) => setForm((current) => ({ ...current, validFrom: event.target.value }))} disabled={saving} />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="expires-at">תוקף עד</Label>

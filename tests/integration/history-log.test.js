@@ -147,7 +147,7 @@ describe('history_log (local stack)', () => {
     }]);
     const [authorization] = await insertRows('hmo_authorizations', [{
       org_id: seed.orgId, student_id: seed.studentId, service_id: seed.serviceId, provider_id: provider.id,
-      provider_track_id: track.id, authorized_lessons: 12, covered_customer_charge_amount: 4500, covered_insurer_claim_amount: 5000,
+      provider_track_id: track.id, authorized_lessons: 12, valid_from: '2026-01-01', covered_customer_charge_amount: 4500, covered_insurer_claim_amount: 5000,
     }], seed.user);
     await seed.user.from('hmo_authorizations').update({ notes: 'הערה' }).eq('id', authorization.id);
     await seed.user.from('hmo_authorizations').update({ covered_insurer_claim_amount: 5200 }).eq('id', authorization.id);
@@ -272,7 +272,7 @@ describe('history_log (local stack)', () => {
     const [track] = await insertRows('hmo_provider_tracks', [{ org_id: seed.orgId, provider_id: provider.id, service_id: seed.serviceId, name: 'מסלול' }]);
     const [authorization] = await insertRows('hmo_authorizations', [{
       org_id: seed.orgId, student_id: seed.studentId, service_id: seed.serviceId, provider_id: provider.id,
-      provider_track_id: track.id, authorized_lessons: 12, covered_customer_charge_amount: 4500, covered_insurer_claim_amount: 5000,
+      provider_track_id: track.id, authorized_lessons: 12, valid_from: '2026-01-01', covered_customer_charge_amount: 4500, covered_insurer_claim_amount: 5000,
     }]);
     const [lesson] = await insertRows('lesson_instances', [{
       org_id: seed.orgId, datetime_start: '2027-01-17T10:00:00+02:00', duration_minutes: 45, instructor_employee_id: seed.employeeId,

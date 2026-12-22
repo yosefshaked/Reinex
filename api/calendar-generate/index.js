@@ -21,7 +21,8 @@ import {
   describeLessonStartClockChange,
   GENERATION_SKIPPED_BY_CLOCK_CHANGE_TYPE,
 } from '../_shared/clock-change-rules.js';
-import { resolveLessonCoverageDecision } from '../_shared/hmo.js';
+import { loadHmoAuthorizations } from '../_shared/hmo.js';
+import { decideAuthorizationCoverage, loadAuthorizationCommittedLessons } from '../_shared/calendar-hmo-coverage.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { clientStatusOnDate, loadClientStatusRows } from '../_shared/client-status.js';
 import { createActorClient } from '../_shared/history-actor.js';
@@ -357,13 +358,9 @@ function buildCoverageWarningFromDecision(candidate, coverageDecision) {
   } else if (reason === 'authorization_conflict') {
     message = 'נמצאו שתי הרשאות חופפות לאותו שיעור. החיוב ייחסם עד לסידור ההתנגשות.';
   } else if (reason === 'authorization_exhausted') {
-    message = coverageDecision.post_coverage_policy === 'manual_block'
+    message = coverageDecision.authorization?.post_coverage_policy === 'manual_block'
       ? 'מכסת ההרשאה נוצלה במלואה והמסלול מוגדר לחסימה ידנית אחרי מיצוי הזכאות.'
       : 'מכסת ההרשאה נוצלה במלואה, והשיעור הבא יעבור אוטומטית למדיניות המשך.';
-  } else if (reason === 'missing_authorization_pricing') {
-    message = 'האישור חסר מחירי כיסוי מפורשים ולכן החיוב ייחסם.';
-  } else if (reason === 'missing_post_coverage_policy') {
-    message = 'האישור חסר מדיניות המשך מלאה לאחר מיצוי הזכאות.';
   }
 
   return {
@@ -835,7 +832,17 @@ export default async function calendarGenerate(context, req) {
   const proposals = [];
   const conflicts = [];
   const warnings = [];
-  const projectedCoveredUsageOffsets = new Map();
+  // The HMO warnings start from the live engine: each authorization's consumed and reserved
+  // lessons; every lesson this run proposes inside it is added as it is planned.
+  let hmoAuthorizations = [];
+  let hmoCommittedLessons = new Map();
+  try {
+    hmoAuthorizations = await loadHmoAuthorizations(supabase, { orgId, studentIds: templateStudentIds });
+    hmoCommittedLessons = await loadAuthorizationCommittedLessons(supabase, orgId, hmoAuthorizations, clientProfileIdByStudentId);
+  } catch (hmoError) {
+    context.log?.error?.('calendar/generate failed to load HMO usage', { message: hmoError?.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_hmo_coverage' }, undefined, { error: hmoError });
+  }
   const skippedExisting = [];
   const skippedOverrides = [];
   const skippedInactiveStudents = [];
@@ -1064,12 +1071,12 @@ export default async function calendarGenerate(context, req) {
         : (candidate.student_id ? [{ student_id: candidate.student_id }] : []);
       for (const participant of participantsForCoverage) {
         if (!participant.student_id) continue;
-        const coverageDecision = await resolveLessonCoverageDecision(supabase, {
-          orgId,
+        const coverageDecision = decideAuthorizationCoverage({
+          authorizations: hmoAuthorizations,
+          usedById: hmoCommittedLessons,
           studentId: participant.student_id,
           serviceId: candidate.service_id,
           lessonDate: candidate.datetime_start,
-          usageOffsetsByAuthorizationId: projectedCoveredUsageOffsets,
         });
         const hmoWarning = buildCoverageWarningFromDecision(
           { ...candidate, student_id: participant.student_id },
@@ -1079,9 +1086,9 @@ export default async function calendarGenerate(context, req) {
           warnings.push(hmoWarning);
         }
         if (coverageDecision?.status === 'covered' && coverageDecision.authorization_id) {
-          projectedCoveredUsageOffsets.set(
+          hmoCommittedLessons.set(
             coverageDecision.authorization_id,
-            Number(projectedCoveredUsageOffsets.get(coverageDecision.authorization_id) || 0) + 1,
+            Number(hmoCommittedLessons.get(coverageDecision.authorization_id) || 0) + 1,
           );
         }
       }

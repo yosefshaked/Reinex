@@ -256,9 +256,15 @@ export function resolveParticipantCharge({
   }
 
   const copay = () => ({ amount: coerceAgorot(authorization?.covered_customer_charge_amount), source: 'hmo_copay' });
+  // A copay or a claim with no amount on the lesson date (no own amount, and the track has no price
+  // version on that date) blocks the charge instead of charging zero.
+  const copayMissing = authorization?.covered_customer_charge_amount === null || authorization?.covered_customer_charge_amount === undefined;
+  const claimMissing = authorization?.covered_insurer_claim_amount === null || authorization?.covered_insurer_claim_amount === undefined;
+  const missingPricing = { ...charged, amount: 0, blocked: 'missing_authorization_pricing' };
   if (authorization && status !== ATTENDED) {
     // A no-show or a cancellation of a student the fund covers on that date: never claimed.
     const hmoPolicy = text(policy.hmoNonAttendanceBillingPolicy);
+    if (hmoPolicy === 'copay_only' && copayMissing) return missingPricing;
     return withPrice(hmoPolicy === 'copay_only' ? copay() : privatePrice(priceInput));
   }
   if (coverageStatus === 'covered' || coverageStatus === 'rejected') {
@@ -266,9 +272,12 @@ export function resolveParticipantCharge({
     charged.copay_amount = copay().amount;
     charged.regular_amount = privatePrice(priceInput).amount;
   }
-  if (coverageStatus === 'covered') return withPrice(copay());
+  if (coverageStatus === 'covered') return copayMissing || claimMissing ? missingPricing : withPrice(copay());
   // A line the fund rejected: the copay by default, the regular price when the office chose so.
-  if (coverageStatus === 'rejected') return withPrice(coverage?.client_charge === 'full' ? privatePrice(priceInput) : copay());
+  if (coverageStatus === 'rejected') {
+    if (coverage?.client_charge === 'full') return withPrice(privatePrice(priceInput));
+    return copayMissing ? missingPricing : withPrice(copay());
+  }
   if (coverageStatus === 'post_coverage') {
     const postPolicy = text(authorization?.post_coverage_policy) || 'manual_block';
     if (postPolicy === 'explicit_customer_charge') {

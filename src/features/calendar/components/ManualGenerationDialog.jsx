@@ -230,10 +230,6 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
         return 'קיימות הרשאות חופפות';
       case 'authorization_exhausted':
         return 'מכסת ההרשאה נוצלה';
-      case 'missing_authorization_pricing':
-        return 'חסרים מחירי כיסוי באישור';
-      case 'missing_post_coverage_policy':
-        return 'חסרה מדיניות המשך לאחר מיצוי';
       default:
         return 'פער הרשאה לא מסווג';
     }

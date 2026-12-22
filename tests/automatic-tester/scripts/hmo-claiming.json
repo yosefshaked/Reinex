@@ -234,6 +234,25 @@
       "description": "Creates an active HMO authorization tying the student to the provider track. Gracefully handles re-runs: ignores 409 (overlap conflict) and 500, then fetches the authorization ID via GET.",
       "steps": [
         {
+          "id": "create-authorization-without-start",
+          "action": "apiCall",
+          "description": "An authorization without a start date is refused: without one every earlier lesson of the student in the service would take its slots (1.ה, 2026-12-22)",
+          "method": "POST",
+          "endpoint": "/api/hmo-authorizations",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "student_id": "{{HMO_STUDENT_UUID}}",
+            "provider_id": "{{HMO_PROVIDER_ID}}",
+            "provider_track_id": "{{HMO_TRACK_ID}}",
+            "authorized_lessons": 10,
+            "status": "active"
+          },
+          "expectedStatus": 400,
+          "expectedFields": {
+            "message": "missing_valid_from"
+          }
+        },
+        {
           "id": "create-authorization",
           "action": "apiCall",
           "description": "Create an active HMO authorization – ignore 409/500 if one already exists",
@@ -245,6 +264,7 @@
             "provider_id": "{{HMO_PROVIDER_ID}}",
             "provider_track_id": "{{HMO_TRACK_ID}}",
             "authorized_lessons": 10,
+            "valid_from": "{{PREV_MONTH_FIRST_DAY}}",
             "status": "active"
           },
           "ignoreStatus": [
@@ -405,6 +425,19 @@
             "authorizations.0.lesson_counts.consumed_lessons": 2,
             "authorizations.0.lesson_counts.reserved_lessons": 0,
             "authorizations.0.lesson_counts.available_lessons_to_book": 8
+          }
+        },
+        {
+          "id": "calendar-badge-counts-live",
+          "action": "apiCall",
+          "description": "The calendar HMO badge counts from the live engine: two attended lessons took two of the 10 slots, so 8 remain (it used to count old ledger rows nothing writes, and always showed 10)",
+          "method": "GET",
+          "endpoint": "/api/lesson-instances/{{CURR_INSTANCE_ID}}?org_id={{TEST_ORG_ID}}",
+          "expectedStatus": 200,
+          "expectedFields": {
+            "participants.0.hmo_coverage.status": "covered",
+            "participants.0.hmo_coverage.authorized_lessons": 10,
+            "participants.0.hmo_coverage.remaining_authorized_lessons": 8
           }
         }
       ]

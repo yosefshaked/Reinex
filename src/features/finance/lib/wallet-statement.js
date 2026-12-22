@@ -22,6 +22,7 @@ const BLOCKED_LABELS = {
   authorization_conflict: 'שני אישורי קופה פעילים באותו תאריך',
   post_coverage_manual_block: 'האישור נוצל, וחיוב אחרי המכסה חסום',
   missing_post_coverage_amount: 'האישור נוצל, ולא הוגדר מחיר אחרי המכסה',
+  missing_authorization_pricing: 'לאישור ולמסלול אין מחיר בתאריך השיעור',
 };
 
 /** "2027-01-26" → "26.01 ג׳". */

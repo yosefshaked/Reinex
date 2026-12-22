@@ -47,8 +47,9 @@ Source: `api/_shared/billing-calculation.js` (`resolveParticipantCharge`, `assig
 	- `post_coverage_policy = explicit_customer_charge` charges `post_coverage_customer_charge_amount` on `student`
 	- `post_coverage_policy = manual_block` blocks billing with `authorization_exhausted_manual_block`
 - `blocked`:
-	- used for explicit coverage-data conflicts/failures such as `authorization_conflict`, `missing_authorization_pricing`, and `missing_post_coverage_policy`
+	- used for explicit coverage-data conflicts/failures such as `authorization_conflict`, `missing_authorization_pricing` (no copay or claim on the lesson date), `missing_post_coverage_amount` and `post_coverage_manual_block`
 - `authorized_lessons` is enforced live: slots go first to lines already submitted to the fund against the authorization (`insurance_submissions`, a submitted line keeps its slot), then to lessons marked attended, then to past unmarked ones, each by date. A voided submission frees its slot.
+- An authorization always has a start date (`valid_from`, required by the API and NOT NULL, migration 0019; owner decision 2026-12-22): only lessons from that date take its slots. Without it, lessons paid privately before the authorization was entered used up its quota, and its first lesson was charged as after the quota.
 - no billing path may derive student copay from `service default - insurer amount`
 
 ### 2) Ledger rules (current behavior)
