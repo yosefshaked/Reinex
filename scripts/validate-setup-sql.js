@@ -202,39 +202,53 @@ function validatePresenceCoverage() {
   }
 }
 
+/** The SQL with each `--` comment blanked out, the same length, so match offsets still point at the right line. */
+function withoutLineComments(text) {
+  return String(text || '').replace(/--[^\n]*/g, (comment) => ' '.repeat(comment.length));
+}
+
+// Each statement is matched wherever it is on a line, whatever whitespace separates its words, and is
+// idempotent only with IF NOT EXISTS right after the object keyword.
+const NON_IDEMPOTENT_PATTERNS = {
+  table: /\bCREATE\s+TABLE(?!\s+IF\s+NOT\s+EXISTS\b)\s+(?:"?public"?\.)/gi,
+  index: /\bCREATE\s+(?:UNIQUE\s+)?INDEX(?!(?:\s+CONCURRENTLY)?\s+IF\s+NOT\s+EXISTS\b)(?=\s)/gi,
+  column: /\bADD\s+COLUMN(?!\s+IF\s+NOT\s+EXISTS\b)(?=\s)/gi,
+};
+
+/**
+ * The offsets of the CREATE TABLE (in schema public), CREATE INDEX and ADD COLUMN statements of `text`
+ * that lack IF NOT EXISTS, ignoring `--` comments: `{ table: [offset], index: [...], column: [...] }`.
+ */
+export function findNonIdempotentStatements(text) {
+  const code = withoutLineComments(text);
+  return Object.fromEntries(Object.entries(NON_IDEMPOTENT_PATTERNS).map(([kind, pattern]) => [
+    kind,
+    Array.from(code.matchAll(pattern), (match) => match.index),
+  ]));
+}
+
 function validateCreateStatements() {
-  const nonIdempotentCreateTables = Array.from(sql.matchAll(/CREATE TABLE\s+(?!IF NOT EXISTS)\s+public\./g));
-  for (const match of nonIdempotentCreateTables) {
+  const found = findNonIdempotentStatements(sql);
+  for (const offset of found.table) {
     addError(
       RULES.TABLE_IF_NOT_EXISTS,
       'Found non-idempotent CREATE TABLE. Use CREATE TABLE IF NOT EXISTS.',
-      offsetToPosition(match.index),
+      offsetToPosition(offset),
     );
   }
-
-  const nonIdempotentCreateIndexes = Array.from(sql.matchAll(/CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!IF NOT EXISTS)/g));
-  for (const match of nonIdempotentCreateIndexes) {
+  for (const offset of found.index) {
     addError(
       RULES.INDEX_IF_NOT_EXISTS,
       'Found non-idempotent CREATE INDEX. Use CREATE INDEX IF NOT EXISTS.',
-      offsetToPosition(match.index),
+      offsetToPosition(offset),
     );
   }
-
-  const lines = sql.split(/\r?\n/);
-  for (const [index, line] of lines.entries()) {
-    if (!line.includes('ADD COLUMN')) {
-      continue;
-    }
-
-    const normalized = line.trim();
-    if (normalized.startsWith('ADD COLUMN ') && !normalized.startsWith('ADD COLUMN IF NOT EXISTS ')) {
-      addError(
-        RULES.ADD_COLUMN_IF_NOT_EXISTS,
-        'Found ALTER TABLE ... ADD COLUMN without IF NOT EXISTS.',
-        { line: index + 1, column: line.indexOf('ADD COLUMN') + 1 },
-      );
-    }
+  for (const offset of found.column) {
+    addError(
+      RULES.ADD_COLUMN_IF_NOT_EXISTS,
+      'Found ALTER TABLE ... ADD COLUMN without IF NOT EXISTS.',
+      offsetToPosition(offset),
+    );
   }
 }
 
@@ -829,4 +843,7 @@ function main() {
   process.exit(exitCode);
 }
 
-main();
+// Run only from the command line, so tests can import the checks.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}
