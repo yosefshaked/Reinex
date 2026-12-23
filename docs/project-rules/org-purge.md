@@ -19,7 +19,7 @@ The Smart Nuke tool permanently and completely removes a single `organization_id
 
 ### What it does NOT do
 
-- It does **not** rely on `ON DELETE CASCADE` from the `organizations` row as its primary deletion mechanism. That approach is unreliable due to mixed cascade behaviour across 57 tables.
+- It does **not** rely on `ON DELETE CASCADE` from the `organizations` row as its primary deletion mechanism. That approach is unreliable due to mixed cascade behaviour across the tables.
 - It does **not** delete platform-control records (`profiles`, `permission_registry`, `admin_data`, `email_log`, `error_events`) that are not owned by the org.
 - It does **not** hard-delete the `organizations` row. The root record is **tombstoned** — all sensitive columns are wiped to NULL/empty defaults and the name is rewritten to `'PURGED: <original name>'`. The UUID is preserved to maintain referential integrity for system-level logs (see Section 3 Phase 14).
 - It does **not** hard-delete `audit_log` rows. Those are retention-governed and retain their `org_id` FK pointing to the tombstone row, providing a permanent archive link.
@@ -98,14 +98,16 @@ Phase 1 is empty: the lesson locks and the corrections it deleted were removed i
 | 3.3 | `public.employee_leave_entries` | `employee_id → "Employees"(id)` | Delete after days. |
 | 3.4 | `public.employee_attendance_records` | `employee_id → "Employees"(id)` | Standalone per employee. |
 
-#### Phase 4 — Calendar participants and instances
+#### Phase 4 — Form submissions, calendar participants and instances
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 4.2 | `public.lesson_participants` | `lesson_instance_id → lesson_instances(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)` | Delete before instances. |
-| 4.3 | `public.lesson_instances` | `template_id → lesson_templates(id)` (nullable); `instructor_employee_id → "Employees"(id)`; `service_id → "Services"(id)`; `applied_override_id → lesson_template_overrides(id)` | Participant rows already removed. |
-| 4.4 | `public.instructor_breaks` | `instructor_employee_id → "Employees"(id)` (no cascade); `break_template_id → instructor_break_templates(id) ON DELETE SET NULL` | Before the employees (phase 13) and before its template. |
-| 4.5 | `public.instructor_break_templates` | `instructor_employee_id → "Employees"(id)` (no cascade) | Before the employees (phase 13). |
+| 4.1 | `public.waiting_list_entries` | `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `desired_service_id → "Services"(id)`; `latest_submission_id → form_submissions(id)` | First: `latest_submission_id` points to a submission. |
+| 4.2 | `public.form_submissions` | `form_id → forms(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `submitted_by_guardian_id → guardians(id)`; `service_id → "Services"(id)`; `lesson_participant_id → lesson_participants(id)` | Before the lesson participants it documents, the forms, clients, students and guardians. |
+| 4.3 | `public.lesson_participants` | `lesson_instance_id → lesson_instances(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)` | Delete before instances. |
+| 4.4 | `public.lesson_instances` | `template_id → lesson_templates(id)` (nullable); `instructor_employee_id → "Employees"(id)`; `service_id → "Services"(id)`; `applied_override_id → lesson_template_overrides(id)` | Participant rows already removed. |
+| 4.5 | `public.instructor_breaks` | `instructor_employee_id → "Employees"(id)` (no cascade); `break_template_id → instructor_break_templates(id) ON DELETE SET NULL` | Before the employees (phase 13) and before its template. |
+| 4.6 | `public.instructor_break_templates` | `instructor_employee_id → "Employees"(id)` (no cascade) | Before the employees (phase 13). |
 
 #### Phase 5 — Lesson templates and overrides
 
@@ -121,16 +123,13 @@ Phase 1 is empty: the lesson locks and the corrections it deleted were removed i
 |---|-------|-----------------|-------|
 | 6.1 | `public.hmo_authorizations` | `student_id → students(id)`; `service_id → "Services"(id)`; `provider_id → hmo_providers(id) ON DELETE RESTRICT`; `provider_track_id → hmo_provider_tracks(id) ON DELETE RESTRICT` | Delete before the provider hierarchy (phase 11). |
 
-#### Phase 7 — Forms and waiting list
+#### Phase 7 — Form links, codes and shared blocks
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
 | 7.1 | `public.form_shared_block_links` | `form_id → forms(id) ON DELETE CASCADE`; `shared_block_id → shared_form_blocks(id) ON DELETE CASCADE` | Delete before forms. |
-| 7.2 | `public.form_submissions` | `form_id → forms(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `submitted_by_guardian_id → guardians(id)` | Delete before forms, clients, students, guardians. |
-| 7.3 | `public.otp_challenges` | `client_profile_id → client_profiles(id)`; `student_id → students(id)` | Delete before clients and students. |
-| 7.4 | `public.waiting_list_entries` | `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `desired_service_id → "Services"(id)`; `latest_submission_id → form_submissions(id)` | Delete before clients, students, and submissions. |
-| 7.5 | `public.forms` | `org_id → organizations(id)` | After link records and submissions. |
-| 7.6 | `public.shared_form_blocks` | `org_id → organizations(id)` | After link records. |
+| 7.2 | `public.otp_challenges` | `client_profile_id → client_profiles(id)`; `student_id → students(id)` | Delete before clients and students. |
+| 7.3 | `public.shared_form_blocks` | `org_id → organizations(id)` | After link records. |
 
 #### Phase 8 — Documents (storage-aware)
 
@@ -138,7 +137,7 @@ Phase 1 is empty: the lesson locks and the corrections it deleted were removed i
 |---|-------|-----------------|----------|-------|
 | 8.1 | `public."Documents"` | `org_id → organizations(id)` | `storage_then_delete` | Their files in managed storage (`managed/{orgId}/`) were deleted before phase 1; a storage failure stops the purge there (Section 8). Then DELETE rows. |
 
-#### Phase 9 — Org settings and dashboard tasks
+#### Phase 9 — Org settings, ledger accounts and import staging
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
@@ -183,7 +182,8 @@ Phase 1 is empty: the lesson locks and the corrections it deleted were removed i
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
 | 13.1 | `public."Employees"` | `org_id → organizations(id)` | All employee-referencing tables deleted in earlier phases. |
-| 13.2 | `public."Services"` | `org_id → organizations(id)` | All service-referencing tables deleted in earlier phases. |
+| 13.2 | `public."Services"` | `report_form_id → forms(id)` | All service-referencing tables deleted in earlier phases. |
+| 13.3 | `public.forms` | `org_id → organizations(id)` | Last: `Services.report_form_id` points to a form, and the links and submissions are gone. |
 
 #### Phase 14 — Org root (tombstone)
 
@@ -238,25 +238,25 @@ The preserved list is `TOMBSTONE_PRESERVED_COLUMNS` in [`api/org-purge/execute-p
 
 | Phase | Tables | Description |
 |-------|--------|-------------|
-| 1 | 3 | Lock records |
-| 2 | 7 | Financial leaf records |
+| 1 | 0 | Empty (the lock records were removed in stage 7 S8) |
+| 2 | 4 | Financial leaf records |
 | 3 | 4 | Employee attendance & leave |
-| 4 | 3 | Calendar participants & instances |
+| 4 | 6 | Form submissions, waiting list, calendar participants & instances, breaks |
 | 5 | 3 | Lesson templates, participants & overrides |
-| 6 | 2 | HMO records |
-| 7 | 6 | Forms & waiting list |
+| 6 | 1 | HMO authorizations |
+| 7 | 3 | Form links, codes & shared blocks |
 | 8 | 1 | Documents (storage-aware) |
-| 9 | 3 | Settings, dashboard tasks, ledger accounts |
-| 10 | 3 | Instructor profiles & rate history |
+| 9 | 7 | Settings, ledger accounts, import staging |
+| 10 | 5 | Instructor profiles, rates & dated prices |
 | 11 | 2 | HMO provider hierarchy |
-| 12 | 5 | Core client/student entities |
-| 13 | 2 | Employee & service roots |
+| 12 | 6 | Core client/student entities and the history log |
+| 13 | 3 | Employee, service and form roots |
 | 14 | 4 | Org root — 3 hard deletes + 1 tombstone |
-| **Total** | **48 tables touched** | 47 hard-deleted + 1 tombstoned |
+| **Total** | **49 tables touched** | 48 hard-deleted + 1 tombstoned |
 
 **7 platform tables retained:** `profiles`, `permission_registry`, `admin_data`, `email_log`, `error_events` (FK → tombstone), `audit_log` (FK → tombstone), `impersonation_sessions` (FK → tombstone).
 
-Total manifest coverage: **57 tables** = 49 hard-deleted + 1 tombstoned (`organizations`) + 7 platform.
+Total manifest coverage: **56 tables** = 48 hard-deleted + 1 tombstoned (`organizations`) + 7 platform.
 
 ---
 
@@ -773,6 +773,7 @@ The tool is built (files in Section 12; endpoints also listed in [`95-system-adm
 | v1 | Initial | Full 52-table manifest. 46 tenant tables, 6 platform tables. 14 deletion phases. Hard-delete on organizations root. |
 | v1.1 | 2026-05-03 | **Tombstone pivot.** Phase 14.4 changed from `hard_delete` to `tombstone` UPDATE on organizations row. UUID preserved for FK integrity. Added Phase 14.5 (tombstone SQL contract). Updated platform table classification for audit_log and impersonation_sessions (FK → tombstone, not SET NULL). Added self-identifying archive requirement (original org name in export, filename, and audit entry). Updated API execute response shape (tombstoned_org field). |
 | v1.2 | 2026-05-14 | Added `lesson_template_participants` to Phase 5 as the multi-student template membership table. Classified `error_events` as retained platform/support data pointing to the tombstone while retained. Coverage is now 54 tables: 46 hard-deleted, 1 tombstoned, 7 retained platform tables. |
+| v1.9 | 2026-12-23 | Order fixed by the foreign keys: `waiting_list_entries` (4.1) and `form_submissions` (4.2) now run before `lesson_participants` (4.3), and `forms` moved to 13.3, after `Services`. Before, a purge failed for an org with a documented lesson, a waiting list entry with a submission, or a service with a report form. `api/org-purge/purge-manifest.test.js` now reads every foreign key in the snapshot and fails on an order that deletes a referenced row first. Stage 7 S8 (migration 0020) removed 5 tables and phase 1. Coverage is now 56 tables: 48 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.8 | 2026-12-22 | `money_change_history` is now `history_log` (migration 0017), still step 12.5; its only foreign key is `org_id`. The phases run through a client that carries the system admin as the actor. |
 | v1.8 | 2026-12-22 | `history_log` is append-only (migration 0018): the purge client also sends `x-reinex-log-delete: org_purge`. The manifest is unchanged. |
 | v1.7 | 2026-12-13 | Removed `grace_cancellation_requests` (step 4.1; dropped by migration 0012, replaced by the waiver columns on `lesson_participants`). Phase 4 starts at 4.2. Coverage is now 57 tables: 49 hard-deleted, 1 tombstoned, 7 retained platform tables. |
