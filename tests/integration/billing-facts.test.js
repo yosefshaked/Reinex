@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import process from 'node:process';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 
 import { computeClientWallets, computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 import { fetchClientWallet, fetchClientsOverview } from '../../api/_shared/student-billing.js';
@@ -31,6 +31,7 @@ import {
 } from '../../api/_shared/hmo-pipeline.js';
 import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -63,9 +64,11 @@ async function seedOrg(label = 'facts') {
     email, password: crypto.randomBytes(12).toString('hex'), email_confirm: true,
   });
   if (userError) throw new Error(`create user failed: ${userError.message}`);
+  cleanup.userIds.push(created.user.id);
   const [org] = await insertRows('organizations', [{
     name: `billing-${label} ${RUN_ID}`, slug: `billing-${label}-${RUN_ID}`, created_by: created.user.id,
   }]);
+  cleanup.orgIds.push(org.id);
   // A no-show is charged from the beginning, so the waiver has something to free.
   await insertRows('SettingsHistory', [{
     org_id: org.id, key: 'billing_consumption_policy', effective_date: '2000-01-01',
@@ -104,6 +107,10 @@ async function chargesOf(org, scope) {
 function byParticipant(charges) {
   return new Map(charges.map((charge) => [charge.lesson_participant_id, charge]));
 }
+
+// What this file created; the after hook removes it (cleanup-test-orgs.js).
+const cleanup = { orgIds: [], userIds: [] };
+after(() => cleanupTestOrgs(cleanup));
 
 describe('live charges from billing_charge_facts (local stack)', () => {
   const seed = {};

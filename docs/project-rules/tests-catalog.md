@@ -17,6 +17,7 @@ How to run tests and where they live: [`00-core-rules.md`](00-core-rules.md) "Fi
 - **Names.** A Node test is named after the module it proves (`billing-facts.test.js` for `billing-facts.js`), and sits next to it in `api/**` or `src/**`, or in `tests/`. When it proves one behaviour across modules, it is named after that behaviour (`finance-calendar-workflows.test.js`). Test titles are sentences about the behaviour, not function names alone.
 - **Run lists** (`test:unit`, `test:finance-calendar`, `test:integration`) are described in [`00-core-rules.md`](00-core-rules.md) "Finding and running tests". `test:unit` picks up a new file by itself; a new finance test is added to `test:finance-calendar` in `package.json` by hand, and a new integration file to `INTEGRATION_FILES` in [`../../scripts/run-tests.js`](../../scripts/run-tests.js).
 - **Tester data.** A full run (`runner.js --all`) starts from an empty test organisation (`setup.js --reset`; decision 2026-12-20). `--keep-data` keeps it. A single scenario runs on the data that is there, so a scenario creates its own records with run-unique names, dates far from other scenarios', or both, and ends or cancels what would change another scenario. For example, `charge-waiver` and `billing-from-dates` cancel their policy versions and end their template.
+- **Integration test data.** An integration test creates its own orgs and users, and an `after` hook removes them through [`cleanup-test-orgs.js`](../../tests/integration/cleanup-test-orgs.js). Each org goes through the purge phases of `api/org-purge/`, and then its row is deleted. A cleanup that fails fails the test, so a run leaves nothing in the local database. **Why:** orgs left from earlier runs slowed the local backup until it hit its time limit, and the cleanup also runs the purge on real data.
 - **This catalog stays current.** A new, renamed or deleted test file or scenario changes its row here in the same change; [`../../tests/tests-catalog.test.js`](../../tests/tests-catalog.test.js) fails when a tracked test file or scenario has no row, or a row names a file that is gone.
 
 ## Catalog
@@ -40,7 +41,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/integration/history-log.test.js`](../../tests/integration/history-log.test.js) | Every tracked change leaves a `history_log` row with its actor, whatever path wrote it. |
 | [`tests/integration/rls-isolation.test.js`](../../tests/integration/rls-isolation.test.js) | RLS: a user sees and writes only their org's rows. |
 | [`tests/integration/e2e-smoke.test.js`](../../tests/integration/e2e-smoke.test.js) | Main endpoints answer for a new org, and the hot queries use indexes (by hand: needs a Functions host). |
-| [`tests/integration/isolation-stress-test.js`](../../tests/integration/isolation-stress-test.js) | Cross-org attacks on the endpoints fail (by hand: needs a Functions host). |
+| [`tests/integration/isolation-stress-test.js`](../../tests/integration/isolation-stress-test.js) | Cross-org attacks on the endpoints fail, and a signed-in user cannot call a tenant RPC (by hand: needs a Functions host). |
+| [`tests/integration/cleanup-test-orgs.js`](../../tests/integration/cleanup-test-orgs.js) | Not a test: the cleanup every integration test calls from its `after` hook. |
 
 ### Runtime config, auth and orgs ([`10`](10-runtime-auth-org.md))
 | Test | What it proves |
@@ -156,7 +158,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/backup-history.test.js`](../../api/_shared/backup-history.test.js) | Which backup file is the latest completed one. |
 | [`api/_shared/local-export-import.test.js`](../../api/_shared/local-export-import.test.js) | The local export's format and import rows. |
 | [`api/_shared/import-relations.test.js`](../../api/_shared/import-relations.test.js) | How imported records are linked. |
-| [`api/org-purge/purge-manifest.test.js`](../../api/org-purge/purge-manifest.test.js) | Every table with an org id is in the purge manifest. |
+| [`api/org-purge/purge-manifest.test.js`](../../api/org-purge/purge-manifest.test.js) | Every table with an org id is in the purge manifest, and the purge deletes a row that references another before the row it references. |
 | [`api/org-purge/execute-phases.test.js`](../../api/org-purge/execute-phases.test.js) | The purge phases, the tombstone and the org's files. |
 | [`tests/integration/org-purge.test.js`](../../tests/integration/org-purge.test.js) | A purge removes one org and leaves the other. |
 | [`backup-lifecycle`](../../tests/automatic-tester/scripts/backup-lifecycle.json) (scenario) | The backup run and its service-key guard. |

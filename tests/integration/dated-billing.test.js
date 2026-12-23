@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import process from 'node:process';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import settingsHandler from '../../api/settings/index.js';
@@ -22,6 +22,7 @@ import servicesHandler from '../../api/services/index.js';
 import studentsHandler from '../../api/students-list/index.js';
 import { todayKey } from '../../api/_shared/local-time.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -55,9 +56,11 @@ async function seedOrg() {
   const password = crypto.randomBytes(12).toString('hex');
   const { data: created, error: userError } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (userError) throw new Error(`create user failed: ${userError.message}`);
+  cleanup.userIds.push(created.user.id);
   const [org] = await insertRows('organizations', [{
     name: `dated-billing ${RUN_ID}-${seededOrgs}`, slug: `dated-billing-${RUN_ID}-${seededOrgs}`, created_by: created.user.id,
   }]);
+  cleanup.orgIds.push(org.id);
   await insertRows('org_memberships', [{ org_id: org.id, user_id: created.user.id, role: 'admin' }]);
   const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data: session, error: signInError } = await anon.auth.signInWithPassword({ email, password });
@@ -155,6 +158,10 @@ async function completeAndReadPolicy(org, lesson) {
   assert.equal(snapshots.length, 1, `one participant snapshot: ${JSON.stringify(row?.instance_metadata)}`);
   return snapshots[0].billing_consumption_policy;
 }
+
+// What this file created; the after hook removes it (cleanup-test-orgs.js).
+const cleanup = { orgIds: [], userIds: [] };
+after(() => cleanupTestOrgs(cleanup));
 
 describe('dated billing policies (local stack)', () => {
   let org;

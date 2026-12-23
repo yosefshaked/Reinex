@@ -12,11 +12,12 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import process from 'node:process';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import leaveHandler from '../../api/employee-leave/index.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -44,7 +45,9 @@ async function seedOrg() {
   const password = crypto.randomBytes(12).toString('hex');
   const { data: created, error: userError } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (userError) throw new Error(`create user failed: ${userError.message}`);
+  cleanup.userIds.push(created.user.id);
   const [org] = await insertRows('organizations', [{ name: `leave-save ${RUN_ID}`, slug: `leave-save-${RUN_ID}`, created_by: created.user.id }]);
+  cleanup.orgIds.push(org.id);
   await insertRows('org_memberships', [{ org_id: org.id, user_id: created.user.id, role: 'admin' }]);
   const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data: session, error: signInError } = await anon.auth.signInWithPassword({ email, password });
@@ -77,6 +80,10 @@ async function artifactsOf(org, entryId) {
   ]);
   return { entry, days: (days || []).map((row) => row.leave_date), usage: (usage || []).map((row) => [row.effective_date, Number(row.quantity_days), row.event_type]) };
 }
+
+// What this file created; the after hook removes it (cleanup-test-orgs.js).
+const cleanup = { orgIds: [], userIds: [] };
+after(() => cleanupTestOrgs(cleanup));
 
 describe('saving a leave entry is one transaction (local stack)', () => {
   const seed = {};

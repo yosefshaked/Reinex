@@ -17,6 +17,8 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
+
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
 
 // ---------------------------------------------------------------------------
@@ -223,35 +225,10 @@ before(async () => {
   if (signInBErr) throw new Error(`signIn B: ${signInBErr.message}`);
 });
 
-after(async () => {
-  const admin = state.admin;
-  if (!admin) return;
-
-  // Teardown order respects foreign-key dependencies
-  const tables = [
-    'hmo_providers',
-    'lesson_instances',
-    'students',
-    'client_profiles',
-    'Employees',
-    'Services',
-    'org_memberships',
-  ];
-
-  for (const table of tables) {
-    await admin.from(table).delete().in('org_id', [state.orgA?.id, state.orgB?.id].filter(Boolean));
-  }
-
-  // Delete orgs
-  for (const org of [state.orgA, state.orgB]) {
-    if (org?.id) await admin.from('organizations').delete().eq('id', org.id);
-  }
-
-  // Delete auth users
-  for (const user of [state.userA, state.userB]) {
-    if (user?.id) await admin.auth.admin.deleteUser(user.id);
-  }
-});
+after(() => cleanupTestOrgs({
+  orgIds: [state.orgA?.id, state.orgB?.id],
+  userIds: [state.userA?.id, state.userB?.id],
+}));
 
 // ---------------------------------------------------------------------------
 // Tests

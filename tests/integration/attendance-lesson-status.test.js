@@ -15,11 +15,12 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import process from 'node:process';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import attendanceHandler from '../../api/calendar-attendance/index.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -47,9 +48,11 @@ async function seedOrg(role = 'admin') {
   const password = crypto.randomBytes(12).toString('hex');
   const { data: created, error: userError } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (userError) throw new Error(`create user failed: ${userError.message}`);
+  cleanup.userIds.push(created.user.id);
   const org = await insertRow('organizations', {
     name: `attendance-status ${RUN_ID} ${role}`, slug: `attendance-status-${RUN_ID}-${role}`, created_by: created.user.id,
   });
+  cleanup.orgIds.push(org.id);
   await insertRow('org_memberships', { org_id: org.id, user_id: created.user.id, role });
   const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data: session, error: signInError } = await anon.auth.signInWithPassword({ email, password });
@@ -133,6 +136,10 @@ async function mark(org, lessonId, participantId, participantStatus) {
   });
   assert.ok(context.res?.status < 300, `mark ${participantStatus}: ${context.res?.status} ${JSON.stringify(context.res?.body)}`);
 }
+
+// What this file created; the after hook removes it (cleanup-test-orgs.js).
+const cleanup = { orgIds: [], userIds: [] };
+after(() => cleanupTestOrgs(cleanup));
 
 describe('attendance moves the lesson status (local stack)', () => {
   let org;

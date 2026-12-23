@@ -13,11 +13,12 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import process from 'node:process';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import { saveClientPriceVersion } from '../../api/_shared/client-price.js';
 import { createActorClient, historyLogDeleteOptions } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -51,6 +52,10 @@ async function historyOf(orgId, entityId) {
   return data;
 }
 
+// What this file created; the after hook removes it (cleanup-test-orgs.js).
+const cleanup = { orgIds: [], userIds: [] };
+after(() => cleanupTestOrgs(cleanup));
+
 describe('history_log (local stack)', () => {
   const seed = {};
 
@@ -61,7 +66,9 @@ describe('history_log (local stack)', () => {
     if (error) throw new Error(`create user failed: ${error.message}`);
     seed.userId = created.user.id;
     seed.user = createActorClient(config, { userId: seed.userId, requestId: `req-${RUN_ID}` });
+    cleanup.userIds.push(seed.userId);
     const [org] = await insertRows('organizations', [{ name: `history-log ${RUN_ID}`, slug: `history-log-${RUN_ID}`, created_by: seed.userId }]);
+    cleanup.orgIds.push(org.id);
     seed.orgId = org.id;
     const [service] = await insertRows('Services', [{ org_id: org.id, name: `רכיבה ${RUN_ID}`, duration_minutes: 45 }]);
     const [employee] = await insertRows('Employees', [{ org_id: org.id, first_name: 'מדריך', last_name: 'בדיקה', employee_id: `hl-${RUN_ID}` }]);

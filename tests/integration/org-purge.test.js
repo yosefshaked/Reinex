@@ -14,11 +14,12 @@
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 
 import { executePhases, TOMBSTONE_PRESERVED_COLUMNS } from '../../api/org-purge/execute-phases.js';
 import { DELETABLE_ENTRIES } from '../../api/org-purge/purge-manifest.js';
 import { createActorClient, historyLogDeleteOptions } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -53,10 +54,12 @@ async function seedOrg(label) {
   });
   if (userError) throw new Error(`create user failed: ${userError.message}`);
   const userId = created.user.id;
+  cleanup.userIds.push(userId);
   const [org] = await insertRows('organizations', [{
     name: `purge-${label} ${RUN_ID}`, slug: `purge-${label}-${RUN_ID}`, created_by: userId,
   }]);
   const orgId = org.id;
+  cleanup.orgIds.push(orgId);
   await insertRows('org_memberships', [{ org_id: orgId, user_id: userId, role: 'owner' }]);
   await insertRows('SettingsHistory', [{
     org_id: orgId, key: 'billing_consumption_policy', effective_date: '2000-01-01',
@@ -112,6 +115,10 @@ async function countsOf(orgId) {
   for (const entry of DELETABLE_ENTRIES) counts[entry.table] = await countRows(entry, orgId);
   return counts;
 }
+
+// What this file created; the after hook removes it (cleanup-test-orgs.js), the purged tombstone included.
+const cleanup = { orgIds: [], userIds: [] };
+after(() => cleanupTestOrgs(cleanup));
 
 describe('org purge on a real database (local stack)', () => {
   const seed = {};

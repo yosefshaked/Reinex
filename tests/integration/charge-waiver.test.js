@@ -10,11 +10,12 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import process from 'node:process';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 
 import { computeLiveCharges, loadBillingFacts } from '../../api/_shared/billing-facts.js';
 import { loadWaivedParticipantIds } from '../../api/_shared/employee-finance.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -53,6 +54,10 @@ async function setWaiver(participantId, waived, userId) {
   assert.ifError(error);
 }
 
+// What this file created; the after hook removes it (cleanup-test-orgs.js).
+const cleanup = { orgIds: [], userIds: [] };
+after(() => cleanupTestOrgs(cleanup));
+
 describe('the charge waiver (local stack)', () => {
   const seed = {};
 
@@ -62,7 +67,9 @@ describe('the charge waiver (local stack)', () => {
     });
     if (error) throw new Error(`create user failed: ${error.message}`);
     seed.userId = created.user.id;
+    cleanup.userIds.push(seed.userId);
     const [org] = await insertRows('organizations', [{ name: `charge-waiver ${RUN_ID}`, slug: `charge-waiver-${RUN_ID}`, created_by: seed.userId }]);
+    cleanup.orgIds.push(org.id);
     seed.orgId = org.id;
     // A no-show is billable in this org, so a waiver is what frees it.
     await insertRows('SettingsHistory', [{
