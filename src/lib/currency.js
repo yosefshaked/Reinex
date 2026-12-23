@@ -48,6 +48,12 @@ export function coerceAgorot(value, fallback = 0) {
  * @param {number} [maxAgorot] — default ₪100,000
  * @returns {boolean}
  */
+/**
+ * The largest single money event the ledger stores (20,000,000 ₪), as api/_shared/currency.js
+ * FINANCE_LIMITS.MAX_LEDGER_AMOUNT_AGOROT: the amount column is a Postgres integer.
+ */
+export const MAX_LEDGER_AMOUNT_AGOROT = 2000000000;
+
 export function isValidCurrencyInput(shekelString, maxAgorot = 10000000) {
   const agorot = toAgorot(shekelString);
   return Number.isFinite(agorot) && agorot > 0 && agorot <= maxAgorot;

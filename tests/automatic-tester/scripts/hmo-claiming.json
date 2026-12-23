@@ -682,6 +682,25 @@
           "storeField": "lines.0.submission.id"
         },
         {
+          "id": "payment-too-large",
+          "action": "apiCall",
+          "description": "A fund payment above what the ledger stores (₪20,000,000) is refused with a support code, not cut or saved as zero",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "record_hmo_payment",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "service_month": "{{PREV_MONTH_KEY}}",
+            "amount": 2000000001,
+            "idempotency_key": "hmo-too-large-{{RUN_ID}}"
+          },
+          "expectedStatus": 422,
+          "expectedFields": {
+            "message": "amount_too_large"
+          }
+        },
+        {
           "id": "record-payment",
           "action": "apiCall",
           "description": "₪100 received from the fund for the previous month",

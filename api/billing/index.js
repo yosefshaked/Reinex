@@ -51,6 +51,8 @@ function mapBillingActionError(errorCode, error = null) {
     case 'missing_hmo_provider_id':
     case 'amount_must_be_positive_integer':
       return withDetails(400);
+    case 'amount_too_large':
+      return { status: 422, body: { message: errorCode } };
     case 'missing_student_id':
     case 'invalid_manual_credit_source_type':
     case 'invalid_manual_debit_source_type':
@@ -369,6 +371,14 @@ export default async function (context, req) {
       details: error?.details || null,
     });
     const mapped = mapBillingActionError(error?.message || error?.code, error);
+    // An amount above what the ledger can store is refused and recorded (error_events), so the
+    // system admin sees it and the user gets a support code; it is never cut or saved as zero.
+    if (mapped.body.message === 'amount_too_large') {
+      return respondTrackedError(context, req, supabase, {
+        status: 422, message: 'amount_too_large', error, orgId, userId, severity: 'warning',
+        metadata: { action, amount: body?.amount ?? null },
+      });
+    }
     return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
   }
 

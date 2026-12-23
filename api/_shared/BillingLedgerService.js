@@ -1,6 +1,6 @@
 // @ts-check
 /* eslint-env node */
-import { coerceAgorot } from './currency.js';
+import { coerceAgorot, FINANCE_LIMITS } from './currency.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 
 const STUDENT_ACCOUNT_TYPE = 'student';
@@ -446,6 +446,9 @@ export default class BillingLedgerService {
     if (!Number.isFinite(coercedAmount) || coercedAmount <= 0) {
       throw new Error('amount_must_be_positive_integer');
     }
+    if (coercedAmount > FINANCE_LIMITS.MAX_LEDGER_AMOUNT_AGOROT) {
+      throw new Error('amount_too_large');
+    }
 
     const ledgerTarget = await resolveLedgerAccount(this.tenantClient, this.orgId, accountType, accountRefId);
     const { transaction, duplicate } = await appendManualTransactionOnce(this.tenantClient, this.orgId, buildManualTransactionPayload({
@@ -485,6 +488,9 @@ export default class BillingLedgerService {
     const coercedAmount = coerceAgorot(amount);
     if (!Number.isFinite(coercedAmount) || coercedAmount <= 0) {
       throw new Error('amount_must_be_positive_integer');
+    }
+    if (coercedAmount > FINANCE_LIMITS.MAX_LEDGER_AMOUNT_AGOROT) {
+      throw new Error('amount_too_large');
     }
 
     const ledgerTarget = await resolveLedgerAccount(this.tenantClient, this.orgId, accountType, accountRefId);

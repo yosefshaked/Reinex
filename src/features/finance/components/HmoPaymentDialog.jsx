@@ -8,14 +8,15 @@ import { Label } from '@/components/ui/label.jsx';
 import { formatMonthKey } from '@/features/finance/lib/pay-summary.js';
 import { describePayment, paymentAfter } from '@/features/finance/lib/hmo-pipeline-view.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { formatCurrency, isValidCurrencyInput, toAgorot } from '@/lib/currency.js';
+import { formatCurrency, isValidCurrencyInput, MAX_LEDGER_AMOUNT_AGOROT, toAgorot } from '@/lib/currency.js';
 import { todayKey } from '@/lib/local-time.js';
 import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 
-// A fund pays a whole month at once, often more than the ₪100,000 one entry of a client allows.
-const MAX_FUND_PAYMENT_AGOROT = 1_000_000_000;
+// A fund pays a whole month at once, often more than the ₪100,000 one entry of a client allows:
+// its limit is the ledger's own (₪20,000,000; the server refuses more, loudly).
+const MAX_FUND_PAYMENT_AGOROT = MAX_LEDGER_AMOUNT_AGOROT;
 
 /**
  * Money received from a fund for one service month (stage 7 S7). The amount is per month, not per

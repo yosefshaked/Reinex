@@ -386,6 +386,19 @@ describe('BillingLedgerService.appendManualCredit', () => {
     );
   });
 
+  it('refuses an amount above what the ledger stores, for a credit and a debit', async () => {
+    const client = createMockClient();
+    const service = new BillingLedgerService({ tenantClient: client, orgId: 'org-1', clock: FIXED_CLOCK });
+    await assert.rejects(
+      () => service.appendManualCredit({ accountType: 'hmo_provider', accountRefId: 'p1', amount: 2_000_000_001, effectiveAt: FIXED_DATE, actorUserId: 'u1', sourceType: 'hmo_invoice_payment', serviceMonth: '2027-01-01' }),
+      /amount_too_large/,
+    );
+    await assert.rejects(
+      () => service.appendManualDebit({ accountType: 'student', accountRefId: 's1', amount: 2_000_000_001, effectiveAt: FIXED_DATE, actorUserId: 'u1', sourceType: 'manual_adjustment' }),
+      /amount_too_large/,
+    );
+  });
+
   it('throws on negative amount', async () => {
     const client = createMockClient();
     const service = new BillingLedgerService({ tenantClient: client, orgId: 'org-1', clock: FIXED_CLOCK });

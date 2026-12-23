@@ -31,6 +31,7 @@ export const API_ERROR_MESSAGES = {
   invalid_phone: 'מספר הטלפון אינו תקין.',
   missing_contact: 'יש להזין טלפון או אימייל.',
   missing_valid_from: 'יש להזין את תאריך תחילת האישור.',
+  amount_too_large: 'הסכום גבוה מהמקסימום שהמערכת שומרת (₪20,000,000), ולכן לא נשמר. פנו לתמיכה עם קוד התמיכה.',
   invalid_report_form_id: 'טופס הדיווח שנבחר אינו תקין.',
   invalid_service_id: 'השירות שנבחר אינו תקין.',
   invalid_status: 'הסטטוס שנבחר אינו תקין.',
