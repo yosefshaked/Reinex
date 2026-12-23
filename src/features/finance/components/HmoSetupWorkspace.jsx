@@ -237,7 +237,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       await refreshAfterChange();
     } catch (error) {
       console.error('Failed to save provider', error);
-      toast.error(error?.message || 'שמירת הגורם המממן נכשלה.');
+      toast.apiError(error, { fallback: 'שמירת הגורם המממן נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -254,7 +254,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       toast.success('הגורם המממן נמחק.');
     } catch (error) {
       console.error('Failed to delete provider', error);
-      toast.error(error?.message || 'מחיקת הגורם המממן נכשלה.');
+      toast.apiError(error, { fallback: 'מחיקת הגורם המממן נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -322,7 +322,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       await refreshAfterChange();
     } catch (error) {
       console.error('Failed to save provider track', error);
-      toast.error(error?.message || 'שמירת המסלול נכשלה.');
+      toast.apiError(error, { fallback: 'שמירת המסלול נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -339,7 +339,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       toast.success('המסלול נמחק.');
     } catch (error) {
       console.error('Failed to delete provider track', error);
-      toast.error(error?.message || 'מחיקת המסלול נכשלה.');
+      toast.apiError(error, { fallback: 'מחיקת המסלול נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -364,7 +364,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       toast.success('המסלול הושבת.');
     } catch (error) {
       console.error('Failed to disable provider track', error);
-      toast.error(error?.message || 'השבתת המסלול נכשלה.');
+      toast.apiError(error, { fallback: 'השבתת המסלול נכשלה.' });
     } finally {
       setSaving(false);
     }

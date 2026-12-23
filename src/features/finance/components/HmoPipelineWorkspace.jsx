@@ -36,7 +36,7 @@ import {
   STEP_TITLES,
 } from '@/features/finance/lib/hmo-pipeline-view.js';
 import { formatDayMonth, formatMonthKey } from '@/features/finance/lib/pay-summary.js';
-import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
+import { isAdminOrOffice, isAdminRole, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { useHmoOpenMonths } from '@/features/finance/hooks/useHmoOpenMonths.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { currentMonthKey } from '@/lib/local-time.js';
@@ -182,7 +182,10 @@ function StepsBar({ month }) {
 export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   const { session } = useAuth();
   const { activeOrg, activeOrgId } = useOrg();
-  const canAct = isAdminOrOffice(normalizeMembershipRole(activeOrg?.membership?.role));
+  const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
+  // Office reads the funds; the actions are admin and owner only, as api/billing accepts them.
+  const canView = isAdminOrOffice(membershipRole);
+  const canAct = isAdminRole(membershipRole);
 
   const [funds, setFunds] = useState(null);
   const [fundsLoading, setFundsLoading] = useState(false);
@@ -200,22 +203,36 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   const [closeGapOpen, setCloseGapOpen] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const filterKey = useRef('');
-  const openMonths = useHmoOpenMonths({ session, orgId: activeOrgId, enabled: canAct });
+  const openMonths = useHmoOpenMonths({ session, orgId: activeOrgId, enabled: canView });
+
+  // Only the latest request of each kind is applied: a slow answer for the month or fund left a
+  // moment ago must not replace the one on screen.
+  const fundsRequest = useRef(0);
+  const monthRequest = useRef(0);
+  // A fund picked from the open months may be disabled: the funds of the month list active funds
+  // only, so the picked fund is kept rather than replaced by the first of the list.
+  const pinnedProviderId = useRef('');
 
   const loadFunds = useCallback(async () => {
     if (!activeOrgId || !session || !monthKey) return;
+    const requestId = ++fundsRequest.current;
     setFundsLoading(true);
     try {
       const payload = await authenticatedFetch('billing', { session, params: { org_id: activeOrgId, view: 'hmo_funds', month: monthKey } });
+      if (requestId !== fundsRequest.current) return;
       setFunds(payload || null);
       const list = payload?.funds || [];
-      setProviderId((current) => (list.some((fund) => fund.provider.id === current) ? current : list[0]?.provider.id || ''));
+      setProviderId((current) => {
+        if (current && current === pinnedProviderId.current) return current;
+        return list.some((fund) => fund.provider.id === current) ? current : list[0]?.provider.id || '';
+      });
     } catch (error) {
+      if (requestId !== fundsRequest.current) return;
       console.error('Failed to load the funds of the month', error);
       toast.apiError(error, { fallback: 'טעינת הגורמים המממנים נכשלה.' });
       setFunds(null);
     } finally {
-      setFundsLoading(false);
+      if (requestId === fundsRequest.current) setFundsLoading(false);
     }
   }, [activeOrgId, monthKey, session]);
 
@@ -224,12 +241,17 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
       setMonth(null);
       return;
     }
+    const requestId = ++monthRequest.current;
+    // Another fund or month: the old one leaves the screen at once, so no action (a payment, a
+    // submission) can be taken on it while the new one loads. A reload of the same month keeps it.
+    setMonth((current) => (current?.provider?.id === providerId && current?.month === monthKey ? current : null));
     setLoading(true);
     try {
       const payload = await authenticatedFetch('billing', {
         session,
         params: { org_id: activeOrgId, view: 'hmo_month', hmo_provider_id: providerId, month: monthKey },
       });
+      if (requestId !== monthRequest.current) return;
       setMonth(payload || null);
       setSelected(new Set(readyLineIds(payload?.lines)));
       // A fund's month opens on what needs attention; an action inside it keeps the chosen filter.
@@ -239,11 +261,12 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
         setFilter(defaultFilter(payload?.lines));
       }
     } catch (error) {
+      if (requestId !== monthRequest.current) return;
       console.error('Failed to load the HMO month', error);
       toast.apiError(error, { fallback: 'טעינת חודש הגורם המממן נכשלה.' });
       setMonth(null);
     } finally {
-      setLoading(false);
+      if (requestId === monthRequest.current) setLoading(false);
     }
   }, [activeOrgId, monthKey, providerId, session]);
 
@@ -263,8 +286,14 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   }, [loadFunds, loadMonth, monthKey, reloadOpenMonths]);
 
   const pickOpenMonth = (fundId, month) => {
+    pinnedProviderId.current = fundId;
     setProviderId(fundId);
     if (month !== monthKey) onMonthChange?.(month);
+  };
+
+  const selectFund = (fundId) => {
+    pinnedProviderId.current = '';
+    setProviderId(fundId);
   };
 
   const lines = useMemo(() => month?.lines || [], [month]);
@@ -425,11 +454,11 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
         funds={funds?.funds || []}
         withoutLessons={funds?.without_lessons || []}
         selectedId={providerId}
-        onSelect={setProviderId}
+        onSelect={selectFund}
         monthLabel={formatMonthKey(monthKey)}
         loading={fundsLoading}
       >
-        {canAct && (
+        {canView && (
           <HmoOpenMonths
             candidates={openMonths.candidates}
             results={openMonths.results}

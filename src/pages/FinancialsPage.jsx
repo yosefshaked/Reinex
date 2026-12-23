@@ -77,7 +77,7 @@ export default function FinancialsPage() {
       setPayroll(payload || null);
     } catch (error) {
       console.error('Failed to load payroll page data', error);
-      toast.error(error?.message || 'טעינת נתוני השכר נכשלה.');
+      toast.apiError(error, { fallback: 'טעינת נתוני השכר נכשלה.' });
       setPayroll(null);
     } finally {
       setLoadingPayroll(false);
@@ -99,12 +99,17 @@ export default function FinancialsPage() {
       setClientsOverview(payload || null);
     } catch (error) {
       console.error('Failed to load billing overview', error);
-      toast.error(error?.message || 'טעינת נתוני החיובים נכשלה.');
+      toast.apiError(error, { fallback: 'טעינת נתוני החיובים נכשלה.' });
       setClientsOverview(null);
     } finally {
       setLoadingBilling(false);
     }
   }, [activeOrgId, canViewFinancials, monthStart, session]);
+
+  // A policy change moves both sides: what clients are charged and what instructors are paid.
+  const reloadAfterPolicyChange = useCallback(async () => {
+    await Promise.all([loadBillingOverview(), loadPayroll()]);
+  }, [loadBillingOverview, loadPayroll]);
 
   useEffect(() => {
     if (!canViewFinancials) {
@@ -187,8 +192,8 @@ export default function FinancialsPage() {
             <BillingSettingsWorkspace
               policies={billingPolicies}
               canMutateBillingPolicy={canMutateBillingPolicy}
-              onSaved={loadBillingOverview}
-              onChanged={loadBillingOverview}
+              onSaved={reloadAfterPolicyChange}
+              onChanged={reloadAfterPolicyChange}
             />
           </div>
         </DialogContent>
