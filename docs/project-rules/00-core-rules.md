@@ -100,6 +100,7 @@ Missing step 2 causes PostgreSQL error `42P10` at runtime — silent in code rev
 - The unit job runs on Node 20 in UTC (GitHub runners). A test that depends on the machine's time zone fails there; read days and times through `local-time.js` in the org's zone.
 - `npm run test:finance-calendar` runs a fixed finance-focused subset; `npm run verify:beta` runs it too.
 - Not in `INTEGRATION_FILES`: `e2e-smoke` and `isolation-stress-test` need a running Functions host; run them by hand.
+- What each test file and scenario proves, and the rules for adding, naming, merging or deleting one: [`tests-catalog.md`](tests-catalog.md).
 - Which tests a change needs is the "Tests for every behaviour change" rule in [`../../AGENTS.md`](../../AGENTS.md).
 
 ## Where repository code lives
