@@ -403,18 +403,6 @@
   opacity: 0.85;
 }
 
-.reinex-calendar-event__status--closed {
-  color: rgb(5 150 105);
-}
-
-.reinex-calendar-event__status--attention {
-  color: rgb(217 119 6);
-}
-
-.reinex-calendar-event__status--progress {
-  color: rgb(37 99 235);
-}
-
 .reinex-calendar-event__status--scheduled {
   color: rgb(71 85 105);
 }

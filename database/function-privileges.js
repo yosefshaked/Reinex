@@ -111,50 +111,52 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     grants: ['service_role'],
     reason: 'api/employee-leave (cancelling a leave entry and removing its days and balance usage in one transaction) after ensureMembership and the manager check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
-  // Finance RPCs: no caller today. They trust p_org_id and p_actor_user_id, so never the browser.
-  {
-    signature: 'public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid)',
-    grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
-  },
-  {
-    signature: 'public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid)',
-    grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
-  },
-  {
-    signature: 'public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid)',
-    grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
-  },
-  {
-    signature: 'public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb)',
-    grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
-  },
-  {
-    signature: 'public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb)',
-    grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
-  },
 ]);
 
 /**
- * SECURITY DEFINER functions that were removed. The snapshot must not define them again, and
- * migration 0006 drops them (without CASCADE) and checks that they are gone.
+ * SECURITY DEFINER functions that were removed. The snapshot must not define them again; `migration`
+ * names the file that drops them (without CASCADE) and checks that they are gone.
  */
 export const REMOVED_FUNCTIONS = Object.freeze([
   {
     signature: 'public.schema_run_selects_v1(text[])',
+    migration: '0006',
     reason: 'Patch engine for the old per-customer databases (commit f6f1f354). No caller, policy, view, trigger or dependent function.',
   },
   {
     signature: 'public.schema_execute_statements_v1(text[], boolean, text)',
+    migration: '0006',
     reason: 'Same patch engine; ran arbitrary SQL as the owner. No caller or catalog dependency.',
   },
   {
     signature: 'public.get_my_org_ids()',
+    migration: '0006',
     reason: 'No caller, and no RLS policy or function uses it.',
+  },
+  {
+    signature: 'public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
+  },
+  {
+    signature: 'public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
+  },
+  {
+    signature: 'public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
+  },
+  {
+    signature: 'public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
+  },
+  {
+    signature: 'public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
   },
 ]);
 

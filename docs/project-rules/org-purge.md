@@ -78,19 +78,13 @@ These tables are **not touched** by the purge. They are listed here for complete
 
 Phases run sequentially. Within a phase, tables run in the listed row order. Each table must complete (row count = 0 for the org) before the next phase begins.
 
-#### Phase 1 — Lock records (must be removed before locked rows can be deleted)
-
-| # | Table | FK dependencies | Notes |
-|---|-------|-----------------|-------|
-| 1.1 | `public.instance_locks` | `lesson_instance_id → lesson_instances(id) ON DELETE CASCADE`; `org_id → organizations(id)` | Explicit delete. Removes the `manual_compliance_lock` rows that would block phase-3 instance deletes. |
-| 1.2 | `public.participant_locks` | `lesson_participant_id → lesson_participants(id) ON DELETE CASCADE`; `org_id → organizations(id)` | Explicit delete. |
-| 1.3 | `public.calendar_instance_corrections` | `original_instance_id → lesson_instances(id) ON DELETE CASCADE`; `org_id → organizations(id)` | Explicit delete. |
+Phase 1 is empty: the lesson locks and the corrections it deleted were removed in stage 7 S8 (migration 0020).
 
 #### Phase 2 — Financial leaf records
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 2.1 | `public.ledger_transactions` | `client_profile_id → client_profiles(id) ON DELETE CASCADE`; `student_id → students(id) ON DELETE CASCADE`; `commitment_id → commitments(id) ON DELETE CASCADE` | Delete explicitly to surface row count before parents are removed. |
+| 2.1 | `public.ledger_transactions` | `client_profile_id → client_profiles(id) ON DELETE CASCADE`; `student_id → students(id) ON DELETE CASCADE` | Delete explicitly to surface row count before parents are removed. |
 | 2.2 | `public.insurance_submissions` | `lesson_participant_id → lesson_participants(id) ON DELETE RESTRICT`; `hmo_authorization_id → hmo_authorizations(id) ON DELETE RESTRICT` | Must be deleted before participants and authorizations. |
 | 2.3 | `public.hmo_month_closures` | `hmo_provider_id → hmo_providers(id) ON DELETE RESTRICT` | Must be deleted before the funds. |
 | 2.4 | `public.finance_corrections` | `employee_id → "Employees"(id)` | No cascade on FK. Delete before employees. |
@@ -108,8 +102,8 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 4.2 | `public.lesson_participants` | `lesson_instance_id → lesson_instances(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `commitment_id → commitments(id)` | Lock rows already removed. Delete before instances. |
-| 4.3 | `public.lesson_instances` | `template_id → lesson_templates(id)` (nullable); `instructor_employee_id → "Employees"(id)`; `service_id → "Services"(id)`; `applied_override_id → lesson_template_overrides(id)` | Lock and participant rows already removed. |
+| 4.2 | `public.lesson_participants` | `lesson_instance_id → lesson_instances(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)` | Delete before instances. |
+| 4.3 | `public.lesson_instances` | `template_id → lesson_templates(id)` (nullable); `instructor_employee_id → "Employees"(id)`; `service_id → "Services"(id)`; `applied_override_id → lesson_template_overrides(id)` | Participant rows already removed. |
 | 4.4 | `public.instructor_breaks` | `instructor_employee_id → "Employees"(id)` (no cascade); `break_template_id → instructor_break_templates(id) ON DELETE SET NULL` | Before the employees (phase 13) and before its template. |
 | 4.5 | `public.instructor_break_templates` | `instructor_employee_id → "Employees"(id)` (no cascade) | Before the employees (phase 13). |
 
@@ -125,8 +119,7 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 6.1 | `public.hmo_authorizations` | `student_id → students(id)`; `service_id → "Services"(id)`; `provider_id → hmo_providers(id) ON DELETE RESTRICT`; `provider_track_id → hmo_provider_tracks(id) ON DELETE RESTRICT` | Commitments reference this; delete before commitments. |
-| 6.2 | `public.commitments` | `student_id → students(id)`; `service_id → "Services"(id)`; `hmo_provider_id → hmo_providers(id) ON DELETE RESTRICT`; `hmo_provider_track_id → hmo_provider_tracks(id) ON DELETE RESTRICT`; `hmo_authorization_id → hmo_authorizations(id)` | Ledger transactions already deleted in phase 2. |
+| 6.1 | `public.hmo_authorizations` | `student_id → students(id)`; `service_id → "Services"(id)`; `provider_id → hmo_providers(id) ON DELETE RESTRICT`; `provider_track_id → hmo_provider_tracks(id) ON DELETE RESTRICT` | Delete before the provider hierarchy (phase 11). |
 
 #### Phase 7 — Forms and waiting list
 
@@ -149,7 +142,6 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 9.1 | `public.dashboard_tasks` | `org_id → organizations(id)` | Standalone. |
 | 9.2 | `public."Settings"` | `org_id → organizations(id)` | Standalone. |
 | 9.3 | `public.ledger_accounts` | `org_id → organizations(id)` | v2 ledger chart-of-accounts. Ledger transactions already deleted. |
 | 9.4 | `public."SettingsHistory"` | `org_id → organizations(id)` | Standalone. |
@@ -172,14 +164,14 @@ Phases run sequentially. Within a phase, tables run in the listed row order. Eac
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 11.1 | `public.hmo_provider_tracks` | `provider_id → hmo_providers(id) ON DELETE RESTRICT`; `service_id → "Services"(id)` | All referencing records (commitments, authorizations) are deleted in phases 6+. Delete before providers. |
+| 11.1 | `public.hmo_provider_tracks` | `provider_id → hmo_providers(id) ON DELETE RESTRICT`; `service_id → "Services"(id)` | The authorizations that reference them are deleted in phase 6. Delete before providers. |
 | 11.2 | `public.hmo_providers` | `org_id → organizations(id)` | After tracks deleted. |
 
 #### Phase 12 — Core client and student entities
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 12.1 | `public.students` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id)` (added via ALTER TABLE) | Lesson templates, participants, commitments, HMO authorizations all deleted in earlier phases. |
+| 12.1 | `public.students` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id)` (added via ALTER TABLE) | Lesson templates, participants and HMO authorizations all deleted in earlier phases. |
 | 12.2 | `public.client_guardians` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id)`; `guardian_id → guardians(id)` | Delete before client_profiles and guardians. |
 | 12.3 | `public.guardians` | `org_id → organizations(id)` | After client_guardians and form_submissions deleted. |
 | 12.4 | `public.client_settings_history` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id) ON DELETE CASCADE` | The dated client status and personal price. Delete explicitly before client_profiles to surface the row count. |
@@ -281,7 +273,7 @@ The validator runs **before** the purge plan is returned to the caller (inside t
 | C3 | **FK behaviour audit:** For each tenant table in the manifest, verify the `org_id → organizations(id)` FK action matches expectations. Tables expected to have `CASCADE` must have `CASCADE`; `RESTRICT` tables must not have silently changed to `CASCADE` (which would alter safe ordering). | Warn only (do not block). Return `{ check: 'C3_FK_DRIFT', warnings: [...] }` in plan metadata. |
 | C4 | **Retention table guard:** The six platform tables (`profiles`, `permission_registry`, `admin_data`, `email_log`, `audit_log`, `impersonation_sessions`) must NOT appear as org-FK-referenced tables in pg_catalog with `ON DELETE CASCADE`. | Block prepare; return `{ check: 'C4_RETENTION_CASCADE_RISK', affected: [...] }` |
 | C5 | **External artifact check:** `public."Documents"` must exist and have a `path` column of type `text`. If the table or column is missing, the storage handler cannot run. | Block prepare; return `{ check: 'C5_STORAGE_HANDLER_BROKEN' }` |
-| C6 | **Preflight row count:** Count total tenant rows across all manifest tenant tables for the target org. Return counts per table in the plan. If any table that should be empty (e.g. `instance_locks`, `participant_locks`) has rows, surface as a warning in the plan so the operator can review before executing. | Never block — informational only. Counts included in `prepare` response. |
+| C6 | **Preflight row count:** Count total tenant rows across all manifest tenant tables for the target org. Return counts per table in the plan. | Never block — informational only. Counts included in `prepare` response. |
 | C7 | **Backup guard:** Verify that a completed managed backup of the org exists, was created within the last 30 days, and the referenced encrypted object still exists in managed storage (check `organizations.backup_history` plus `backups/<org_id>/YYYY-MM-DD.enc`). If no recent backup exists, block with `{ check: 'C7_NO_RECENT_BACKUP', last_backup_at: null }`. If history exists but the storage object is missing/unverified, block with `C7_BACKUP_FILE_MISSING` or `C7_BACKUP_STORAGE_UNVERIFIED`. | Block prepare unless `force_skip_backup_check: true` is passed in the request (requires explicit acknowledgement). |
 
 ### 5.2 SQL catalog queries for each check
@@ -312,14 +304,13 @@ WHERE kcu.table_schema = 'public'
   AND ccu.table_name = 'organizations'
   AND kcu.table_name NOT IN (
     -- Inline the manifest table list here (or pass as array from JS)
-    'instance_locks','participant_locks','calendar_instance_corrections',
     'ledger_transactions','insurance_submissions','hmo_month_closures','finance_corrections',
     'employee_leave_balance_events','employee_leave_days','employee_leave_entries',
     'employee_attendance_records','lesson_participants',
     'lesson_instances','instructor_breaks','instructor_break_templates','lesson_template_overrides','lesson_templates',
-    'hmo_authorizations','commitments','form_shared_block_links','form_submissions',
+    'hmo_authorizations','form_shared_block_links','form_submissions',
     'otp_challenges','waiting_list_entries','forms','shared_form_blocks',
-    'dashboard_tasks','Documents','Settings','ledger_accounts',
+    'Documents','Settings','ledger_accounts',
     'import_commit_ledger','import_candidates','import_rows','import_workspaces','instructor_service_capabilities',
     'instructor_profiles','RateHistory','hmo_provider_tracks','hmo_providers',
     'students','client_guardians','guardians','client_settings_history','client_profiles',
@@ -499,9 +490,6 @@ This prevents two concurrent execute calls for the same org.
   "challenge": "string",                 // HMAC-SHA256 hex. Valid for 15 minutes.
   "challenge_expires_at": "ISO8601",
   "row_counts": {
-    "instance_locks": 0,
-    "participant_locks": 0,
-    "calendar_instance_corrections": 12,
     "ledger_transactions": 847,
     "insurance_submissions": 40,
     "hmo_month_closures": 2,
@@ -515,14 +503,12 @@ This prevents two concurrent execute calls for the same org.
     "lesson_template_overrides": 55,
     "lesson_templates": 18,
     "hmo_authorizations": 9,
-    "commitments": 22,
     "form_shared_block_links": 4,
     "form_submissions": 63,
     "otp_challenges": 5,
     "waiting_list_entries": 2,
     "forms": 3,
     "shared_form_blocks": 1,
-    "dashboard_tasks": 0,
     "Documents": 74,
     "Settings": 4,
     "ledger_accounts": 0,
@@ -601,7 +587,6 @@ This prevents two concurrent execute calls for the same org.
   "duration_ms": 4823,
   "manifest_version": "v1",
   "deleted_counts": {
-    "instance_locks": 0,
     "ledger_transactions": 847,
     // ... one entry per hard-deleted manifest tenant table
     "org_memberships": 4,

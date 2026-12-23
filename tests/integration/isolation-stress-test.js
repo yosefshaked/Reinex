@@ -374,7 +374,6 @@ after(async () => {
   // Cleanup by org scope first (respects foreign key dependencies)
   const scopedTables = [
     'ledger_transactions',
-    'commitments',
     'lesson_participants',
     'lesson_instances',
     'students',

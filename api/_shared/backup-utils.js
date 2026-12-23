@@ -36,10 +36,12 @@ const SYSTEM_TABLES = new Set([
 /**
  * The backup format. 3.0 (stage 7): the status and the prices are dated (migrations 0008, 0010,
  * 0013) and grace_cancellation_requests is gone. 3.1: the claim batches are gone (migration 0015).
+ * 3.2: commitments, the lesson locks, the corrections, dashboard_tasks and the old ledger and lesson
+ * columns are gone (migration 0020).
  * Any other format is refused before anything is written, rather than converted: the old shapes
  * are not supported.
  */
-export const BACKUP_FORMAT_VERSION = '3.1';
+export const BACKUP_FORMAT_VERSION = '3.2';
 
 export function keyFromEnv(env = process.env ?? {}) {
   const hex = env?.BACKUP_ENCRYPTION_KEY;
@@ -115,7 +117,6 @@ export const EXPORT_TABLES = [
   'client_profiles',
   // After client_profiles: the dated status and personal price of a client.
   'client_settings_history',
-  'dashboard_tasks',
   'forms',
   'shared_form_blocks',
   'Documents',
@@ -138,16 +139,12 @@ export const EXPORT_TABLES = [
   'form_submissions',
   'hmo_authorizations',
   'waiting_list_entries',
-  'commitments',
   'ledger_transactions',
   'lesson_templates',
   'lesson_template_overrides',
   'lesson_template_participants',
   'lesson_instances',
   'lesson_participants',
-  'instance_locks',
-  'participant_locks',
-  'calendar_instance_corrections',
   'ledger_accounts',
   // After lesson_participants and hmo_authorizations, which it references.
   'insurance_submissions',

@@ -40,7 +40,6 @@ export const API_ERROR_MESSAGES = {
   invite_not_found: 'ההזמנה לא נמצאה.',
   invitation_not_pending: 'ההזמנה כבר טופלה.',
   lesson_cancelled: 'השיעור בוטל.',
-  lesson_charge_reversal_must_use_calendar: 'חיוב שיעור מתעדכן דרך שינוי סטטוס השיעור ביומן. עדכנו את הנוכחות או הביטול שם כדי לשמור על התאמה בין היומן ללדר.',
   lesson_instance_not_found: 'השיעור לא נמצא.',
   lesson_not_started: 'לא ניתן לתעד דיווח עבור שיעור שטרם התחיל.',
   lesson_template_not_found: 'התבנית לא נמצאה.',

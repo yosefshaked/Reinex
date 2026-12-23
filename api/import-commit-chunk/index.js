@@ -487,7 +487,6 @@ async function commitLesson(supabase, orgId, workspaceId, candidate) {
       service_id: service.id,
       status: data.lesson_status,
       documentation_status: 'undocumented',
-      is_closed: false,
       created_source: 'migration',
       metadata,
     })

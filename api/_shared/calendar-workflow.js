@@ -3,8 +3,8 @@ import { isPlainObject, readParticipantWorkflowMetadata } from './calendar-workf
 
 /**
  * The participant's metadata with the instructor-pay choice patched in. It is the only workflow
- * decision kept: billing and the HMO claim are computed live since stage 7 S6, so the old
- * `student_billing` and `hmo_claim` keys are dropped on the next save.
+ * decision stored: billing and the HMO claim are computed live (stage 7), and migration 0020
+ * removed their old keys.
  */
 export function mergeParticipantWorkflowMetadata(existingMetadata, patch = {}) {
   const normalized = readParticipantWorkflowMetadata(existingMetadata);

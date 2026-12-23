@@ -80,22 +80,6 @@ export function filterStudentsActiveOnDate(students, rows, dateKey) {
 }
 
 /**
- * The first status version of a profile that was inactive in the old `client_profiles.is_active`
- * column: "inactive" since the beginning, with no invented suspension date. Null for an active one.
- */
-export function buildOpeningStatusRow(profile) {
-  if (!profile?.id || profile.is_active !== false) return null;
-  return {
-    org_id: profile.org_id,
-    client_profile_id: profile.id,
-    setting_key: CLIENT_STATUS_KEY,
-    effective_date: SINCE_THE_BEGINNING,
-    settings_value: 'inactive',
-    notes: 'הועבר מהעמודה client_profiles.is_active',
-  };
-}
-
-/**
  * Every status version of an organisation, a page at a time. The org has a few rows per client at
  * most, so this reads them all instead of sending a list of client ids in the request URL.
  */

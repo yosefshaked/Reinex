@@ -323,7 +323,6 @@ const SCHEMA_PROBE_TABLES = [
   'client_profiles',
   'lesson_instances',
   'lesson_templates',
-  'commitments',
   'ledger_transactions',
   'profiles',
   'organizations',
@@ -1030,7 +1029,7 @@ function ensureTestStudentCleanViaSQL(dbContainer, orgId) {
 
     const studentIds = rows.split('\n').filter(Boolean);
     for (const sid of studentIds) {
-      for (const table of ['waiting_list_entries', 'form_submissions', 'hmo_authorizations', 'commitments', 'lesson_templates']) {
+      for (const table of ['waiting_list_entries', 'form_submissions', 'hmo_authorizations', 'lesson_templates']) {
         try {
           psqlQuery(dbContainer, `DELETE FROM public.${table} WHERE student_id = '${e(sid)}';`);
         } catch { /* table may not exist — not critical */ }
@@ -1099,7 +1098,6 @@ async function ensureTestStudentClean(supabaseUrl, serviceKey, orgId) {
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/waiting_list_entries', `student_id=eq.${sid}`).catch(() => {});
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/form_submissions',     `student_id=eq.${sid}`).catch(() => {});
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/hmo_authorizations',   `student_id=eq.${sid}`).catch(() => {});
-      await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/commitments',          `student_id=eq.${sid}`).catch(() => {});
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/lesson_templates',     `student_id=eq.${sid}`).catch(() => {});
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/students',             `id=eq.${sid}`).catch(() => {});
     }

@@ -12,7 +12,6 @@ import { assignHmoCoverage, computeWallet, resolveParticipantCharge, summarizeCh
 import { loadFinancePolicies } from './employee-finance.js';
 import { normalizeAuthorizationRow } from './hmo.js';
 import { listTrackPriceVersions, loadTrackPriceRows } from './hmo-track-prices.js';
-import { buildLessonCountBuckets } from './commitment-behavior.js';
 import { isDateKey, localDateKey, resolveOrgTimeZone, todayKey } from './local-time.js';
 import { normalizeString } from './org-bff.js';
 import { loadServicePriceRows } from './service-prices.js';
@@ -132,7 +131,8 @@ function coversOn(authorization, row, dateKey) {
  * reserved one is a scheduled lesson that has not ended, inside the authorization's dates, taken in
  * date order while slots remain. `authorizations` are the rows to report (their
  * `authorized_lessons` is the total); `facts` must hold every lesson of the student (no period).
- * Returns a Map of authorization id to buildLessonCountBuckets.
+ * Returns a Map of authorization id to { total_authorized_lessons, consumed_lessons,
+ * reserved_lessons, available_lessons_to_book }.
  */
 export function summarizeAuthorizationUsage(facts, { authorizations = [], now = new Date() } = {}) {
   const usage = new Map((authorizations || []).map((row) => [normalizeString(row.id), {
@@ -158,11 +158,12 @@ export function summarizeAuthorizationUsage(facts, { authorizations = [], now = 
     const entry = usage.get(normalizeString(matching[0].id));
     if (entry && entry.consumed + entry.reserved < entry.total) entry.reserved += 1;
   }
-  return new Map([...usage].map(([id, entry]) => [id, buildLessonCountBuckets({
-    totalAuthorizedLessons: entry.total,
-    consumedLessons: entry.consumed,
-    reservedLessons: entry.reserved,
-  })]));
+  return new Map([...usage].map(([id, entry]) => [id, {
+    total_authorized_lessons: entry.total,
+    consumed_lessons: entry.consumed,
+    reserved_lessons: entry.reserved,
+    available_lessons_to_book: Math.max(0, entry.total - entry.consumed - entry.reserved),
+  }]));
 }
 
 /**

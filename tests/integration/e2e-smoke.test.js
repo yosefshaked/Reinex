@@ -196,8 +196,6 @@ after(async () => {
   if (state.createdOrg) {
     const tables = [
       'ledger_transactions',
-      'lesson_earnings',
-      'commitments',
       'lesson_participants',
       'lesson_instances',
       'students',
@@ -339,34 +337,6 @@ describe('Flow 5: Billing endpoint responds for org', () => {
       assert.ok(data != null, 'Response body should not be null');
     }
   });
-
-  it('Commitment inserted via setup has correct org_id', async () => {
-    // Quick insert + verify
-    const cp = await insertOrThrow(state.admin, 'client_profiles', {
-      org_id: state.orgId,
-      first_name: 'Commitment',
-      last_name: `Probe-${RUN_ID}`,
-      identity_number: `${Math.floor(Math.random() * 1000000000)}`.padStart(9, '0'),
-    });
-
-    const student = await insertOrThrow(state.admin, 'students', {
-      org_id: state.orgId,
-      client_profile_id: cp.id,
-    });
-    const commitment = await insertOrThrow(state.admin, 'commitments', {
-      org_id: state.orgId,
-      student_id: student.id,
-      service_id: state.serviceId,
-      commitment_type: 'package',
-      total_amount: 10000,
-    });
-    assert.equal(commitment.org_id, state.orgId, 'commitment.org_id must match');
-
-    // Cleanup
-    await state.admin.from('commitments').delete().eq('id', commitment.id);
-    await state.admin.from('students').delete().eq('id', student.id);
-    await state.admin.from('client_profiles').delete().eq('id', cp.id);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -438,10 +408,6 @@ describe('Flow 7: Index scan verification via EXPLAIN ANALYZE', () => {
     {
       name: 'lesson_instances by org_id + datetime range',
       sql: `EXPLAIN (FORMAT JSON) SELECT * FROM lesson_instances WHERE org_id = $1 AND datetime_start >= now() - interval '1 day' AND datetime_start < now() + interval '1 day'`,
-    },
-    {
-      name: 'commitments by org_id + student_id',
-      sql: `EXPLAIN (FORMAT JSON) SELECT * FROM commitments WHERE org_id = $1 AND is_active = true`,
     },
     {
       name: 'org_memberships by user_id',

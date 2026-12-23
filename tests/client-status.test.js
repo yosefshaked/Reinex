@@ -8,7 +8,6 @@ import { describe, it } from 'node:test';
 
 import {
   CLIENT_STATUS_KEY,
-  buildOpeningStatusRow,
   clientStatusOnDate,
   describeClientStatus,
   filterStudentsActiveOnDate,
@@ -79,21 +78,5 @@ describe('filterStudentsActiveOnDate: lesson generation skips a student who is n
   it('keeps the suspended student on the first date back', () => {
     const ids = filterStudentsActiveOnDate(students, SUSPENDED_NOVEMBER, '2026-12-07').map((student) => student.id);
     assert.deepEqual(ids, ['student-1', 'student-2']);
-  });
-});
-
-describe('buildOpeningStatusRow: a profile inactive today when client_profiles.is_active is removed', () => {
-  it('records "inactive" from the beginning, noted as carried over, with no invented suspension date', () => {
-    const row = buildOpeningStatusRow({ id: CLIENT, org_id: 'org-1', is_active: false });
-    assert.equal(row.client_profile_id, CLIENT);
-    assert.equal(row.org_id, 'org-1');
-    assert.equal(row.setting_key, CLIENT_STATUS_KEY);
-    assert.equal(row.settings_value, 'inactive');
-    assert.equal(row.effective_date, '2000-01-01');
-    assert.match(row.notes, /is_active/);
-  });
-
-  it('writes nothing for an active profile', () => {
-    assert.equal(buildOpeningStatusRow({ id: CLIENT, org_id: 'org-1', is_active: true }), null);
   });
 });

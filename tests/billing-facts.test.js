@@ -159,7 +159,7 @@ test('authorization usage: the slots the engine gives are used; scheduled lesson
   const usage = summarizeAuthorizationUsage(usageFacts, { authorizations: [authorization], now: NOW });
   // nov and jan take slots (the no-show never does); two slots remain for three lessons ahead.
   assert.deepEqual(usage.get('auth-1'), {
-    total_authorized_lessons: 4, consumed_lessons: 2, reserved_lessons: 2, available_lessons_to_book: 0, remaining_lessons: 0,
+    total_authorized_lessons: 4, consumed_lessons: 2, reserved_lessons: 2, available_lessons_to_book: 0,
   });
 
   // An authorization with no lesson yet shows its whole quota.

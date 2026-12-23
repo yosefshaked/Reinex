@@ -2,8 +2,8 @@
 
 ## Resume here
 - **Stage:** S0 to S6 are done (S5 on 2026-12-13, S6 on 2026-12-16). The plan was written on 2026-12-07 after the owner's decisions below.
-- **Next subtask:** S7f, the entity history (`history_log`): the tracked list, the lesson history tab and the `audit_log` rules done on 2026-12-22; open: removing the audit states (waits for the owner's client-details decision, tied to the erasure flow: issue #91); then S8, cleanup and documents. S7 is done: S7e (the anomaly from the change history, who and when) on 2026-12-20. Done on 2026-12-17: the funds screen of the approved mockups (the funds rail with progress, the four steps, the next step, the filters, rejecting a line, submitting it again or closing it, closing a month with its gap and reopening it) and "open previous months" (computed live on every entry, never cached, with real progress; owner decision 2026-12-17).
-- **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0016 have run on the local tester database and on the isolated stack; 0017 on the local tester database.
+- **Next subtask:** S7f, the entity history (`history_log`): the tracked list, the lesson history tab and the `audit_log` rules done on 2026-12-22; open: removing the audit states (waits for the owner's client-details decision, tied to the erasure flow: issue #91). S8 (cleanup and documents): the migration and the docs are done (2026-12-23); open: the end-to-end tester scenarios. S7 is done: S7e (the anomaly from the change history, who and when) on 2026-12-20. Done on 2026-12-17: the funds screen of the approved mockups (the funds rail with progress, the four steps, the next step, the filters, rejecting a line, submitting it again or closing it, closing a month with its gap and reopening it) and "open previous months" (computed live on every entry, never cached, with real progress; owner decision 2026-12-17).
+- **Migrations** run by hand on the shared database before `setup-sql.js`, as every migration. 0007 to 0016 have run on the local tester database and on the isolated stack; 0017 to 0020 on the local tester database.
 - **Failing tests:** none. `npm run test:billing-scale` passes on a local stack since the S6 screens (2026-12-13); it needs a database, so it stays out of `test:finance-calendar`.
 - **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration`, `npm run test:history-log-integration`, `npm run test:charge-waiver-integration`, `npm run test:hmo-track-prices-integration` and `npm run test:billing-facts-integration`.
 - **Blockers:** none.
@@ -116,12 +116,11 @@ This is the starting list. Each item is checked against every reader before it i
 - the `dashboard_tasks` table: nothing has created a task since the claim batches went, and the dashboard with its endpoint was removed on 2026-12-20 (owner decision: the calendar is the home page);
 - `resyncBillingPolicyParticipants` and its endpoint action;
 - the old-ledger readers and writers nothing calls (found 2026-12-22): `get_student_remaining_balance`, `batch_sync_lesson_ledger_entries`, `src/features/finance/utils/ledgerPresentation.js`, and `buildLiveCommitmentLessonCounts` with `resolveEntitlementUsageDelta` (`api/_shared/commitment-behavior.js`);
-- `client_profiles.is_active`;
+- `client_profiles.is_active` (migration 0008 had already moved and dropped it; 0020 drops it where it is still present);
 - the lesson locks (`participant_locks`, `instance_locks`, their triggers) and the correction flow (`calendar_instance_corrections`, `api/calendar-corrections`, `LockedCorrectionPanel`) (owner decision 2026-12-16, "Open questions").
 
 **Kept:**
 - `ledger_transactions`, for money events only: payments, refunds, voids and manual adjustments, plus payments received from an HMO on the provider's `hmo_provider` ledger account.
-- Until S8, `participant_locks` and `instance_locks` for `manual_compliance_lock` only (the `claim_batch` source was removed in S7), with the correction flow; nothing in the product creates a lock. S8 removes both ("Removed").
 
 ## Stages
 Each subtask is one commit, and the tests run before the next one starts.
@@ -209,8 +208,8 @@ The owner approved a general entity history in place of `money_change_history`, 
 - [x] The rest of the data security regulations is tracked in issue [#90](https://github.com/yosefshaked/Reinex/issues/90) (the owner asked that it not be missed).
 
 ### S8: cleanup and documents
-- [ ] A migration that removes everything in "Removed", after every reader is gone.
-- [ ] Docs:
+- [x] A migration that removes everything in "Removed", after every reader is gone (2026-12-23, `migrations/0020`): first the readers and writers by group (the lesson locks and the correction flow in `aec38d0`; the commitments, the old ledger columns, the dashboard tasks, `ledgerPresentation.js` and the calendar's `workflow_state` styles with the migration), then one migration for the schema. `direction` and `effective_at` became required; a ledger row needs a client or a fund (`ledger_transactions_require_owner`); only a money event can be reversed. The backup format is 3.2.
+- [x] Docs (2026-12-23):
   - [`docs/product/finance-workflow-contract.md`](../../product/finance-workflow-contract.md) and [`docs/project-rules/80-finance-billing-payroll.md`](../../project-rules/80-finance-billing-payroll.md), with the rules above;
   - [`docs/project-rules/40-students-and-clients.md`](../../project-rules/40-students-and-clients.md), for the status and suspension;
   - the app workflow tree.
@@ -261,3 +260,4 @@ The owner approved a general entity history in place of `money_change_history`, 
 - 2026-12-22: owner report from staging (a student with an authorization and slots left charged as after the quota). Reproduced on this branch for an authorization without a start date: every earlier lesson of the student in the service, paid privately, took its slots. Migration 0019 makes `valid_from` required (existing rows get their creation day; owner decision). Found with it: the calendar HMO badge and the generation warnings counted old ledger rows nothing writes, so the badge always showed the quota full; both now read the live engine (`calendar-hmo-coverage.js`) and `resolveLessonCoverageDecision` is removed. Also: a covered lesson with no copay or claim on its date was charged zero; it is now blocked (`missing_authorization_pricing`). The old-ledger code nothing calls is added to the S8 list.
 - 2026-12-22: point 1 of the S7f review (actions that write in several steps): the key money actions were already single RPCs; the one real risk was the leave save (an edit deleted the days and usage unchecked and rebuilt them). Saving and cancelling a leave are now `save_employee_leave_entry` and `cancel_employee_leave_entry`, one transaction each (owner decision), proven by `tests/integration/leave-save.test.js`; the rule is in rule 30 "Rows that must agree: one transaction".
 - 2026-12-22: the HMO derived submission. A submitted line stays in the month of its lesson date at the submission, derived from history_log by `hmo_moved_submissions` (nothing copied at submission), with the new date and who moved it; anomalies only for date, status, coverage or authorization, and amount (new `amount_changed`); `lesson_changed` is gone (a same-date move harms nothing). Proven by `tests/hmo-pipeline.test.js` and `tests/integration/billing-facts.test.js`.
+- 2026-12-23: S8, the migration and the docs: migration 0020 (run twice on the local tester database, then the snapshot); the backup, export and purge registries without the dropped tables; the integration tests use a form submission for a documented lesson and `hmo_providers` for the RLS probe. Unit 927/0, integration 76/0; tester client-wallet, hmo-claiming, charge-waiver, student-suspension, lesson-dialog-regressions, pay-summary, instructor-lifecycle, one-time-customer-lifecycle, student-lifecycle and import-workspace pass. backup-lifecycle: the run succeeds but takes 50 s with 208 orgs on the local database, over the scenario's 30 s request limit.

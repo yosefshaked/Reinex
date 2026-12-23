@@ -1568,11 +1568,6 @@ CREATE INDEX IF NOT EXISTS lesson_template_overrides_target_date_idx
 -- -----------------------------------------------------------------
 -- public.lesson_instances
 -- -----------------------------------------------------------------
--- is_closed is the workflow closure flag for a lesson instance.
--- It must reflect downstream settlement completion, not only attendance
--- resolution. A lesson may be attendance-resolved and still remain open until
--- billing, payroll, and required HMO claim workflow are resolved.
-
 CREATE TABLE IF NOT EXISTS public.lesson_instances (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id uuid NOT NULL REFERENCES public.organizations(id),
@@ -1584,10 +1579,6 @@ CREATE TABLE IF NOT EXISTS public.lesson_instances (
   service_id uuid NOT NULL,
   status text NOT NULL,
   documentation_status text NOT NULL DEFAULT 'undocumented',
-  is_closed boolean NOT NULL DEFAULT false,
-  closed_reason text NULL,
-  closed_by uuid NULL,
-  closed_at timestamptz NULL,
   created_source text NOT NULL,
   version int NOT NULL DEFAULT 1,
   created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
@@ -1670,9 +1661,6 @@ CREATE TABLE IF NOT EXISTS public.lesson_participants (
   client_profile_id uuid NOT NULL,
   student_id uuid NULL,
   participant_status text NOT NULL,
-  price_charged integer NULL,
-  pricing_breakdown jsonb NULL,
-  commitment_id uuid NULL,
   documentation_ref jsonb NULL,
   reminder_sent boolean NOT NULL DEFAULT false,
   reminder_seen boolean NOT NULL DEFAULT false,
@@ -1847,120 +1835,7 @@ EXCEPTION
   WHEN insufficient_privilege THEN NULL;
 END $$;
 
--- -----------------------------------------------------------------
--- public.instance_locks
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.instance_locks (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  lesson_instance_id uuid NOT NULL,
-  lock_source_type text NOT NULL,
-  lock_source_id uuid NOT NULL,
-  lock_reason text NOT NULL,
-  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL,
-  CONSTRAINT instance_locks_lesson_instance_id_fkey FOREIGN KEY (lesson_instance_id) REFERENCES public.lesson_instances(id) ON DELETE CASCADE,
-  CONSTRAINT instance_locks_source_type_check CHECK (lock_source_type IN ('manual_compliance_lock'))
-);
-
-
-CREATE UNIQUE INDEX IF NOT EXISTS instance_locks_instance_source_uidx
-  ON public.instance_locks (org_id, lesson_instance_id, lock_source_type, lock_source_id);
-
-CREATE INDEX IF NOT EXISTS instance_locks_instance_idx
-  ON public.instance_locks (org_id, lesson_instance_id, created_at DESC);
-
--- -----------------------------------------------------------------
--- public.participant_locks
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.participant_locks (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  lesson_participant_id uuid NOT NULL,
-  lock_source_type text NOT NULL,
-  lock_source_id uuid NOT NULL,
-  lock_reason text NOT NULL,
-  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL,
-  CONSTRAINT participant_locks_lesson_participant_id_fkey FOREIGN KEY (lesson_participant_id) REFERENCES public.lesson_participants(id) ON DELETE CASCADE,
-  CONSTRAINT participant_locks_source_type_check CHECK (lock_source_type IN ('manual_compliance_lock'))
-);
-
-
-CREATE UNIQUE INDEX IF NOT EXISTS participant_locks_participant_source_uidx
-  ON public.participant_locks (org_id, lesson_participant_id, lock_source_type, lock_source_id);
-
-CREATE INDEX IF NOT EXISTS participant_locks_participant_idx
-  ON public.participant_locks (org_id, lesson_participant_id, created_at DESC);
-
--- -----------------------------------------------------------------
--- public.calendar_instance_corrections
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.calendar_instance_corrections (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  original_instance_id uuid NOT NULL,
-  correction_mode text NOT NULL DEFAULT 'value_only',
-  reason_code text NOT NULL,
-  reason_text text NOT NULL,
-  status text NOT NULL DEFAULT 'applied',
-  instance_patch jsonb NOT NULL DEFAULT '{}'::jsonb,
-  participant_patches jsonb NOT NULL DEFAULT '[]'::jsonb,
-  effective_state jsonb NOT NULL DEFAULT '{}'::jsonb,
-  impact_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
-  version int NOT NULL DEFAULT 1,
-  created_by uuid NULL,
-  updated_by uuid NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL,
-  CONSTRAINT calendar_instance_corrections_instance_fkey FOREIGN KEY (original_instance_id) REFERENCES public.lesson_instances(id) ON DELETE CASCADE,
-  CONSTRAINT calendar_instance_corrections_mode_check CHECK (correction_mode IN ('value_only', 'replacement_instance', 'participant_adjustment')),
-  CONSTRAINT calendar_instance_corrections_status_check CHECK (status IN ('previewed', 'applied'))
-);
-
-
-CREATE INDEX IF NOT EXISTS calendar_instance_corrections_instance_idx
-  ON public.calendar_instance_corrections (org_id, original_instance_id, created_at DESC);
-
 -- (tenant_audit_log removed — replaced by unified public.audit_log in Control Tables section above)
-
--- -----------------------------------------------------------------
--- public.dashboard_tasks
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.dashboard_tasks (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  task_type text NOT NULL,
-  title text NOT NULL,
-  description text NOT NULL,
-  priority text NOT NULL DEFAULT 'medium',
-  status text NOT NULL DEFAULT 'open',
-  resource_type text NULL,
-  resource_id text NULL,
-  action_path text NULL,
-  version int NOT NULL DEFAULT 1,
-  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  resolved_by uuid NULL,
-  resolved_at timestamptz NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  expires_at timestamptz NULL,
-  metadata jsonb NULL,
-  CONSTRAINT dashboard_tasks_priority_check CHECK (priority IN ('low', 'medium', 'high', 'critical')),
-  CONSTRAINT dashboard_tasks_status_check CHECK (status IN ('open', 'resolved', 'dismissed'))
-);
-
-
-CREATE INDEX IF NOT EXISTS dashboard_tasks_open_idx
-  ON public.dashboard_tasks (org_id, status, priority, created_at DESC)
-  WHERE status = 'open';
 
 -- -----------------------------------------------------------------
 -- public.hmo_providers
@@ -2280,69 +2155,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS hmo_month_closures_active_uidx
   WHERE voided_at IS NULL;
 
 -- -----------------------------------------------------------------
--- public.commitments
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.commitments (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  student_id uuid NOT NULL,
-  service_id uuid NOT NULL,
-  commitment_type text NOT NULL DEFAULT 'package',
-  total_amount integer NOT NULL,
-  default_charge_amount integer NULL,
-  transfer_ref uuid NULL,
-  notes text NULL,
-  is_active boolean NOT NULL DEFAULT true,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  expires_at timestamptz NULL,
-  metadata jsonb NULL,
-  hmo_provider_id uuid NULL,
-  hmo_provider_track_id uuid NULL,
-  hmo_authorization_id uuid NULL,
-  CONSTRAINT commitments_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
-  CONSTRAINT commitments_service_id_fkey FOREIGN KEY (service_id) REFERENCES public."Services"(id),
-  CONSTRAINT commitments_hmo_provider_id_fkey FOREIGN KEY (hmo_provider_id) REFERENCES public.hmo_providers(id) ON DELETE RESTRICT,
-  CONSTRAINT commitments_hmo_provider_track_id_fkey FOREIGN KEY (hmo_provider_track_id) REFERENCES public.hmo_provider_tracks(id) ON DELETE RESTRICT,
-  CONSTRAINT commitments_hmo_authorization_id_fkey FOREIGN KEY (hmo_authorization_id) REFERENCES public.hmo_authorizations(id),
-  CONSTRAINT commitments_commitment_type_check CHECK (commitment_type IN ('package', 'subscription', 'hmo', 'manual_credit')),
-  CONSTRAINT commitments_total_amount_non_negative_check CHECK (total_amount >= 0),
-  CONSTRAINT commitments_default_charge_amount_non_negative_check CHECK (default_charge_amount IS NULL OR default_charge_amount >= 0)
-);
-
-
-
-CREATE INDEX IF NOT EXISTS commitments_student_id_idx ON public.commitments (org_id, student_id);
-CREATE INDEX IF NOT EXISTS commitments_transfer_ref_idx ON public.commitments (org_id, transfer_ref) WHERE transfer_ref IS NOT NULL;
-CREATE INDEX IF NOT EXISTS commitments_hmo_provider_id_idx ON public.commitments (org_id, hmo_provider_id) WHERE hmo_provider_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS commitments_hmo_provider_track_id_idx ON public.commitments (org_id, hmo_provider_track_id) WHERE hmo_provider_track_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS commitments_hmo_authorization_id_uidx ON public.commitments (org_id, hmo_authorization_id) WHERE hmo_authorization_id IS NOT NULL;
-
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1
-    FROM information_schema.tables
-    WHERE table_schema = 'public'
-      AND table_name = 'lesson_participants'
-  ) AND EXISTS (
-    SELECT 1
-    FROM information_schema.tables
-    WHERE table_schema = 'public'
-      AND table_name = 'commitments'
-  ) THEN
-    ALTER TABLE public.lesson_participants
-      ADD CONSTRAINT lesson_participants_commitment_id_fkey
-      FOREIGN KEY (commitment_id)
-      REFERENCES public.commitments(id);
-  END IF;
-EXCEPTION
-  WHEN duplicate_object THEN NULL;
-  WHEN others THEN NULL;
-END $$;
-
--- -----------------------------------------------------------------
 -- public.ledger_transactions (replaces consumption_entries)
 -- Double-entry-like ledger: balance = SUM(CREDIT) - SUM(DEBIT)
 -- -----------------------------------------------------------------
@@ -2352,21 +2164,15 @@ CREATE TABLE IF NOT EXISTS public.ledger_transactions (
   org_id uuid NOT NULL REFERENCES public.organizations(id),
   client_profile_id uuid NULL,
   student_id uuid NULL,
-  commitment_id uuid NULL,
-  transaction_type text NOT NULL,
-  usage_type text NOT NULL,
   amount integer NOT NULL,
-  source_ref uuid NULL,
   invoice_id text NULL,
   invoice_link text NULL,
   notes text NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  -- v2 ledger compatibility columns kept in base schema for greenfield stability
   ledger_account_id uuid NULL,
-  direction text NULL,
-  effective_at timestamptz NULL,
-  posted_at timestamptz NULL,
+  direction text NOT NULL,
+  effective_at timestamptz NOT NULL,
   source_type text NULL,
   source_id uuid NULL,
   lesson_instance_id uuid NULL,
@@ -2377,43 +2183,20 @@ CREATE TABLE IF NOT EXISTS public.ledger_transactions (
   rate_source text NULL,
   reverses_transaction_id uuid NULL,
   external_reference text NULL,
-  posted_at_migrated boolean NULL,
   metadata jsonb NULL,
   CONSTRAINT ledger_transactions_client_profile_id_fkey FOREIGN KEY (client_profile_id) REFERENCES public.client_profiles(id) ON DELETE CASCADE,
   CONSTRAINT ledger_transactions_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE,
-  CONSTRAINT ledger_transactions_commitment_id_fkey FOREIGN KEY (commitment_id) REFERENCES public.commitments(id) ON DELETE CASCADE,
-  CONSTRAINT ledger_transactions_transaction_type_check CHECK (transaction_type IN ('CREDIT', 'DEBIT')),
-  CONSTRAINT ledger_transactions_usage_type_check CHECK (
-    (transaction_type = 'CREDIT' AND usage_type IN ('manual_topup', 'commitment_creation', 'transfer_received', 'hmo_authorization_added'))
-    OR (transaction_type = 'DEBIT' AND usage_type IN ('standard', 'double', 'cross_service', 'manual_adjustment', 'transfer_debit', 'refund'))
-  ),
+  CONSTRAINT ledger_transactions_direction_check CHECK (direction IN ('CREDIT', 'DEBIT')),
   CONSTRAINT ledger_transactions_amount_non_negative_check CHECK (amount >= 0)
 );
 
 ALTER TABLE public.ledger_transactions
   ALTER COLUMN client_profile_id DROP NOT NULL;
 
-
-
-
-
-
-
-
-
-
--- Drop and recreate usage_type constraint to include transfer_debit and refund DEBIT types.
-
-CREATE INDEX IF NOT EXISTS ledger_transactions_commitment_id_idx
-  ON public.ledger_transactions (org_id, commitment_id);
 CREATE INDEX IF NOT EXISTS ledger_transactions_client_profile_id_idx
   ON public.ledger_transactions (org_id, client_profile_id);
 CREATE INDEX IF NOT EXISTS ledger_transactions_student_id_idx
   ON public.ledger_transactions (org_id, student_id);
-CREATE INDEX IF NOT EXISTS ledger_transactions_transaction_type_idx
-  ON public.ledger_transactions (org_id, transaction_type);
-CREATE INDEX IF NOT EXISTS ledger_transactions_usage_type_idx
-  ON public.ledger_transactions (org_id, usage_type);
 CREATE INDEX IF NOT EXISTS ledger_transactions_created_at_idx
   ON public.ledger_transactions (org_id, created_at);
 -- A payment, refund or manual adjustment is saved once per idempotency key the form sends
@@ -2433,87 +2216,25 @@ ALTER TABLE public.ledger_transactions
   ADD CONSTRAINT ledger_transactions_service_month_first_day_check
   CHECK (service_month IS NULL OR service_month = date_trunc('month', service_month)::date);
 
--- Trigger: validate that ledger transaction commitment belongs to the same student
-CREATE OR REPLACE FUNCTION public.validate_ledger_commitment_ownership()
+-- Every ledger row belongs to a client or to a fund.
+CREATE OR REPLACE FUNCTION public.ledger_transactions_require_owner()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
-DECLARE
-  v_commitment_student_id uuid;
-  v_commitment_client_profile_id uuid;
 BEGIN
   IF NEW.client_profile_id IS NULL AND NEW.hmo_provider_id IS NULL THEN
     RAISE EXCEPTION 'ledger_transactions requires client_profile_id or hmo_provider_id';
   END IF;
-
-  IF NEW.commitment_id IS NULL THEN
-    RETURN NEW;
-  END IF;
-
-  SELECT c.student_id, s.client_profile_id
-    INTO v_commitment_student_id, v_commitment_client_profile_id
-  FROM public.commitments c
-  LEFT JOIN public.students s ON s.id = c.student_id AND s.org_id = NEW.org_id
-  WHERE c.id = NEW.commitment_id
-    AND c.org_id = NEW.org_id;
-
-  IF v_commitment_student_id IS NULL THEN
-    RAISE EXCEPTION 'Invalid commitment_id for ledger transaction';
-  END IF;
-
-  IF NEW.student_id IS NULL OR v_commitment_student_id <> NEW.student_id THEN
-    RAISE EXCEPTION 'ledger_transactions.commitment_id must belong to the same student';
-  END IF;
-
-  IF v_commitment_client_profile_id IS NULL OR v_commitment_client_profile_id <> NEW.client_profile_id THEN
-    RAISE EXCEPTION 'ledger_transactions.commitment_id must belong to the same client profile';
-  END IF;
-
   RETURN NEW;
 END;
 $$;
 
-DROP TRIGGER IF EXISTS ledger_transactions_validate_commitment_ownership_trg ON public.ledger_transactions;
-CREATE TRIGGER ledger_transactions_validate_commitment_ownership_trg
-BEFORE INSERT OR UPDATE OF commitment_id, student_id
+DROP TRIGGER IF EXISTS ledger_transactions_require_owner_trg ON public.ledger_transactions;
+CREATE TRIGGER ledger_transactions_require_owner_trg
+BEFORE INSERT OR UPDATE OF client_profile_id, hmo_provider_id
 ON public.ledger_transactions
 FOR EACH ROW
-EXECUTE FUNCTION public.validate_ledger_commitment_ownership();
-
--- -----------------------------------------------------------------
--- Query-time balance computation helpers (ledger-based)
--- -----------------------------------------------------------------
-
--- Returns balance in agorot (integer). amount column is integer since agorot migration.
-CREATE OR REPLACE FUNCTION public.get_student_remaining_balance(p_org_id uuid, p_student_id uuid)
-RETURNS bigint
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  v_credits bigint := 0;
-  v_debits bigint := 0;
-BEGIN
-  IF p_student_id IS NULL THEN
-    RETURN 0;
-  END IF;
-
-  SELECT COALESCE(SUM(lt.amount), 0)
-    INTO v_credits
-  FROM public.ledger_transactions lt
-  WHERE lt.org_id = p_org_id
-    AND lt.student_id = p_student_id
-    AND lt.transaction_type = 'CREDIT';
-
-  SELECT COALESCE(SUM(lt.amount), 0)
-    INTO v_debits
-  FROM public.ledger_transactions lt
-  WHERE lt.org_id = p_org_id
-    AND lt.student_id = p_student_id
-    AND lt.transaction_type = 'DEBIT';
-
-  RETURN v_credits - v_debits;
-END;
-$$;
+EXECUTE FUNCTION public.ledger_transactions_require_owner();
 
 -- -----------------------------------------------------------------
 -- public.forms
@@ -3091,74 +2812,6 @@ BEGIN
   END IF;
 
   RETURN NEW;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.guard_lesson_instance_locked()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  target_instance_id uuid;
-BEGIN
-  target_instance_id := COALESCE(NEW.id, OLD.id);
-
-  IF target_instance_id IS NULL THEN
-    RETURN COALESCE(NEW, OLD);
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.instance_locks locked
-    WHERE locked.lesson_instance_id = target_instance_id
-      AND locked.org_id = COALESCE(NEW.org_id, OLD.org_id)
-  ) THEN
-    RAISE EXCEPTION 'lesson_instance_locked'
-      USING ERRCODE = 'P0001',
-            DETAIL = target_instance_id::text,
-            HINT = 'Use the correction workflow for locked lesson instances.';
-  END IF;
-
-  RETURN COALESCE(NEW, OLD);
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.guard_lesson_participant_locked()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  target_participant_id uuid;
-  target_instance_id uuid;
-BEGIN
-  target_participant_id := COALESCE(NEW.id, OLD.id);
-  target_instance_id := COALESCE(NEW.lesson_instance_id, OLD.lesson_instance_id);
-
-  IF target_participant_id IS NOT NULL AND EXISTS (
-    SELECT 1
-    FROM public.participant_locks locked
-    WHERE locked.lesson_participant_id = target_participant_id
-      AND locked.org_id = COALESCE(NEW.org_id, OLD.org_id)
-  ) THEN
-    RAISE EXCEPTION 'lesson_participant_locked'
-      USING ERRCODE = 'P0001',
-            DETAIL = target_participant_id::text,
-            HINT = 'Use the correction workflow for locked lesson participants.';
-  END IF;
-
-  IF target_instance_id IS NOT NULL AND EXISTS (
-    SELECT 1
-    FROM public.instance_locks locked
-    WHERE locked.lesson_instance_id = target_instance_id
-      AND locked.org_id = COALESCE(NEW.org_id, OLD.org_id)
-  ) THEN
-    RAISE EXCEPTION 'lesson_instance_locked'
-      USING ERRCODE = 'P0001',
-            DETAIL = target_instance_id::text,
-            HINT = 'Use the correction workflow for locked lesson participants.';
-  END IF;
-
-  RETURN COALESCE(NEW, OLD);
 END;
 $$;
 
@@ -3904,17 +3557,6 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_lesson_instances_guard_locked'
-      AND tgrelid = 'public.lesson_instances'::regclass
-  ) THEN
-    CREATE TRIGGER trg_lesson_instances_guard_locked
-      BEFORE UPDATE OR DELETE ON public.lesson_instances
-      FOR EACH ROW
-      EXECUTE FUNCTION public.guard_lesson_instance_locked();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
     WHERE tgname = 'trg_lesson_instances_set_updated_at_version'
       AND tgrelid = 'public.lesson_instances'::regclass
   ) THEN
@@ -3926,44 +3568,11 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_lesson_participants_guard_locked'
-      AND tgrelid = 'public.lesson_participants'::regclass
-  ) THEN
-    CREATE TRIGGER trg_lesson_participants_guard_locked
-      BEFORE UPDATE OR DELETE ON public.lesson_participants
-      FOR EACH ROW
-      EXECUTE FUNCTION public.guard_lesson_participant_locked();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
     WHERE tgname = 'trg_lesson_participants_set_updated_at_version'
       AND tgrelid = 'public.lesson_participants'::regclass
   ) THEN
     CREATE TRIGGER trg_lesson_participants_set_updated_at_version
       BEFORE UPDATE ON public.lesson_participants
-      FOR EACH ROW
-      EXECUTE FUNCTION public.set_entity_updated_at_and_version();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_calendar_instance_corrections_set_updated_at_version'
-      AND tgrelid = 'public.calendar_instance_corrections'::regclass
-  ) THEN
-    CREATE TRIGGER trg_calendar_instance_corrections_set_updated_at_version
-      BEFORE UPDATE ON public.calendar_instance_corrections
-      FOR EACH ROW
-      EXECUTE FUNCTION public.set_entity_updated_at_and_version();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_dashboard_tasks_set_updated_at_version'
-      AND tgrelid = 'public.dashboard_tasks'::regclass
-  ) THEN
-    CREATE TRIGGER trg_dashboard_tasks_set_updated_at_version
-      BEFORE UPDATE ON public.dashboard_tasks
       FOR EACH ROW
       EXECUTE FUNCTION public.set_entity_updated_at_and_version();
   END IF;
@@ -4168,7 +3777,7 @@ CREATE OR REPLACE TRIGGER trg_lesson_participants_history
   AFTER INSERT OR UPDATE OR DELETE ON public.lesson_participants
   FOR EACH ROW
   EXECUTE FUNCTION public.record_history(
-    'participant_status', 'lesson_instance_id', 'student_id', 'client_profile_id', 'commitment_id',
+    'participant_status', 'lesson_instance_id', 'student_id', 'client_profile_id',
     'charge_waived_at', 'charge_waiver_reason', 'reminder_sent', 'reminder_seen'
   );
 
@@ -4324,7 +3933,6 @@ CREATE INDEX IF NOT EXISTS hmo_authorizations_status_idx ON public.hmo_authoriza
 CREATE INDEX IF NOT EXISTS employee_leave_entries_status_idx ON public.employee_leave_entries (org_id, status);
 CREATE INDEX IF NOT EXISTS employee_leave_days_date_idx ON public.employee_leave_days (org_id, leave_date);
 CREATE INDEX IF NOT EXISTS finance_corrections_type_idx ON public.finance_corrections (org_id, correction_type);
-CREATE INDEX IF NOT EXISTS dashboard_tasks_resource_idx ON public.dashboard_tasks (org_id, resource_type, resource_id, status);
 
 -- =================================================================
 -- RLS Helper Functions (SECURITY DEFINER)
@@ -4717,42 +4325,6 @@ END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'instance_locks_created_by_fkey') THEN
-    ALTER TABLE public.instance_locks
-      ADD CONSTRAINT instance_locks_created_by_fkey
-      FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL NOT VALID;
-  END IF;
-EXCEPTION
-  WHEN undefined_table THEN NULL;
-  WHEN insufficient_privilege THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'participant_locks_created_by_fkey') THEN
-    ALTER TABLE public.participant_locks
-      ADD CONSTRAINT participant_locks_created_by_fkey
-      FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL NOT VALID;
-  END IF;
-EXCEPTION
-  WHEN undefined_table THEN NULL;
-  WHEN insufficient_privilege THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'dashboard_tasks_created_by_fkey') THEN
-    ALTER TABLE public.dashboard_tasks
-      ADD CONSTRAINT dashboard_tasks_created_by_fkey
-      FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL NOT VALID;
-  END IF;
-EXCEPTION
-  WHEN undefined_table THEN NULL;
-  WHEN insufficient_privilege THEN NULL;
-END $$;
-
-DO $$
-BEGIN
   ALTER TABLE public.forms ALTER COLUMN created_by DROP NOT NULL;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'forms_created_by_fkey') THEN
     ALTER TABLE public.forms
@@ -4793,10 +4365,6 @@ ALTER TABLE public.employee_leave_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.employee_leave_days ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.employee_leave_balance_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_corrections ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.instance_locks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.participant_locks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.calendar_instance_corrections ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.dashboard_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_service_capabilities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.lesson_templates ENABLE ROW LEVEL SECURITY;
@@ -4806,7 +4374,6 @@ ALTER TABLE public.lesson_instances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.lesson_participants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_breaks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_break_templates ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.commitments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ledger_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.forms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.shared_form_blocks ENABLE ROW LEVEL SECURITY;
@@ -4847,10 +4414,6 @@ BEGIN
     'employee_leave_days',
     'employee_leave_balance_events',
     'finance_corrections',
-    'instance_locks',
-    'participant_locks',
-    'calendar_instance_corrections',
-    'dashboard_tasks',
     'instructor_profiles',
     'instructor_service_capabilities',
     'lesson_templates',
@@ -4860,7 +4423,6 @@ BEGIN
     'lesson_participants',
     'instructor_breaks',
     'instructor_break_templates',
-    'commitments',
     'ledger_transactions',
     'forms',
     'shared_form_blocks',
@@ -4944,12 +4506,8 @@ GRANT ALL ON TABLE public.employee_leave_entries TO app_user;
 GRANT ALL ON TABLE public.employee_leave_days TO app_user;
 GRANT ALL ON TABLE public.employee_leave_balance_events TO app_user;
 GRANT ALL ON TABLE public.finance_corrections TO app_user;
-GRANT ALL ON TABLE public.instance_locks TO app_user;
-GRANT ALL ON TABLE public.participant_locks TO app_user;
-GRANT ALL ON TABLE public.calendar_instance_corrections TO app_user;
 GRANT ALL ON TABLE public.audit_log TO app_user;
 GRANT ALL ON TABLE public.impersonation_sessions TO app_user;
-GRANT ALL ON TABLE public.dashboard_tasks TO app_user;
 GRANT ALL ON TABLE public.instructor_profiles TO app_user;
 GRANT ALL ON TABLE public.instructor_service_capabilities TO app_user;
 GRANT ALL ON TABLE public.lesson_templates TO app_user;
@@ -4959,7 +4517,6 @@ GRANT ALL ON TABLE public.lesson_instances TO app_user;
 GRANT ALL ON TABLE public.lesson_participants TO app_user;
 GRANT ALL ON TABLE public.instructor_breaks TO app_user;
 GRANT ALL ON TABLE public.instructor_break_templates TO app_user;
-GRANT ALL ON TABLE public.commitments TO app_user;
 GRANT ALL ON TABLE public.ledger_transactions TO app_user;
 GRANT ALL ON TABLE public.forms TO app_user;
 GRANT ALL ON TABLE public.shared_form_blocks TO app_user;
@@ -5239,7 +4796,6 @@ DECLARE
     'lesson_template_participants',
     'lesson_instances',
     'lesson_participants',
-    'commitments',
     'ledger_transactions',
     'forms',
     'form_submissions',
@@ -5444,737 +5000,9 @@ $$;
 
 -- Execute privileges: the "Function execute privileges" section at the end of this script.
 
--- =================================================================
--- Atomic Finance RPCs (Fixes Issues #1, #2, #4 from code review)
--- All amounts are in agorot (integer). 1 shekel = 100 agorot.
--- =================================================================
-
 -- -----------------------------------------------------------------
--- create_commitment_transfer_atomic
--- Issue #1 fix: replaces the broken 3-step JS transfer that left an
--- orphaned DEBIT when the target CREDIT insert failed.
--- All three operations (new commitment + source DEBIT + target CREDIT)
--- execute inside a single Postgres transaction. Any failure rolls
--- back everything — no orphaned ledger entries possible.
---
--- Usage (JS):
---   const { data, error } = await client.rpc(
---     'create_commitment_transfer_atomic', { p_source_commitment_id, ... }
---   );
--- Returns: { target_commitment_id, source_debit_id, target_credit_id }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.create_commitment_transfer_atomic(
-  p_org_id                    uuid,
-  p_source_commitment_id      uuid,
-  p_transfer_amount           integer,   -- in agorot
-  p_transfer_ref              uuid,
-  p_target_student_id         uuid,
-  p_target_service_id         uuid,
-  p_target_commitment_type    text,
-  p_target_default_charge     integer,   -- in agorot, nullable via 0
-  p_target_expires_at         timestamptz,
-  p_target_notes              text,
-  p_actor_user_id             uuid
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_source_student_id         uuid;
-  v_source_client_profile_id  uuid;
-  v_target_client_profile_id  uuid;
-  v_target_commitment_id      uuid;
-  v_source_debit_id           uuid;
-  v_target_credit_id          uuid;
-BEGIN
-  -- Validate amount
-  IF p_transfer_amount IS NULL OR p_transfer_amount <= 0 THEN
-    RAISE EXCEPTION 'invalid_transfer_amount';
-  END IF;
-
-  -- Validate commitment type
-  IF p_target_commitment_type NOT IN ('package', 'subscription', 'manual_credit') THEN
-    RAISE EXCEPTION 'invalid_commitment_type';
-  END IF;
-
-  -- Resolve source student and client profile
-  SELECT c.student_id, s.client_profile_id
-    INTO v_source_student_id, v_source_client_profile_id
-  FROM public.commitments c
-  JOIN public.students s ON s.id = c.student_id
-  WHERE c.id = p_source_commitment_id
-    AND c.org_id = p_org_id;
-
-  IF v_source_student_id IS NULL THEN
-    RAISE EXCEPTION 'source_commitment_not_found';
-  END IF;
-
-  -- Resolve target client profile
-  SELECT client_profile_id
-    INTO v_target_client_profile_id
-  FROM public.students
-  WHERE id = p_target_student_id
-    AND org_id = p_org_id;
-
-  IF v_target_client_profile_id IS NULL THEN
-    RAISE EXCEPTION 'target_student_not_found';
-  END IF;
-
-  -- Step 1: Create target commitment
-  INSERT INTO public.commitments (
-    org_id,
-    student_id,
-    service_id,
-    commitment_type,
-    total_amount,
-    default_charge_amount,
-    transfer_ref,
-    notes,
-    is_active,
-    expires_at,
-    created_at,
-    updated_at
-  ) VALUES (
-    p_org_id,
-    p_target_student_id,
-    p_target_service_id,
-    p_target_commitment_type,
-    p_transfer_amount,
-    NULLIF(p_target_default_charge, 0),
-    p_transfer_ref,
-    p_target_notes,
-    true,
-    p_target_expires_at,
-    now(),
-    now()
-  )
-  RETURNING id INTO v_target_commitment_id;
-
-  -- Step 2: Insert source DEBIT (deducts from source commitment)
-  INSERT INTO public.ledger_transactions (
-    org_id,
-    client_profile_id,
-    student_id,
-    commitment_id,
-    transaction_type,
-    usage_type,
-    amount,
-    source_ref,
-    notes,
-    created_at,
-    updated_at,
-    metadata
-  ) VALUES (
-    p_org_id,
-    v_source_client_profile_id,
-    v_source_student_id,
-    p_source_commitment_id,
-    'DEBIT',
-    'transfer_debit',
-    p_transfer_amount,
-    p_transfer_ref,
-    'Balance transfer out',
-    now(),
-    now(),
-    jsonb_build_object('actor_user_id', p_actor_user_id)
-  )
-  RETURNING id INTO v_source_debit_id;
-
-  -- Step 3: Insert target CREDIT (funds the new commitment)
-  INSERT INTO public.ledger_transactions (
-    org_id,
-    client_profile_id,
-    student_id,
-    commitment_id,
-    transaction_type,
-    usage_type,
-    amount,
-    source_ref,
-    notes,
-    created_at,
-    updated_at,
-    metadata
-  ) VALUES (
-    p_org_id,
-    v_target_client_profile_id,
-    p_target_student_id,
-    v_target_commitment_id,
-    'CREDIT',
-    'transfer_received',
-    p_transfer_amount,
-    p_transfer_ref,
-    'Balance transfer in',
-    now(),
-    now(),
-    jsonb_build_object('actor_user_id', p_actor_user_id)
-  )
-  RETURNING id INTO v_target_credit_id;
-
-  RETURN jsonb_build_object(
-    'target_commitment_id', v_target_commitment_id,
-    'source_debit_id',      v_source_debit_id,
-    'target_credit_id',     v_target_credit_id
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- ensure_hmo_authorization_and_link_commitment
--- Issue #2 fix: replaces the two-step JS upsert that could leave a
--- ghost authorization if the commitment-update query failed.
--- Both the authorization upsert and the commitment FK update happen
--- inside a single Postgres transaction — they both commit or both
--- roll back together.
---
--- p_authorization_data fields (all required unless marked optional):
---   id, student_id, service_id, provider_id, provider_track_id,
---   authorized_lessons, status,
---   valid_from (optional), expires_at (optional),
---   customer_charge_amount_override (optional, agorot),
---   insurer_claim_amount_override (optional, agorot),
---   workflow_notes_override (optional),
---   authorization_reference (optional)
---
--- Returns: { authorization_id, commitment_id }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.ensure_hmo_authorization_and_link_commitment(
-  p_org_id              uuid,
-  p_authorization_data  jsonb,
-  p_commitment_id       uuid
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_authorization_id  uuid;
-  v_auth_id_input     uuid;
-BEGIN
-  v_auth_id_input := (p_authorization_data->>'id')::uuid;
-
-  IF v_auth_id_input IS NULL THEN
-    RAISE EXCEPTION 'authorization_id_required';
-  END IF;
-
-  IF p_commitment_id IS NULL THEN
-    RAISE EXCEPTION 'commitment_id_required';
-  END IF;
-
-  -- Upsert authorization (idempotent via id conflict)
-  INSERT INTO public.hmo_authorizations (
-    id,
-    org_id,
-    student_id,
-    service_id,
-    provider_id,
-    provider_track_id,
-    authorized_lessons,
-    status,
-    valid_from,
-    expires_at,
-    customer_charge_amount_override,
-    insurer_claim_amount_override,
-    workflow_notes_override,
-    authorization_reference,
-    created_at,
-    updated_at
-  ) VALUES (
-    v_auth_id_input,
-    p_org_id,
-    (p_authorization_data->>'student_id')::uuid,
-    (p_authorization_data->>'service_id')::uuid,
-    (p_authorization_data->>'provider_id')::uuid,
-    (p_authorization_data->>'provider_track_id')::uuid,
-    COALESCE((p_authorization_data->>'authorized_lessons')::int, 0),
-    COALESCE(p_authorization_data->>'status', 'active'),
-    (p_authorization_data->>'valid_from')::date,
-    (p_authorization_data->>'expires_at')::date,
-    (p_authorization_data->>'customer_charge_amount_override')::integer,
-    (p_authorization_data->>'insurer_claim_amount_override')::integer,
-    p_authorization_data->>'workflow_notes_override',
-    p_authorization_data->>'authorization_reference',
-    now(),
-    now()
-  )
-  ON CONFLICT (id) DO UPDATE SET
-    authorized_lessons              = EXCLUDED.authorized_lessons,
-    status                          = EXCLUDED.status,
-    valid_from                      = EXCLUDED.valid_from,
-    expires_at                      = EXCLUDED.expires_at,
-    customer_charge_amount_override = EXCLUDED.customer_charge_amount_override,
-    insurer_claim_amount_override   = EXCLUDED.insurer_claim_amount_override,
-    workflow_notes_override         = EXCLUDED.workflow_notes_override,
-    authorization_reference         = EXCLUDED.authorization_reference,
-    updated_at                      = now()
-  RETURNING id INTO v_authorization_id;
-
-  -- Link commitment to authorization atomically in the same transaction
-  UPDATE public.commitments
-  SET
-    hmo_authorization_id   = v_authorization_id,
-    hmo_provider_id        = (p_authorization_data->>'provider_id')::uuid,
-    hmo_provider_track_id  = (p_authorization_data->>'provider_track_id')::uuid,
-    updated_at             = now()
-  WHERE id = p_commitment_id
-    AND org_id = p_org_id;
-
-  IF NOT FOUND THEN
-    -- Commitment not found: roll back by raising (Postgres will undo the INSERT above)
-    RAISE EXCEPTION 'commitment_not_found';
-  END IF;
-
-  RETURN jsonb_build_object(
-    'authorization_id', v_authorization_id,
-    'commitment_id',    p_commitment_id
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- create_commitment_and_ledger_entry
--- Issue #7 fix: replaces the two-step JS flow that first inserts a
--- commitment then inserts a CREDIT ledger entry. If the second step
--- failed the commitment could exist without a ledger entry, breaking
--- financial integrity. This RPC performs both writes atomically.
---
--- Usage (JS):
---   const { data, error } = await client.rpc(
---     'create_commitment_and_ledger_entry', { p_student_id, ... }
---   );
--- Returns: { commitment_id, ledger_entry_id }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.create_commitment_and_ledger_entry(
-  p_org_id                  uuid,
-  p_student_id              uuid,
-  p_service_id              uuid,
-  p_commitment_type         text,
-  p_total_amount            integer,   -- agorot
-  p_default_charge_amount   integer,   -- agorot, nullable via NULL
-  p_transfer_ref            uuid,
-  p_notes                   text,
-  p_is_active               boolean,
-  p_expires_at              timestamptz,
-  p_metadata                jsonb,
-  p_hmo_provider_id         uuid,
-  p_hmo_provider_track_id   uuid,
-  p_hmo_authorization_id    uuid
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_commitment_id           uuid;
-  v_client_profile_id       uuid;
-  v_ledger_entry_id         uuid;
-  v_usage_type              text;
-  v_now                     timestamptz := now();
-BEGIN
-  -- Validate required fields
-  IF p_student_id IS NULL THEN
-    RAISE EXCEPTION 'missing_student_id';
-  END IF;
-  IF p_service_id IS NULL THEN
-    RAISE EXCEPTION 'missing_service_id';
-  END IF;
-  IF p_total_amount IS NULL OR p_total_amount < 0 THEN
-    RAISE EXCEPTION 'invalid_total_amount';
-  END IF;
-  IF p_commitment_type NOT IN ('package', 'subscription', 'hmo', 'manual_credit') THEN
-    RAISE EXCEPTION 'invalid_commitment_type';
-  END IF;
-
-  -- Resolve client_profile_id for ledger entry
-  SELECT client_profile_id
-    INTO v_client_profile_id
-  FROM public.students
-  WHERE id = p_student_id
-    AND org_id = p_org_id;
-
-  IF v_client_profile_id IS NULL THEN
-    RAISE EXCEPTION 'student_not_found_or_missing_client_profile';
-  END IF;
-
-  -- Step 1: Insert commitment
-  INSERT INTO public.commitments (
-    org_id,
-    student_id,
-    service_id,
-    commitment_type,
-    total_amount,
-    default_charge_amount,
-    transfer_ref,
-    notes,
-    is_active,
-    expires_at,
-    metadata,
-    hmo_provider_id,
-    hmo_provider_track_id,
-    hmo_authorization_id,
-    created_at,
-    updated_at
-  ) VALUES (
-    p_org_id,
-    p_student_id,
-    p_service_id,
-    p_commitment_type,
-    p_total_amount,
-    p_default_charge_amount,
-    p_transfer_ref,
-    p_notes,
-    COALESCE(p_is_active, true),
-    p_expires_at,
-    COALESCE(p_metadata, '{}'::jsonb),
-    p_hmo_provider_id,
-    p_hmo_provider_track_id,
-    p_hmo_authorization_id,
-    v_now,
-    v_now
-  )
-  RETURNING id INTO v_commitment_id;
-
-  -- Step 2: Insert initial CREDIT ledger entry (only when amount > 0)
-  IF p_total_amount > 0 THEN
-    v_usage_type := CASE
-      WHEN p_commitment_type = 'hmo' THEN 'hmo_authorization_added'
-      ELSE 'commitment_creation'
-    END;
-
-    INSERT INTO public.ledger_transactions (
-      org_id,
-      client_profile_id,
-      student_id,
-      commitment_id,
-      transaction_type,
-      usage_type,
-      amount,
-      source_ref,
-      notes,
-      created_at,
-      updated_at,
-      metadata
-    ) VALUES (
-      p_org_id,
-      v_client_profile_id,
-      p_student_id,
-      v_commitment_id,
-      'CREDIT',
-      v_usage_type,
-      p_total_amount,
-      NULL,
-      NULL,
-      v_now,
-      v_now,
-      jsonb_build_object('commitment_type', p_commitment_type)
-    )
-    RETURNING id INTO v_ledger_entry_id;
-  END IF;
-
-  RETURN jsonb_build_object(
-    'commitment_id',   v_commitment_id,
-    'ledger_entry_id', v_ledger_entry_id
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- update_commitment_and_record_delta
--- Atomically updates an existing commitment and, if the total_amount
--- changed, records a CREDIT or DEBIT delta in ledger_transactions.
--- This replaces the non-atomic JS two-step approach which could leave
--- a commitment updated without a matching ledger entry (or vice versa).
---
--- Returns: { commitment_id, delta, ledger_entry_id }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.update_commitment_and_record_delta(
-  p_org_id                  uuid,
-  p_commitment_id           uuid,
-  p_student_id              uuid,
-  p_service_id              uuid,
-  p_commitment_type         text,
-  p_total_amount            integer,   -- agorot
-  p_default_charge_amount   integer,   -- agorot, nullable via NULL
-  p_transfer_ref            uuid,
-  p_notes                   text,
-  p_is_active               boolean,
-  p_expires_at              timestamptz,
-  p_metadata                jsonb
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_old_total               integer;
-  v_client_profile_id       uuid;
-  v_delta                   integer;
-  v_ledger_entry_id         uuid;
-  v_now                     timestamptz := now();
-BEGIN
-  IF p_commitment_id IS NULL THEN
-    RAISE EXCEPTION 'missing_commitment_id';
-  END IF;
-  IF p_total_amount IS NULL OR p_total_amount < 0 THEN
-    RAISE EXCEPTION 'invalid_total_amount';
-  END IF;
-
-  -- Lock the row and read old total
-  SELECT total_amount
-    INTO v_old_total
-  FROM public.commitments
-  WHERE id = p_commitment_id
-    AND org_id = p_org_id
-  FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'commitment_not_found';
-  END IF;
-
-  -- Update the commitment
-  UPDATE public.commitments SET
-    student_id            = p_student_id,
-    service_id            = p_service_id,
-    commitment_type       = p_commitment_type,
-    total_amount          = p_total_amount,
-    default_charge_amount = p_default_charge_amount,
-    transfer_ref          = p_transfer_ref,
-    notes                 = p_notes,
-    is_active             = COALESCE(p_is_active, true),
-    expires_at            = p_expires_at,
-    metadata              = COALESCE(p_metadata, '{}'::jsonb),
-    updated_at            = v_now
-  WHERE id = p_commitment_id
-    AND org_id = p_org_id;
-
-  -- Record a ledger delta if total_amount changed
-  v_delta := p_total_amount - COALESCE(v_old_total, 0);
-
-  IF v_delta <> 0 THEN
-    -- Resolve client_profile_id for ledger entry
-    SELECT client_profile_id
-      INTO v_client_profile_id
-    FROM public.students
-    WHERE id = p_student_id
-      AND org_id = p_org_id;
-
-    IF v_client_profile_id IS NULL THEN
-      RAISE EXCEPTION 'student_not_found_or_missing_client_profile';
-    END IF;
-
-    INSERT INTO public.ledger_transactions (
-      org_id,
-      client_profile_id,
-      student_id,
-      commitment_id,
-      transaction_type,
-      usage_type,
-      amount,
-      source_ref,
-      notes,
-      created_at,
-      updated_at,
-      metadata
-    ) VALUES (
-      p_org_id,
-      v_client_profile_id,
-      p_student_id,
-      p_commitment_id,
-      CASE WHEN v_delta > 0 THEN 'CREDIT' ELSE 'DEBIT' END,
-      CASE WHEN v_delta > 0 THEN 'manual_topup' ELSE 'manual_adjustment' END,
-      ABS(v_delta),
-      NULL,
-      'Commitment total_amount updated',
-      v_now,
-      v_now,
-      jsonb_build_object('commitment_update', true, 'old_total', COALESCE(v_old_total, 0), 'new_total', p_total_amount)
-    )
-    RETURNING id INTO v_ledger_entry_id;
-  END IF;
-
-  RETURN jsonb_build_object(
-    'commitment_id',   p_commitment_id,
-    'delta',           COALESCE(v_delta, 0),
-    'ledger_entry_id', v_ledger_entry_id
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- batch_sync_lesson_ledger_entries
--- Issue #4 fix: replaces the per-participant JS loop in
--- syncLessonBillingArtifacts() which updated participants one-by-one
--- without a transaction wrapper. This RPC receives all billing
--- decisions for a lesson instance and applies them atomically —
--- all participants commit or none do.
---
--- p_entries is a JSONB array. Each element:
---   {
---     participant_id:    uuid (required),
---     client_profile_id: uuid (required),
---     student_id:        uuid (required),
---     commitment_id:     uuid | null,
---     should_charge:     boolean,
---     transaction_type:  "DEBIT" | null,
---     usage_type:        text | null,
---     amount:            integer (agorot) | null,
---     source_ref:        uuid | null,    -- lesson_participant id
---     pricing_breakdown: jsonb | null,
---     notes:             text | null
---   }
---
--- For each entry:
---   - If should_charge = true:  upsert a DEBIT ledger_transaction
---     (idempotent via ledger_transactions_source_usage_unique)
---   - If should_charge = false: delete any existing DEBIT for this source_ref
---   - Always: update lesson_participants.pricing_breakdown + price_charged
---
--- Returns: { updated: integer, charged: integer, cleared: integer }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.batch_sync_lesson_ledger_entries(
-  p_org_id              uuid,
-  p_lesson_instance_id  uuid,
-  p_actor_user_id       uuid,
-  p_entries             jsonb
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  entry             jsonb;
-  v_participant_id  uuid;
-  v_client_id       uuid;
-  v_student_id      uuid;
-  v_commitment_id   uuid;
-  v_should_charge   boolean;
-  v_tx_type         text;
-  v_usage_type      text;
-  v_amount          integer;
-  v_source_ref      uuid;
-  v_breakdown       jsonb;
-  v_notes           text;
-  v_updated         integer := 0;
-  v_charged         integer := 0;
-  v_cleared         integer := 0;
-BEGIN
-  IF p_lesson_instance_id IS NULL THEN
-    RAISE EXCEPTION 'lesson_instance_id_required';
-  END IF;
-
-  IF p_entries IS NULL OR jsonb_array_length(p_entries) = 0 THEN
-    RETURN jsonb_build_object('updated', 0, 'charged', 0, 'cleared', 0);
-  END IF;
-
-  FOR entry IN SELECT * FROM jsonb_array_elements(p_entries)
-  LOOP
-    v_participant_id := (entry->>'participant_id')::uuid;
-    v_client_id      := (entry->>'client_profile_id')::uuid;
-    v_student_id     := (entry->>'student_id')::uuid;
-    v_commitment_id  := (entry->>'commitment_id')::uuid;
-    v_should_charge  := COALESCE((entry->>'should_charge')::boolean, false);
-    v_tx_type        := entry->>'transaction_type';
-    v_usage_type     := entry->>'usage_type';
-    v_amount         := (entry->>'amount')::integer;
-    v_source_ref     := (entry->>'source_ref')::uuid;
-    v_breakdown      := entry->'pricing_breakdown';
-    v_notes          := entry->>'notes';
-
-    IF v_participant_id IS NULL THEN
-      RAISE EXCEPTION 'participant_id_required_in_entry';
-    END IF;
-
-    IF v_should_charge AND v_amount IS NOT NULL AND v_amount > 0 THEN
-      -- Upsert the DEBIT ledger entry (idempotent: unique on source_ref + usage_type)
-      INSERT INTO public.ledger_transactions (
-        org_id,
-        client_profile_id,
-        student_id,
-        commitment_id,
-        transaction_type,
-        usage_type,
-        amount,
-        source_ref,
-        notes,
-        created_at,
-        updated_at,
-        metadata
-      ) VALUES (
-        p_org_id,
-        v_client_id,
-        v_student_id,
-        v_commitment_id,
-        COALESCE(v_tx_type, 'DEBIT'),
-        COALESCE(v_usage_type, 'standard'),
-        v_amount,
-        v_source_ref,
-        v_notes,
-        now(),
-        now(),
-        jsonb_build_object('actor_user_id', p_actor_user_id, 'lesson_instance_id', p_lesson_instance_id)
-      )
-      ON CONFLICT (org_id, source_ref, usage_type) DO UPDATE SET
-        commitment_id     = EXCLUDED.commitment_id,
-        amount            = EXCLUDED.amount,
-        notes             = EXCLUDED.notes,
-        updated_at        = now();
-
-      v_charged := v_charged + 1;
-    ELSE
-      -- Remove any existing DEBIT for this participant (lesson no longer billable)
-      IF v_source_ref IS NOT NULL AND v_usage_type IS NOT NULL THEN
-        DELETE FROM public.ledger_transactions
-        WHERE source_ref = v_source_ref
-          AND org_id = p_org_id
-          AND usage_type = v_usage_type
-          AND transaction_type = 'DEBIT';
-      END IF;
-
-      v_cleared := v_cleared + 1;
-    END IF;
-
-    -- Always update participant pricing snapshot
-    UPDATE public.lesson_participants
-    SET
-      price_charged     = CASE WHEN v_should_charge THEN v_amount ELSE NULL END,
-      pricing_breakdown = v_breakdown,
-      updated_by        = p_actor_user_id
-    WHERE id = v_participant_id
-      AND org_id = p_org_id;
-
-    v_updated := v_updated + 1;
-  END LOOP;
-
-  RETURN jsonb_build_object(
-    'updated', v_updated,
-    'charged', v_charged,
-    'cleared', v_cleared
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- Append-only billing ledger cutover
--- Final finance cutover section is additive-only on rerun:
---   - preserves existing ledger / commitments / cached lesson billing data
---   - creates ledger_accounts + immutable ledger_transactions only if missing
---   - preserves legacy columns/tables for audit safety
---   - adds HMO invoice metadata tables if missing
+-- Ledger accounts: one per client, student or fund; ledger_transactions holds money events only
+-- (payments, refunds, voids, manual adjustments and payments received from a fund).
 -- -----------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS public.ledger_accounts (
@@ -7066,8 +5894,8 @@ GRANT SELECT ON public.client_status_today TO app_user, service_role;
 --   'inactive' from p_effective_date, until p_return_date when given (an "active" version is
 --     written on it): versions inside the range are replaced; the client's participants in lessons
 --     whose local date is in the range are removed when they are unmarked ('scheduled'), have no
---     form submission and no grace request; a lesson left with no participants is deleted. A marked
---     or documented participant stays and is returned in kept_documented_participant_ids. The
+--     form submission; a lesson left with no participants is deleted. A marked participant, or one
+--     with a form submission, stays and is returned in kept_documented_participant_ids. The
 --     templates are not changed: generation skips a client who is not active on the date.
 --   'active' from p_effective_date: the client returns to the already generated scheduled lessons
 --     of their templates from that date until their next suspension, if any.
@@ -7157,7 +5985,6 @@ BEGIN
     WITH in_range AS (
       SELECT lp.id, lp.lesson_instance_id, lp.participant_status,
         EXISTS (SELECT 1 FROM public.form_submissions fs WHERE fs.lesson_participant_id = lp.id)
-          OR EXISTS (SELECT 1 FROM public.participant_locks pl WHERE pl.lesson_participant_id = lp.id)
           AS documented
       FROM public.lesson_participants AS lp
       JOIN public.lesson_instances AS li
@@ -7411,12 +6238,6 @@ AS $function$
        AND st.org_id = p_org_id
       WHERE lt.org_id = p_org_id
         AND la.account_type IN ('student', 'client_profile')
-        AND lt.source_type <> 'lesson_charge'
-        AND NOT EXISTS (
-          SELECT 1 FROM public.ledger_transactions AS original
-          WHERE original.id = lt.reverses_transaction_id
-            AND original.source_type = 'lesson_charge'
-        )
         AND (p_client_profile_id IS NULL OR COALESCE(la.client_profile_id, st.client_profile_id) = p_client_profile_id)
     ), '[]'::jsonb),
     -- The names the wallet shows: the client asked for, or every client with a lesson in the period
@@ -8022,14 +6843,4 @@ REVOKE ALL ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb
 GRANT EXECUTE ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb) TO service_role;
 `;

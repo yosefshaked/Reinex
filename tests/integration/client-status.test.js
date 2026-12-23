@@ -261,13 +261,12 @@ describe('dated client status', () => {
   });
 
   it('keeps a documented lesson inside the suspension, and a marked (waived) absence is never removed', async () => {
-    const lockedParticipant = await participantOn(org, documented, '2027-02-08');
-    await insertRows('participant_locks', [{
-      org_id: org.orgId,
-      lesson_participant_id: lockedParticipant.id,
-      lock_source_type: 'manual_compliance_lock',
-      lock_source_id: crypto.randomUUID(),
-      lock_reason: 'client-status integration test',
+    // A lesson documented by a form submission (a session report) stays.
+    const documentedParticipant = await participantOn(org, documented, '2027-02-08');
+    const [form] = await insertRows('forms', [{ org_id: org.orgId, name: `סיכום ${RUN_ID}`, form_schema: { fields: [] }, form_usage: 'session_report' }]);
+    await insertRows('form_submissions', [{
+      org_id: org.orgId, form_id: form.id, client_profile_id: documented.clientProfileId,
+      lesson_participant_id: documentedParticipant.id, answers: { mood: 'טוב' }, otp_metadata: {},
     }]);
     // A waiver exists only on a marked absence (calendar-attendance removes it on a move back to
     // scheduled), and a suspension removes only unmarked lessons, so a waived lesson always stays.
@@ -279,7 +278,7 @@ describe('dated client status', () => {
 
     const result = await patchStatus(org, documented, { is_active: false, effective_date: SUSPEND_FROM, return_date: RETURN_ON });
     assert.equal(result.status, 200, `${JSON.stringify(result.body)} ${result.errors.join(' | ')}`);
-    assert.deepEqual(result.body.status_change.kept_documented_participant_ids, [lockedParticipant.id]);
+    assert.deepEqual(result.body.status_change.kept_documented_participant_ids, [documentedParticipant.id]);
     assert.equal(result.body.status_change.removed_participant_count, SUSPENDED_MONDAYS.length - 2);
 
     const dates = await lessonDatesOf(org, documented);

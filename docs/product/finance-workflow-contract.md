@@ -56,7 +56,7 @@ Source: `api/_shared/billing-calculation.js` (`resolveParticipantCharge`, `assig
 Source: `api/_shared/BillingLedgerService.js`
 
 - The ledger is append-only and holds money that moved: `manual_payment` and `manual_adjustment` (credit or debit) on a client, `hmo_invoice_payment` on a fund (with `metadata.service_month`), and `reversal` rows. A payment may carry an idempotency key; the same key saves one row.
-- Nothing writes a `lesson_charge` row. Rows written before stage 7 are not read and are removed by the S8 migration; they cannot be reversed through the generic reversal (`lesson_charge_reversal_must_use_calendar`).
+- Nothing writes a `lesson_charge` row; the rows written before stage 7 were deleted by migration 0020. Only a money event can be reversed.
 - A wallet is the client's money events against the client's live charges (`computeClientWallets`).
 
 ### 3) Attendance coupling rules (current behavior)
@@ -119,7 +119,7 @@ Source: `api/_shared/hmo-pipeline.js`, `api/billing` (`view=hmo_month`, `mark_hm
 Use these checks to verify this contract remains mapped to code before finance edits:
 
 1. Confirm the anchor functions still exist: `resolveParticipantCharge`, `assignHmoCoverage`, `computeLiveCharges`, `projectParticipantCharge`, `summarizeAuthorizationUsage`, `buildHmoMonth`, `buildParticipantStatusPreview`, `openAttendancePreview`.
-2. Confirm nothing writes `lesson_charge` rows: `git grep -n "'lesson_charge'" -- api` finds only readers and the reversal guard.
+2. Confirm nothing writes `lesson_charge` rows: `git grep -n "'lesson_charge'" -- api ':!*.test.js'` finds nothing.
 3. Run `npm run test:finance-calendar` and the tester scenarios `client-wallet`, `charge-waiver` and `hmo-claiming`.
 
 ## Rollback Note

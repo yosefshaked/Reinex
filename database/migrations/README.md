@@ -106,3 +106,13 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
 - `0019_hmo_authorization_start_date.sql` - an HMO authorization without a start date gets the local day
   it was created on, and `hmo_authorizations.valid_from` becomes NOT NULL: without one, every earlier
   lesson of the student in the service took its slots.
+- `0020_remove_legacy_billing.sql` - stage 7 S8, what the live billing engine replaced: the `lesson_charge`
+  ledger rows and their reversals are deleted (money events stay); `direction` and `effective_at` become
+  required and the old ledger columns (`commitment_id`, `transaction_type`, `usage_type`, `source_ref`,
+  `posted_at`, `posted_at_migrated`) are dropped; `commitments`, `instance_locks`, `participant_locks`,
+  `calendar_instance_corrections` and `dashboard_tasks` are dropped with the lock triggers; the lessons lose
+  `is_closed`/`closed_*` and `metadata.workflow_state`, the participants `price_charged`, `pricing_breakdown`,
+  `commitment_id` and `metadata.workflow.student_billing`/`hmo_claim`; the finance RPCs that wrote commitments
+  and lesson charges and `get_student_remaining_balance` are dropped (it fails if one is still there), and
+  `client_profiles.is_active` where 0008 left it. Run it before `setup-sql.js`, which adds the ledger owner
+  trigger and the history trigger of `lesson_participants` without `commitment_id`.

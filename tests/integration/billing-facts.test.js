@@ -201,7 +201,7 @@ describe('live charges from billing_charge_facts (local stack)', () => {
     assert.equal(all.get(seed.hmoDecember.id).coverage_status, 'post_coverage');
   });
 
-  it('the wallet: payments, a cancelled payment and an adjustment against the live charges of all time; old lesson charge rows are ignored', async () => {
+  it('the wallet: payments, a cancelled payment and an adjustment against the live charges of all time', async () => {
     const { orgId } = seed.org;
     const clientProfileId = seed.private.client_profile_id;
     const [account] = await insertRows('ledger_accounts', [{
@@ -209,21 +209,12 @@ describe('live charges from billing_charge_facts (local stack)', () => {
     }]);
     const money = (direction, amount, sourceType, extra = {}) => ({
       org_id: orgId, ledger_account_id: account.id, client_profile_id: clientProfileId, student_id: seed.private.id,
-      direction, amount, source_type: sourceType, effective_at: '2027-01-20T08:00:00Z',
-      transaction_type: direction, usage_type: direction === 'CREDIT' ? 'manual_topup' : 'manual_adjustment', ...extra,
+      direction, amount, source_type: sourceType, effective_at: '2027-01-20T08:00:00Z', ...extra,
     });
     const [paid] = await insertRows('ledger_transactions', [money('CREDIT', 50000, 'manual_payment')]);
     const [cancelled] = await insertRows('ledger_transactions', [money('CREDIT', 10000, 'manual_payment')]);
-    await insertRows('ledger_transactions', [money('DEBIT', 10000, 'reversal', { reverses_transaction_id: cancelled.id, usage_type: 'refund' })]);
+    await insertRows('ledger_transactions', [money('DEBIT', 10000, 'reversal', { reverses_transaction_id: cancelled.id })]);
     await insertRows('ledger_transactions', [money('DEBIT', 2000, 'manual_adjustment')]);
-    // The old ledger's lesson charge and its reversal: the live charges replace them.
-    const [oldCharge] = await insertRows('ledger_transactions', [money('DEBIT', 18000, 'lesson_charge', {
-      usage_type: 'standard', lesson_participant_id: seed.december.id,
-    })]);
-    await insertRows('ledger_transactions', [money('CREDIT', 18000, 'reversal', {
-      usage_type: 'manual_topup', reverses_transaction_id: oldCharge.id, lesson_participant_id: seed.december.id,
-    })]);
-
     const facts = await loadBillingFacts(admin, orgId, { clientProfileId });
     assert.deepEqual(facts.moneyEvents.map((row) => row.amount).sort((a, b) => a - b), [2000, 10000, 10000, 50000]);
     assert.ok(facts.moneyEvents.some((row) => row.id === paid.id));
@@ -242,7 +233,6 @@ describe('live charges from billing_charge_facts (local stack)', () => {
     assert.equal(screen.client.id, clientProfileId);
     const cancelledLine = screen.lines.find((line) => line.id === cancelled.id);
     assert.equal(cancelledLine.cancelled_on, '2027-01-20');
-    assert.ok(!screen.lines.some((line) => line.id === oldCharge.id), 'the old lesson charge is not a line');
     assert.ok(screen.lines.some((line) => line.kind === 'lesson' && line.service_name), 'a lesson line names its service');
 
     const overview = await fetchClientsOverview(admin, { orgId, month: '2027-01', now: NOW });

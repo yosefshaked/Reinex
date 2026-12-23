@@ -13,53 +13,7 @@ const ACCOUNT_COLUMN_BY_TYPE = {
 };
 const MANUAL_CREDIT_SOURCE_TYPES = new Set(['manual_payment', 'hmo_invoice_payment', 'opening_balance', 'migration']);
 const MANUAL_DEBIT_SOURCE_TYPES = new Set(['manual_adjustment', 'opening_balance', 'migration']);
-const REVERSIBLE_SOURCE_TYPES = new Set(['lesson_charge', 'manual_payment', 'manual_adjustment', 'hmo_invoice_payment', 'opening_balance', 'migration']);
-const MANUAL_CREDIT_USAGE_TYPE_BY_SOURCE = {
-  manual_payment: 'manual_topup',
-  hmo_invoice_payment: 'transfer_received',
-  opening_balance: 'manual_topup',
-  migration: 'manual_topup',
-};
-const MANUAL_DEBIT_USAGE_TYPE_BY_SOURCE = {
-  manual_adjustment: 'manual_adjustment',
-  opening_balance: 'manual_adjustment',
-  migration: 'manual_adjustment',
-};
-
-function resolveLegacyUsageType(direction, sourceType) {
-  const normalizedDirection = normalizeDirection(direction);
-  const normalizedSourceType = normalizeString(sourceType).toLowerCase();
-
-  if (normalizedSourceType === 'lesson_charge') {
-    return 'standard';
-  }
-  if (normalizedSourceType === 'reversal') {
-    return normalizedDirection === 'CREDIT' ? 'manual_topup' : 'refund';
-  }
-  if (normalizedDirection === 'CREDIT') {
-    return MANUAL_CREDIT_USAGE_TYPE_BY_SOURCE[normalizedSourceType] || 'manual_topup';
-  }
-  return MANUAL_DEBIT_USAGE_TYPE_BY_SOURCE[normalizedSourceType] || 'manual_adjustment';
-}
-
-function buildLegacyLedgerCompatFields({
-  orgId,
-  direction,
-  sourceType,
-}) {
-  const normalizedOrgId = normalizeString(orgId);
-  const normalizedDirection = normalizeDirection(direction);
-  if (!normalizedOrgId || !normalizedDirection) {
-    throw new Error('invalid_legacy_ledger_compat_fields');
-  }
-
-  return {
-    org_id: normalizedOrgId,
-    transaction_type: normalizedDirection,
-    usage_type: resolveLegacyUsageType(normalizedDirection, sourceType),
-  };
-}
-
+const REVERSIBLE_SOURCE_TYPES = new Set(['manual_payment', 'manual_adjustment', 'hmo_invoice_payment', 'opening_balance', 'migration']);
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -80,10 +34,9 @@ function resolveReversalDirectionOrThrow(originalRow) {
     throw new Error('invalid_reversal_target_missing_original_id');
   }
 
-  const originalDirection = normalizeDirection(originalRow?.direction)
-    || normalizeDirection(originalRow?.transaction_type);
+  const originalDirection = normalizeDirection(originalRow?.direction);
   if (!originalDirection) {
-    throw new Error('invalid_reversal_target_missing_transaction_type');
+    throw new Error('invalid_reversal_target_missing_direction');
   }
 
   return originalDirection === 'DEBIT' ? 'CREDIT' : 'DEBIT';
@@ -271,14 +224,10 @@ async function appendLedgerTransaction(tenantClient, payload) {
       org_id,
       client_profile_id,
       student_id,
-      commitment_id,
-      transaction_type,
-      usage_type,
       ledger_account_id,
       direction,
       amount,
       effective_at,
-      posted_at,
       source_type,
       source_id,
       lesson_instance_id,
@@ -302,16 +251,12 @@ async function appendLedgerTransaction(tenantClient, payload) {
   return data;
 }
 
-function resolveUsageTypeForManualEntry(direction, sourceType) {
-  const normalizedDirection = normalizeDirection(direction);
+/** Whether a hand-entered row of this direction may have this source type. */
+function isManualSourceType(direction, sourceType) {
   const normalizedSourceType = normalizeString(sourceType).toLowerCase();
-  if (normalizedDirection === 'CREDIT') {
-    return MANUAL_CREDIT_USAGE_TYPE_BY_SOURCE[normalizedSourceType] || '';
-  }
-  if (normalizedDirection === 'DEBIT') {
-    return MANUAL_DEBIT_USAGE_TYPE_BY_SOURCE[normalizedSourceType] || '';
-  }
-  return '';
+  if (direction === 'CREDIT') return MANUAL_CREDIT_SOURCE_TYPES.has(normalizedSourceType);
+  if (direction === 'DEBIT') return MANUAL_DEBIT_SOURCE_TYPES.has(normalizedSourceType);
+  return false;
 }
 
 // A payment, refund or manual adjustment is saved once per idempotency key: the form sends one key
@@ -361,8 +306,7 @@ function buildManualTransactionPayload({
   serviceMonth = null,
 }) {
   const normalizedDirection = normalizeDirection(direction);
-  const usageType = resolveUsageTypeForManualEntry(normalizedDirection, sourceType);
-  if (!orgId || !target?.accountType || !usageType) {
+  if (!orgId || !target?.accountType || !isManualSourceType(normalizedDirection, sourceType)) {
     throw new Error('invalid_manual_ledger_payload');
   }
 
@@ -375,18 +319,13 @@ function buildManualTransactionPayload({
     org_id: orgId,
     client_profile_id: target.clientProfileId,
     student_id: target.studentId,
-    commitment_id: null,
-    transaction_type: normalizedDirection,
-    usage_type: usageType,
     amount: coerceAgorot(amount),
-    source_ref: sourceId,
     invoice_id: null,
     invoice_link: null,
     notes: normalizedNotes,
     ledger_account_id: target.id,
     direction: normalizedDirection,
     effective_at: timestamp,
-    posted_at: timestamp,
     source_type: normalizedSourceType,
     source_id: sourceId,
     lesson_instance_id: null,
@@ -399,7 +338,6 @@ function buildManualTransactionPayload({
       : (normalizedSourceType === 'migration' ? 'migration' : 'manual'),
     reverses_transaction_id: null,
     external_reference: normalizedExternalReference,
-    posted_at_migrated: false,
     // The month of lessons a payment from a fund pays for (the first day of that month).
     service_month: serviceMonth || null,
     metadata: {
@@ -532,9 +470,6 @@ export default class BillingLedgerService {
     if (!original?.id || !REVERSIBLE_SOURCE_TYPES.has(normalizeString(original.source_type))) {
       throw new Error('transaction_not_reversible');
     }
-    if (normalizeString(original.source_type) === 'lesson_charge') {
-      throw new Error('lesson_charge_reversal_must_use_calendar');
-    }
 
     const { data: existingReversal, error: reversalLookupError } = await withOrgScope(this.tenantClient, 'ledger_transactions', this.orgId)
       .select('id')
@@ -553,11 +488,6 @@ export default class BillingLedgerService {
 
     const reversalDirection = resolveReversalDirectionOrThrow(original);
     const reversal = await appendLedgerTransaction(this.tenantClient, {
-      ...buildLegacyLedgerCompatFields({
-        orgId: this.orgId,
-        direction: reversalDirection,
-        sourceType: normalizeString(sourceType) || 'reversal',
-      }),
       org_id: this.orgId,
       ledger_account_id: original.ledger_account_id,
       direction: reversalDirection,

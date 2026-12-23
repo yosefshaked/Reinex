@@ -34,10 +34,10 @@ describe('history_log: the tracked tables and fields', () => {
     const trigger = trackedFields('trg_lesson_instances_history');
     assert.equal(trigger.table, 'lesson_instances');
     assert.equal(trigger.events, 'INSERT OR UPDATE OR DELETE');
-    // Columns that do not change the lesson itself: bookkeeping, and the closure removed in S8.
+    // Columns that do not change the lesson itself: bookkeeping.
     const untracked = new Set([
-      'id', 'org_id', 'applied_override_id', 'documentation_status', 'is_closed', 'closed_reason', 'closed_by',
-      'closed_at', 'version', 'created_by', 'updated_by', 'created_at', 'updated_at',
+      'id', 'org_id', 'applied_override_id', 'documentation_status', 'version', 'created_by', 'updated_by',
+      'created_at', 'updated_at',
     ]);
     const unclassified = [...tableColumns('lesson_instances')]
       .filter((column) => !untracked.has(column) && !trigger.fields.includes(column));
@@ -49,9 +49,9 @@ describe('history_log: the tracked tables and fields', () => {
     assert.equal(trigger.table, 'lesson_participants');
     assert.equal(trigger.events, 'INSERT OR UPDATE OR DELETE');
     // Columns that do not change the participation: bookkeeping, documentation (the session report
-    // has its own record), the lock removed in S8, and legacy price columns nothing reads.
+    // has its own record) and locked_at.
     const untracked = new Set([
-      'id', 'org_id', 'price_charged', 'pricing_breakdown', 'documentation_ref', 'attendance_confirmed_at',
+      'id', 'org_id', 'documentation_ref', 'attendance_confirmed_at',
       'attendance_confirmed_by', 'documented_at', 'documented_by', 'locked_at', 'version', 'updated_by',
       'metadata', 'charge_waived_by',
     ]);

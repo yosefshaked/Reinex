@@ -203,21 +203,9 @@ before(async () => {
     created_source: 'migration',
   });
 
-  // --- Commitments ---
-  state.commitmentA = await insertOrThrow(admin, 'commitments', {
-    org_id: state.orgA.id,
-    student_id: state.studentA.id,
-    service_id: state.serviceA.id,
-    commitment_type: 'package',
-    total_amount: 50000,
-  });
-  state.commitmentB = await insertOrThrow(admin, 'commitments', {
-    org_id: state.orgB.id,
-    student_id: state.studentB.id,
-    service_id: state.serviceB.id,
-    commitment_type: 'package',
-    total_amount: 60000,
-  });
+  // --- HMO providers (a tenant table the browser reads under RLS) ---
+  state.providerA = await insertOrThrow(admin, 'hmo_providers', { org_id: state.orgA.id, name: 'קופה א' });
+  state.providerB = await insertOrThrow(admin, 'hmo_providers', { org_id: state.orgB.id, name: 'קופה ב' });
 
   // --- Sign in and build authenticated clients ---
   state.clientA = anonClientWithOrg(state.orgA.id);
@@ -241,7 +229,7 @@ after(async () => {
 
   // Teardown order respects foreign-key dependencies
   const tables = [
-    'commitments',
+    'hmo_providers',
     'lesson_instances',
     'students',
     'client_profiles',
@@ -292,8 +280,8 @@ describe('RLS row isolation', () => {
     assert.ok(data.every((r) => r.org_id === state.orgA.id));
   });
 
-  it('User A sees only Org A commitments', async () => {
-    const { data, error } = await state.clientA.from('commitments').select('id, org_id');
+  it('User A sees only Org A HMO providers', async () => {
+    const { data, error } = await state.clientA.from('hmo_providers').select('id, org_id');
     assert.ifError(error);
     assert.ok(data.length >= 1);
     assert.ok(data.every((r) => r.org_id === state.orgA.id));
@@ -333,13 +321,10 @@ describe('RLS cross-org INSERT rejection', () => {
     assert.equal(data, null);
   });
 
-  it('User A cannot insert a commitment with Org B org_id', async () => {
-    const { data, error } = await state.clientA.from('commitments').insert({
+  it('User A cannot insert an HMO provider with Org B org_id', async () => {
+    const { data, error } = await state.clientA.from('hmo_providers').insert({
       org_id: state.orgB.id,
-      student_id: state.studentB.id,
-      service_id: state.serviceB.id,
-      commitment_type: 'package',
-      total_amount: 999,
+      name: 'Evil',
     });
     assert.equal(error?.code, RLS_REFUSED, `Expected RLS to reject cross-org INSERT, got: ${error?.code} ${error?.message}`);
     assert.equal(data, null);

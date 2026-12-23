@@ -59,30 +59,8 @@ export const PLATFORM_TABLES = new Map([
  */
 export const PURGE_MANIFEST = [
 
-  // ─── Phase 1: Lock records ────────────────────────────────────────────────
-  // Must be removed before locked rows (lesson_instances, lesson_participants)
-  // can be deleted in phases 3–4.
-  {
-    phase: 1, step: '1.1',
-    table: 'instance_locks',         pgName: 'instance_locks',
-    schemaQuoted: 'public.instance_locks',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
-  {
-    phase: 1, step: '1.2',
-    table: 'participant_locks',      pgName: 'participant_locks',
-    schemaQuoted: 'public.participant_locks',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
-  {
-    phase: 1, step: '1.3',
-    table: 'calendar_instance_corrections', pgName: 'calendar_instance_corrections',
-    schemaQuoted: 'public.calendar_instance_corrections',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
-
   // ─── Phase 2: Financial leaf records ──────────────────────────────────────
-  // Deleted before employee/instance/commitment parents in phases 4–6.
+  // Deleted before the employee and lesson parents in phases 4–6.
   {
     phase: 2, step: '2.1',
     table: 'ledger_transactions',    pgName: 'ledger_transactions',
@@ -188,19 +166,12 @@ export const PURGE_MANIFEST = [
   },
 
   // ─── Phase 6: HMO records ─────────────────────────────────────────────────
-  // CRITICAL ORDER: hmo_providers has ON DELETE RESTRICT FKs from both
-  // hmo_authorizations (via provider_id) and commitments (via hmo_provider_id).
-  // Both must be deleted BEFORE the provider hierarchy in phase 11.
+  // CRITICAL ORDER: hmo_providers has an ON DELETE RESTRICT FK from hmo_authorizations (via
+  // provider_id): they must be deleted BEFORE the provider hierarchy in phase 11.
   {
     phase: 6, step: '6.1',
     table: 'hmo_authorizations',     pgName: 'hmo_authorizations',
     schemaQuoted: 'public.hmo_authorizations',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
-  {
-    phase: 6, step: '6.2',
-    table: 'commitments',            pgName: 'commitments',
-    schemaQuoted: 'public.commitments',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
 
@@ -252,13 +223,7 @@ export const PURGE_MANIFEST = [
     strategy: 'storage_then_delete', orgIdColumn: 'org_id',
   },
 
-  // ─── Phase 9: Settings, dashboard tasks, ledger accounts ──────────────────
-  {
-    phase: 9, step: '9.1',
-    table: 'dashboard_tasks',        pgName: 'dashboard_tasks',
-    schemaQuoted: 'public.dashboard_tasks',
-    strategy: 'hard_delete', orgIdColumn: 'org_id',
-  },
+  // ─── Phase 9: Settings, ledger accounts ───────────────────────────────────
   {
     phase: 9, step: '9.2',
     table: 'Settings',               pgName: 'Settings',
@@ -337,8 +302,8 @@ export const PURGE_MANIFEST = [
   },
 
   // ─── Phase 11: HMO provider hierarchy ─────────────────────────────────────
-  // CRITICAL: hmo_providers has RESTRICT FKs from tracks and commitments.
-  // Commitments deleted in phase 6; tracks deleted here before providers.
+  // CRITICAL: hmo_providers has RESTRICT FKs from tracks and authorizations.
+  // Authorizations deleted in phase 6; tracks deleted here before providers.
   {
     phase: 11, step: '11.1',
     table: 'hmo_provider_tracks',    pgName: 'hmo_provider_tracks',
