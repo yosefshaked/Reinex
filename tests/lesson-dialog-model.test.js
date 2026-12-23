@@ -292,45 +292,20 @@ describe('lessonDialogModel: buildSchedulingOverrideMetadata', () => {
 // getDisplayInstance / getDisplayParticipants
 // ---------------------------------------------------------------------------
 describe('lessonDialogModel: getDisplayInstance / getDisplayParticipants', () => {
-  it('merges latest_correction.effective_state.instance over the instance', () => {
-    const instance = {
-      id: 'inst-1',
-      status: 'scheduled',
-      duration_minutes: 45,
-      datetime_start: '2026-09-14T07:00:00.000Z',
-      latest_correction: {
-        id: 'corr-1',
-        effective_state: {
-          instance: { status: 'completed', duration_minutes: 60 },
-        },
-      },
-    };
+  it('keeps the instance fields and does not mutate the input', () => {
+    const instance = { id: 'inst-1', status: 'cancelled_clinic', duration_minutes: 45 };
     const display = getDisplayInstance(instance);
     assert.equal(display.id, 'inst-1');
-    assert.equal(display.status, 'completed');
-    assert.equal(display.duration_minutes, 60);
-    assert.equal(display.datetime_start, '2026-09-14T07:00:00.000Z');
-    assert.equal(display.latest_correction, instance.latest_correction);
-    assert.equal(instance.status, 'scheduled', 'input is not mutated');
+    assert.equal(display.status, 'cancelled');
+    assert.equal(display.duration_minutes, 45);
+    assert.equal(instance.status, 'cancelled_clinic', 'input is not mutated');
   });
 
-  it('normalizes cancelled_* and no_show (base or corrected) to "cancelled"', () => {
+  it('normalizes cancelled_* and no_show to "cancelled"', () => {
     assert.equal(getDisplayInstance({ status: 'cancelled_student' }).status, 'cancelled');
     assert.equal(getDisplayInstance({ status: 'cancelled_clinic' }).status, 'cancelled');
     assert.equal(getDisplayInstance({ status: 'no_show' }).status, 'cancelled');
     assert.equal(getDisplayInstance({ status: ' Completed ' }).status, 'completed');
-    assert.equal(
-      getDisplayInstance({
-        status: 'scheduled',
-        latest_correction: { effective_state: { instance: { status: 'cancelled_clinic' } } },
-      }).status,
-      'cancelled',
-    );
-  });
-
-  it('ignores a correction without an effective instance', () => {
-    const display = getDisplayInstance({ status: 'scheduled', latest_correction: { effective_state: { participants: [] } } });
-    assert.equal(display.status, 'scheduled');
   });
 
   it('passes through nullish input and keeps a nullish status as-is', () => {
@@ -340,41 +315,11 @@ describe('lessonDialogModel: getDisplayInstance / getDisplayParticipants', () =>
     assert.equal(getDisplayInstance({ id: 'x' }).status, undefined);
   });
 
-  it('merges effective participants by id and leaves others untouched', () => {
-    const instance = {
-      participants: [
-        { id: 'p1', participant_status: 'scheduled', student: { full_name: 'דנה כהן' } },
-        { id: 'p2', participant_status: 'scheduled' },
-      ],
-      latest_correction: {
-        effective_state: {
-          participants: [{ id: 'p1', participant_status: 'attended' }],
-        },
-      },
-    };
-    const participants = getDisplayParticipants(instance);
-    assert.deepEqual(participants, [
-      { id: 'p1', participant_status: 'attended', student: { full_name: 'דנה כהן' } },
-      { id: 'p2', participant_status: 'scheduled' },
-    ]);
-  });
-
-  it('does not normalize participant statuses (no_show stays no_show)', () => {
+  it('returns the participants as they are (no_show stays no_show)', () => {
     const participants = getDisplayParticipants({
-      participants: [{ id: 'p1', participant_status: 'scheduled' }],
-      latest_correction: { effective_state: { participants: [{ id: 'p1', participant_status: 'no_show' }] } },
+      participants: [{ id: 'p1', participant_status: 'no_show' }, { id: 'p2', participant_status: 'scheduled' }],
     });
-    assert.equal(participants[0].participant_status, 'no_show');
-  });
-
-  it('ignores effective participants that are not in the base participant list', () => {
-    // CHARACTERIZATION NOTE: a participant that exists only in the correction's effective
-    // state is not shown; the base participant list is authoritative for membership.
-    const participants = getDisplayParticipants({
-      participants: [{ id: 'p1', participant_status: 'scheduled' }],
-      latest_correction: { effective_state: { participants: [{ id: 'p9', participant_status: 'attended' }] } },
-    });
-    assert.deepEqual(participants, [{ id: 'p1', participant_status: 'scheduled' }]);
+    assert.deepEqual(participants, [{ id: 'p1', participant_status: 'no_show' }, { id: 'p2', participant_status: 'scheduled' }]);
   });
 
   it('returns [] when there are no participants', () => {
@@ -754,14 +699,6 @@ describe('lessonDialogModel: buildConflictLines', () => {
     const baseNoStudent = { ...baseInstance, participants: [{ id: 'p1', participant_status: 'scheduled' }] };
     const latestNoStudentEither = { ...baseInstance, participants: [{ id: 'p1', participant_status: 'attended' }] };
     assert.deepEqual(buildConflictLines(baseNoStudent, latestNoStudentEither, 'p1'), ['הלקוח/ה מסומן כרגע כ-"נכח".']);
-  });
-
-  it('uses the correction effective state when comparing participants', () => {
-    const latest = {
-      ...structuredClone(baseInstance),
-      latest_correction: { effective_state: { participants: [{ id: 'p1', participant_status: 'cancelled_student' }] } },
-    };
-    assert.deepEqual(buildConflictLines(baseInstance, latest, 'p1'), ['דנה כהן מסומן כרגע כ-"בוטל ע"י תלמיד".']);
   });
 
   it('ignores participant changes when no participantId is given', () => {

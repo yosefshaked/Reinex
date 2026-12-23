@@ -3,7 +3,7 @@
  * Lesson history mapping (pure: no DB access).
  *
  * Turns history_log rows of a lesson (the lesson's own rows, and the participant rows whose
- * related_ids name it) and calendar_instance_corrections rows into the typed event list returned by
+ * related_ids name it) into the typed event list returned by
  * `GET /api/lesson-instances/{id}?view=history` for the lesson dialog history tab.
  *
  * history_log is written by triggers, one row per changed row, so there are no duplicates to merge.
@@ -51,8 +51,6 @@ const LESSON_FIELD_LABELS = Object.freeze({
 
 const LESSON_EDIT_FIELDS = ['datetime_start', 'duration_minutes', 'instructor_employee_id', 'service_id'];
 
-const CORRECTION_APPLIED_TEXT = 'בוצע תיקון לשיעור';
-const CORRECTION_BLOCKED_TEXT = 'תיקון לשיעור נחסם בגלל תביעה ששולמה';
 
 const NOTE_LESSON_CANCELLED = 'בעקבות ביטול השיעור';
 const NOTE_LESSON_COMPLETED = 'בעקבות סימון השיעור כהושלם';
@@ -234,7 +232,7 @@ function createActorResolver(actorNamesByUserId) {
   };
 }
 
-function buildContext({ instance, participants, historyRows, corrections, actorNamesByUserId, instructorNamesById, serviceNamesById, clientNamesById, lessonsByRequest }) {
+function buildContext({ instance, participants, historyRows, actorNamesByUserId, instructorNamesById, serviceNamesById, clientNamesById, lessonsByRequest }) {
   const lesson = plainObject(instance);
   const participantRows = asArray(participants).length > 0 ? asArray(participants) : asArray(lesson.participants);
 
@@ -286,7 +284,6 @@ function buildContext({ instance, participants, historyRows, corrections, actorN
     lessonStatusByRequest,
     createRequestId,
     lessonsByRequest: lessonsByRequest instanceof Map ? lessonsByRequest : new Map(Object.entries(plainObject(lessonsByRequest))),
-    correctionIds: new Set(asArray(corrections).map((row) => text(row?.id)).filter(Boolean)),
     actors: createActorResolver(actorNamesByUserId),
   };
 }
@@ -421,64 +418,6 @@ function mapHistoryRow(row, ctx) {
   return null;
 }
 
-function buildCorrectionEvents(corrections, ctx) {
-  const rows = asArray(corrections)
-    .filter((row) => text(row?.id) && Number.isFinite(Date.parse(row?.created_at)))
-    .filter((row) => text(row.status).toLowerCase() !== 'previewed')
-    .sort((left, right) => Date.parse(left.created_at) - Date.parse(right.created_at));
-
-  // Corrections never mutate the base lesson rows; each applied correction layers on the previous one.
-  let currentInstance = { ...ctx.instance };
-  const currentStatuses = new Map(ctx.participantStatuses);
-  const events = [];
-
-  for (const row of rows) {
-    const blocked = text(row.status).toLowerCase() === 'blocked';
-    const instancePatch = plainObject(row.instance_patch);
-    const nextInstance = { ...currentInstance, ...instancePatch };
-    const changes = diffLessonFields(currentInstance, nextInstance, [...LESSON_EDIT_FIELDS, 'status'], ctx)
-      .filter((change) => hasOwn(instancePatch, change.field));
-
-    const patchedParticipantIds = [];
-    for (const patch of asArray(row.participant_patches)) {
-      const participantId = text(patch?.participant_id || patch?.participantId || patch?.id);
-      if (!participantId || !hasOwn(plainObject(patch), 'participant_status')) continue;
-      const nextStatus = normalizeParticipantStatus(patch.participant_status);
-      const previousStatus = currentStatuses.get(participantId) || '';
-      if (!PARTICIPANT_STATUS_LABELS[nextStatus] || nextStatus === previousStatus) continue;
-      patchedParticipantIds.push(participantId);
-      changes.push({
-        label: `סטטוס ${ctx.participantName(participantId)}`,
-        before: PARTICIPANT_STATUS_LABELS[previousStatus] || EMPTY_VALUE,
-        after: PARTICIPANT_STATUS_LABELS[nextStatus],
-      });
-      if (!blocked) currentStatuses.set(participantId, nextStatus);
-    }
-
-    const singleParticipantId = patchedParticipantIds.length === 1 && changes.length === 1
-      ? patchedParticipantIds[0]
-      : null;
-    const time = Date.parse(row.created_at);
-    events.push({
-      id: `correction:${text(row.id)}`,
-      time,
-      occurred_at: new Date(time).toISOString(),
-      origin: 'correction',
-      actor: ctx.actors.forUserId(row.created_by),
-      participant_id: singleParticipantId,
-      participant_name: singleParticipantId ? ctx.participantNames.get(singleParticipantId) || null : null,
-      type: 'correction',
-      text: blocked ? CORRECTION_BLOCKED_TEXT : CORRECTION_APPLIED_TEXT,
-      note: text(row.reason_text) || null,
-      changes,
-    });
-
-    if (!blocked) currentInstance = nextInstance;
-  }
-
-  return events;
-}
-
 function buildSyntheticCreateEvent(ctx) {
   const lesson = ctx.instance;
   const time = Date.parse(lesson.created_at);
@@ -513,10 +452,10 @@ function toResponseEvent(event) {
 
 /**
  * The ids the endpoint resolves to names before calling buildLessonHistoryEvents: instructors and
- * services named by the lesson's history and its corrections, the client profiles of its
+ * services named by the lesson's history, the client profiles of its
  * participant rows (a participant who left is no longer on the lesson), and the users who changed it.
  */
-export function collectLessonHistoryReferenceIds({ historyRows = [], corrections = [] } = {}) {
+export function collectLessonHistoryReferenceIds({ historyRows = [] } = {}) {
   const instructorIds = new Set();
   const serviceIds = new Set();
   const clientProfileIds = new Set();
@@ -533,11 +472,6 @@ export function collectLessonHistoryReferenceIds({ historyRows = [], corrections
     collect(row?.new_values);
     if (text(row?.changed_by)) actorIds.add(text(row.changed_by));
   }
-  for (const row of asArray(corrections)) {
-    collect(row?.instance_patch);
-    collect(plainObject(row?.effective_state).instance);
-    if (text(row?.created_by)) actorIds.add(text(row.created_by));
-  }
 
   return {
     instructorIds: [...instructorIds],
@@ -551,10 +485,9 @@ export function collectLessonHistoryReferenceIds({ historyRows = [], corrections
  * Build the lesson history response events (newest first, capped).
  *
  * @param {object} params
- * @param {object} [params.instance] lesson_instances row (the synthetic create entry and correction baselines)
+ * @param {object} [params.instance] lesson_instances row (the synthetic create entry)
  * @param {object[]} [params.participants] lesson participants with `client_profile` names (defaults to instance.participants)
  * @param {object[]} [params.historyRows] history_log rows of the lesson and of its participants
- * @param {object[]} [params.corrections] calendar_instance_corrections rows for the lesson
  * @param {Map|object} [params.actorNamesByUserId] user id -> display name
  * @param {Map|object} [params.instructorNamesById] employee id -> display name
  * @param {Map|object} [params.serviceNamesById] service id -> name
@@ -566,7 +499,6 @@ export function buildLessonHistoryEvents({
   instance = null,
   participants = [],
   historyRows = [],
-  corrections = [],
   actorNamesByUserId = null,
   instructorNamesById = null,
   serviceNamesById = null,
@@ -575,12 +507,11 @@ export function buildLessonHistoryEvents({
   limit = LESSON_HISTORY_EVENT_LIMIT,
 } = {}) {
   const ctx = buildContext({
-    instance, participants, historyRows, corrections, actorNamesByUserId, instructorNamesById, serviceNamesById, clientNamesById, lessonsByRequest,
+    instance, participants, historyRows, actorNamesByUserId, instructorNamesById, serviceNamesById, clientNamesById, lessonsByRequest,
   });
 
   const events = [
     ...asArray(historyRows).map((row) => mapHistoryRow(row, ctx)).filter(Boolean),
-    ...buildCorrectionEvents(corrections, ctx),
   ];
 
   if (!events.some((event) => event.type === 'create')) {

@@ -3,7 +3,6 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { enrichInstancesWithCorrectionState } from '../_shared/calendar-corrections.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
 import {
   fetchLessonMutationState,
@@ -154,8 +153,7 @@ async function enrichLessonInstanceRecordsForResponse(client, orgId, records = [
     return [];
   }
 
-  const correctionEnriched = await enrichInstancesWithCorrectionState(client, orgId, normalizedRecords);
-  const coverageEnriched = await enrichLessonInstancesWithHmoCoverage(client, orgId, correctionEnriched);
+  const coverageEnriched = await enrichLessonInstancesWithHmoCoverage(client, orgId, normalizedRecords);
   return coverageEnriched.map((record) => (
     record?.version !== undefined
       ? { ...record, version: normalizeEntityVersion(record.version) }
@@ -195,7 +193,6 @@ async function loadCreatedInstanceResponse(client, orgId, instanceId, fallbackIn
 
 const LESSON_HISTORY_ROW_LIMIT = 500;
 const LESSON_HISTORY_COLUMNS = 'id, entity_table, entity_id, operation, changed_fields, old_values, new_values, changed_by, changed_by_system, request_id, changed_at';
-const LESSON_HISTORY_CORRECTION_COLUMNS = 'id, status, reason_text, instance_patch, participant_patches, effective_state, created_by, created_at';
 
 function uniqueUuids(values = []) {
   return [...new Set(values.map((value) => normalizeUuid(value)).filter(Boolean))];
@@ -211,11 +208,10 @@ function buildPersonNameMap(rows) {
 }
 
 // Lesson history for the dialog history tab: the lesson's history_log rows and those of the
-// participants whose related_ids name it, plus locked-lesson corrections, mapped to typed Hebrew
-// events by lesson-history.js.
+// participants whose related_ids name it, mapped to typed Hebrew events by lesson-history.js.
 async function loadLessonHistoryEvents(client, orgId, instance, log) {
   const historyQuery = () => withOrgScope(client, 'history_log', orgId).select(LESSON_HISTORY_COLUMNS);
-  const [lessonRows, participantRows, correctionsResult] = await Promise.all([
+  const [lessonRows, participantRows] = await Promise.all([
     historyQuery()
       .eq('entity_table', 'lesson_instances')
       .eq('entity_id', instance.id)
@@ -226,19 +222,14 @@ async function loadLessonHistoryEvents(client, orgId, instance, log) {
       .contains('related_ids', [instance.id])
       .order('changed_at', { ascending: false })
       .limit(LESSON_HISTORY_ROW_LIMIT),
-    withOrgScope(client, 'calendar_instance_corrections', orgId)
-      .select(LESSON_HISTORY_CORRECTION_COLUMNS)
-      .eq('original_instance_id', instance.id)
-      .order('created_at', { ascending: true }),
   ]);
-  const failed = [lessonRows, participantRows, correctionsResult].find((result) => result?.error);
+  const failed = [lessonRows, participantRows].find((result) => result?.error);
   if (failed) {
     throw failed.error;
   }
 
   const historyRows = [...(lessonRows.data || []), ...(participantRows.data || [])];
-  const corrections = correctionsResult.data || [];
-  const { instructorIds, serviceIds, clientProfileIds, actorIds } = collectLessonHistoryReferenceIds({ historyRows, corrections });
+  const { instructorIds, serviceIds, clientProfileIds, actorIds } = collectLessonHistoryReferenceIds({ historyRows });
 
   // A client cancellation that touched several lessons in one request gets the bulk note.
   const bulkRequestIds = [...new Set(historyRows
@@ -279,7 +270,6 @@ async function loadLessonHistoryEvents(client, orgId, instance, log) {
     instance,
     participants: instance.participants,
     historyRows,
-    corrections,
     actorNamesByUserId: buildPersonNameMap(profilesResult.data),
     instructorNamesById: buildPersonNameMap(employeesResult.data),
     serviceNamesById: serviceNames,

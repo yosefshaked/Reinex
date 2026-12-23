@@ -64,14 +64,11 @@ const LESSON_COLUMNS = 'id, org_id, instructor_employee_id, service_id, datetime
 const PARTICIPANT_COLUMNS = 'id, lesson_instance_id, student_id, participant_status, metadata';
 
 /** Reads every row of a query, a page at a time; one request returns at most 1000 rows. */
-async function fetchAllRows(buildQuery, { ignoreMissingTable = false } = {}) {
+async function fetchAllRows(buildQuery) {
   const rows = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await buildQuery().range(from, from + PAGE_SIZE - 1);
-    if (error) {
-      if (ignoreMissingTable && error.code === '42P01') return rows;
-      throw error;
-    }
+    if (error) throw error;
     rows.push(...(data || []));
     if (!data || data.length < PAGE_SIZE) return rows;
   }
@@ -108,21 +105,6 @@ export function resolveParticipantsForPay(instance, participants = [], now = new
     return { ...participant, participant_status: 'attended' };
   });
   return { participants: resolved, unmarkedIds };
-}
-
-/** A lesson as it stands after the latest correction applied to it, if any. */
-export function applyCorrectionOverlay(instance, participants = [], correction = null) {
-  const state = correction?.effective_state;
-  if (!state || typeof state !== 'object') {
-    return { instance, participants };
-  }
-  const correctedParticipants = Array.isArray(state.participants) && state.participants.length > 0
-    ? state.participants
-    : participants;
-  return {
-    instance: state.instance && typeof state.instance === 'object' ? { ...instance, ...state.instance } : instance,
-    participants: correctedParticipants,
-  };
 }
 
 /**
@@ -241,21 +223,6 @@ export function summarizeLessons(lessons = []) {
   };
 }
 
-async function loadLatestAppliedCorrections(client, orgId) {
-  const rows = await fetchAllRows(() => withOrgScope(client, 'calendar_instance_corrections', orgId)
-    .select('id, original_instance_id, effective_state, created_at')
-    .eq('status', 'applied')
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: true }), { ignoreMissingTable: true });
-  const latest = new Map();
-  for (const row of rows) {
-    if (row?.original_instance_id && !latest.has(row.original_instance_id)) {
-      latest.set(row.original_instance_id, row);
-    }
-  }
-  return latest;
-}
-
 async function loadRowsByIds(client, orgId, table, columns, column, ids) {
   const { data, error } = await selectInChunks(
     () => withOrgScope(client, table, orgId).select(columns).order('id', { ascending: true }),
@@ -268,9 +235,8 @@ async function loadRowsByIds(client, orgId, table, columns, column, ids) {
 }
 
 /**
- * The lessons that count for pay between two dates (inclusive), for one instructor or for all.
- * Each lesson is read as it stands after its latest correction, so a corrected instructor, date or
- * outcome is what gets paid.
+ * The lessons that count for pay between two dates (inclusive), for one instructor or for all, as
+ * they stand.
  */
 export async function loadCountedLessons(client, orgId, {
   employeeId = '',
@@ -286,37 +252,18 @@ export async function loadCountedLessons(client, orgId, {
   if (!normalizeString(orgId) || !bounds) return [];
   const targetEmployeeId = normalizeString(employeeId);
 
-  const [lessonRows, corrections] = await Promise.all([
-    fetchAllRows(() => {
-      let query = withOrgScope(client, 'lesson_instances', orgId)
-        .select(LESSON_COLUMNS)
-        .gte('datetime_start', bounds.startIso)
-        .lt('datetime_start', bounds.endExclusiveIso);
-      if (targetEmployeeId) {
-        query = query.eq('instructor_employee_id', targetEmployeeId);
-      }
-      return query.order('id', { ascending: true });
-    }),
-    loadLatestAppliedCorrections(client, orgId),
-  ]);
-
-  // A correction can move a lesson to this instructor or into this period, so its original row
-  // may be outside the first query.
+  const lessonRows = await fetchAllRows(() => {
+    let query = withOrgScope(client, 'lesson_instances', orgId)
+      .select(LESSON_COLUMNS)
+      .gte('datetime_start', bounds.startIso)
+      .lt('datetime_start', bounds.endExclusiveIso);
+    if (targetEmployeeId) {
+      query = query.eq('instructor_employee_id', targetEmployeeId);
+    }
+    return query.order('id', { ascending: true });
+  });
   const lessonsById = new Map(lessonRows.map((row) => [row.id, row]));
-  const missingOriginalIds = Array.from(corrections.keys()).filter((id) => !lessonsById.has(id));
-  if (missingOriginalIds.length > 0) {
-    const originals = await loadRowsByIds(client, orgId, 'lesson_instances', LESSON_COLUMNS, 'id', missingOriginalIds);
-    for (const row of originals) lessonsById.set(row.id, row);
-  }
-
-  const inScope = (instance) => {
-    const dateKey = localDateKey(instance?.datetime_start);
-    return Boolean(dateKey) && dateKey >= startKey && dateKey <= endKey
-      && (!targetEmployeeId || normalizeString(instance?.instructor_employee_id) === targetEmployeeId);
-  };
-  const lessonIds = Array.from(lessonsById.values())
-    .filter((row) => inScope(applyCorrectionOverlay(row, [], corrections.get(row.id)).instance))
-    .map((row) => row.id);
+  const lessonIds = lessonRows.map((row) => row.id);
   if (lessonIds.length === 0) return [];
 
   const participantRows = await loadRowsByIds(client, orgId, 'lesson_participants', PARTICIPANT_COLUMNS, 'lesson_instance_id', lessonIds);
@@ -326,11 +273,10 @@ export async function loadCountedLessons(client, orgId, {
     participantsByLesson.get(row.lesson_instance_id).push(row);
   }
 
-  const effectiveLessons = lessonIds.map((id) => applyCorrectionOverlay(
-    lessonsById.get(id),
-    participantsByLesson.get(id) || [],
-    corrections.get(id),
-  ));
+  const effectiveLessons = lessonIds.map((id) => ({
+    instance: lessonsById.get(id),
+    participants: participantsByLesson.get(id) || [],
+  }));
 
   const participantIds = effectiveLessons.flatMap((lesson) => lesson.participants.map((row) => row?.id)).filter(Boolean);
   const waivedParticipantIds = new Set();

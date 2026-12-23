@@ -217,29 +217,6 @@ test('a scheduling override reason is the note of the creation', () => {
   assert.equal(created.note, 'סיבת החריגה: בקשת ההורה');
 });
 
-test('corrections map to correction with the reason and the patch diff', () => {
-  const events = build({
-    serviceNamesById: { 'svc-1': 'ריפוי בעיסוק', 'svc-2': 'קלינאות תקשורת' },
-    corrections: [{
-      id: 'corr-1',
-      status: 'applied',
-      reason_text: 'השירות נרשם בטעות',
-      instance_patch: { service_id: 'svc-2' },
-      participant_patches: [{ participant_id: YAEL, participant_status: 'attended' }],
-      created_by: ADMIN_USER,
-      created_at: '2026-09-20T10:00:00.000Z',
-    }],
-  }).filter((entry) => entry.type === 'correction');
-  assert.equal(events.length, 1);
-  assert.equal(events[0].text, 'בוצע תיקון לשיעור');
-  assert.equal(events[0].note, 'השירות נרשם בטעות');
-  assert.equal(events[0].actor, 'דנה כהן');
-  assert.deepEqual(events[0].changes, [
-    { label: 'שירות', before: 'ריפוי בעיסוק', after: 'קלינאות תקשורת' },
-    { label: 'סטטוס יעל מזרחי', before: 'מתוכנן', after: 'נכח/ה' },
-  ]);
-});
-
 test('the actor: the user\'s name, "מערכת" for a system change, null when the name is unknown', () => {
   const events = build({
     actorNamesByUserId: {},
@@ -278,10 +255,9 @@ test('collectLessonHistoryReferenceIds gathers instructors, services, client pro
       { old_values: { instructor_employee_id: 'emp-1', service_id: 'svc-1' }, new_values: { instructor_employee_id: 'emp-2' }, changed_by: ADMIN_USER },
       { old_values: null, new_values: { client_profile_id: NOA_CLIENT }, changed_by: null },
     ],
-    corrections: [{ instance_patch: { service_id: 'svc-2' }, created_by: 'user-2' }],
   });
   assert.deepEqual(ids.instructorIds.sort(), ['emp-1', 'emp-2']);
-  assert.deepEqual(ids.serviceIds.sort(), ['svc-1', 'svc-2']);
+  assert.deepEqual(ids.serviceIds, ['svc-1']);
   assert.deepEqual(ids.clientProfileIds, [NOA_CLIENT]);
-  assert.deepEqual(ids.actorIds.sort(), [ADMIN_USER, 'user-2'].sort());
+  assert.deepEqual(ids.actorIds, [ADMIN_USER]);
 });

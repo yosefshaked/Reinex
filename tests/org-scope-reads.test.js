@@ -21,7 +21,6 @@ import {
 } from '../api/_shared/employee-finance.js';
 import { computeEmployeePay, loadWorkedDates } from '../api/_shared/pay-calculation.js';
 import { fetchLessonMutationState, resolveActorInstructorId } from '../api/_shared/calendar-editing.js';
-import { buildInstanceCorrectionPreview, enrichInstancesWithCorrectionState } from '../api/_shared/calendar-corrections.js';
 import {
   ensureStudentForClientProfile,
   fetchPrimaryGuardianForClientProfile,
@@ -139,9 +138,6 @@ function twoOrgTables(extra = {}) {
     lesson_participants: [
       { id: PARTICIPANT_B, org_id: ORG_B, lesson_instance_id: LESSON_B, student_id: 'student-b', participant_status: 'attended', version: 1, charge_waived_at: '2026-10-07T10:00:00Z' },
     ],
-    instance_locks: [],
-    participant_locks: [],
-    calendar_instance_corrections: [],
     ledger_transactions: [],
     Services: [{ id: 'riding-b', org_id: ORG_B, name: 'Riding B', payment_model: 'fixed_rate' }],
     RateHistory: [
@@ -252,20 +248,6 @@ describe('calendar helpers read one organisation', () => {
     const client = createFakeClient(twoOrgTables());
     assert.equal((await resolveActorInstructorId(client, ORG_A, USER)).instructorId, EMP_A);
     assert.equal((await resolveActorInstructorId(client, ORG_B, USER)).instructorId, EMP_B);
-  });
-
-  it('a correction preview of org B\'s lesson from org A is "not found" (null), not B\'s lesson and pay', async () => {
-    const client = createFakeClient(twoOrgTables());
-    assert.equal(await buildInstanceCorrectionPreview(client, { orgId: ORG_A, originalInstanceId: LESSON_B }), null);
-    await assert.rejects(buildInstanceCorrectionPreview(client, { originalInstanceId: LESSON_B }));
-  });
-
-  it('correction state for a calendar is read in the calendar\'s organisation', async () => {
-    const client = createFakeClient(twoOrgTables({
-      calendar_instance_corrections: [{ id: 'corr-b', org_id: ORG_B, original_instance_id: LESSON_B, status: 'applied', effective_state: {} }],
-    }));
-    const [row] = await enrichInstancesWithCorrectionState(client, ORG_A, [{ id: LESSON_B, participants: [] }]);
-    assert.ok(!row.latest_correction && !row.correction, 'no correction of org B is attached');
   });
 });
 

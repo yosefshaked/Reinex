@@ -12,13 +12,12 @@ import { useServices } from '@/hooks/useOrgData';
 import { useCalendarInstructors } from '../hooks/useCalendar';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
-import { AlertCircle, AlertTriangle, Check, Clock, Loader2, Lock, MoreHorizontal, Pencil, Search, ShieldCheck, UserPlus, Users, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, Clock, Loader2, MoreHorizontal, Pencil, Search, UserPlus, Users, X } from 'lucide-react';
 import { Alert, AlertDescription } from '../../../components/ui/alert';
 import ErrorDetails from '../../../components/ui/ErrorDetails.jsx';
 import { stripSupportCode, withErrorContext } from '../../../lib/error-support.js';
 import { Textarea } from '../../../components/ui/textarea';
 import { Checkbox } from '../../../components/ui/checkbox';
-import { LockedCorrectionPanel } from './LockedCorrectionPanel';
 import { LessonParticipantRoster } from './LessonParticipantRoster.jsx';
 import { LessonDialogHeader } from './LessonDialogHeader.jsx';
 import { LessonHistoryTab } from './LessonHistoryTab.jsx';
@@ -131,7 +130,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const canManageAll = role === 'admin' || role === 'owner' || role === 'office';
   const displayInstance = useMemo(() => getDisplayInstance(instance), [instance]);
   const displayParticipants = useMemo(() => getDisplayParticipants(instance), [instance]);
-  const dialogScopeKey = `${instance?.id || ''}:${instance?.latest_correction?.id || ''}`;
+  const dialogScopeKey = instance?.id || '';
 
   const sessionReportsEnabled = useSessionReportsEnabled();
   const { openSessionReportModal } = useSessionModal();
@@ -185,7 +184,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   });
   // { participantId, targetStatus } of the one-line confirm strip currently shown under a row.
   const [attendancePreviewTarget, setAttendancePreviewTarget] = useState(null);
-  const [isCorrectionMode, setIsCorrectionMode] = useState(false);
   // 'close' | 'edit' while asking whether to discard unsaved edit-mode changes.
   const [discardConfirm, setDiscardConfirm] = useState(null);
   const [restorePreview, setRestorePreview] = useState(null);
@@ -275,7 +273,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     setIsEditMode(false);
     setError(null);
     setAttendancePreviewTarget(null);
-    setIsCorrectionMode(false);
     setDiscardConfirm(null);
     setAddingParticipantId(null);
     resetVersions();
@@ -307,7 +304,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   useEffect(() => {
     resetTransientState();
-  }, [instance?.id, instance?.latest_correction?.id, resetTransientState]);
+  }, [instance?.id, resetTransientState]);
 
   useEffect(() => {
     if (open) {
@@ -1182,16 +1179,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   );
   const selectedEditServiceHasValidDuration = selectedEditServiceDurationMinutes > 0;
   const isReportable = displayInstance?.status === 'scheduled';
-  // A lesson has no closed state (stage 7 decision 8): only a finance lock stops edits.
-  const isOperationallyOpen = !instance?.is_locked;
-  const lockRows = [
-    ...(Array.isArray(instance?.locks?.instance) ? instance.locks.instance : []),
-    ...(Array.isArray(instance?.locks?.participants) ? instance.locks.participants : []),
-  ];
-
-  const canEdit = canManageAll && isOperationallyOpen;
-  const canMarkAttendance = isOperationallyOpen;
-  const canQuickReport = isReportable && isOperationallyOpen;
+  // A lesson has no closed or locked state (stage 7 decisions): it stays editable.
+  const canEdit = canManageAll;
+  const canMarkAttendance = true;
+  const canQuickReport = isReportable;
   const lessonStarted = displayInstance?.datetime_start
     ? new Date(displayInstance.datetime_start).getTime() <= Date.now()
     : false;
@@ -1330,54 +1321,19 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   if (!instance || !displayInstance) return null;
 
-  const LOCK_SOURCE_LABELS = { manual_compliance_lock: 'נעילת ציות ידנית' };
-  const isLessonLocked = Boolean(instance.is_locked);
-  const canOpenCorrection = canManageAll && Boolean(instance.is_locked || instance.latest_correction);
   const isCancelled = isCancellationStatus(displayInstance.status);
   const headerStatusLabel = displayInstance.status === 'completed' ? 'הושלם' : isCancelled ? 'בוטל' : null;
   const lessonDate = displayInstance.datetime_start ? new Date(displayInstance.datetime_start) : null;
   const headerDateLabel = lessonDate && !Number.isNaN(lessonDate.getTime())
     ? new Intl.DateTimeFormat('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(lessonDate)
     : 'מועד לא ידוע';
-  const lockSourceLabels = [...new Set(lockRows.map((lock) => LOCK_SOURCE_LABELS[lock.lock_source_type] || 'נעילה'))];
-  const headerTabs = !isEditMode && !isCorrectionMode && canManageAll
+  const headerTabs = !isEditMode && canManageAll
     ? [{ value: 'lesson', label: 'משתתפים' }, { value: 'history', label: 'היסטוריה' }]
     : null;
-  const headerModeLabel = isEditMode ? 'עריכת מועד ושיבוץ' : (isCorrectionMode ? 'תיקון שיעור' : null);
-  const HeaderModeIcon = isEditMode ? Pencil : (isCorrectionMode ? ShieldCheck : null);
+  const headerModeLabel = isEditMode ? 'עריכת מועד ושיבוץ' : null;
+  const HeaderModeIcon = isEditMode ? Pencil : null;
   const hasEdgeControl = Boolean(headerTabs || headerModeLabel);
-  const showHistory = canManageAll && activeViewTab === 'history' && !isEditMode && !isCorrectionMode;
-
-  let headerNotice = null;
-  if (!isEditMode && !isCorrectionMode) {
-    if (instance.is_locked) {
-      headerNotice = (
-        <div className="flex flex-wrap items-center gap-2.5 rounded-xl bg-red-50 px-3 py-2.5 text-[13px] text-red-800">
-          <Lock className="h-4 w-4 shrink-0" />
-          <span>
-            <b className="font-bold">השיעור נעול לשינוי ישיר.</b>
-            {lockSourceLabels.length ? ' ' + lockSourceLabels.join(' · ') + '.' : ''}
-            {canOpenCorrection ? '' : ' לשינוי יש לפנות למשרד.'}
-          </span>
-          {canOpenCorrection ? (
-            <Button type="button" size="sm" variant="outline" className="ms-auto h-8 bg-white text-xs" onClick={() => setIsCorrectionMode(true)}>
-              פתיחת תיקון
-            </Button>
-          ) : null}
-        </div>
-      );
-    } else if (instance.latest_correction && canOpenCorrection) {
-      headerNotice = (
-        <div className="flex flex-wrap items-center gap-2.5 rounded-xl bg-sky-50 px-3 py-2.5 text-[13px] text-sky-800">
-          <ShieldCheck className="h-4 w-4 shrink-0" />
-          <span>השיעור תוקן בעבר. הערכים המוצגים כוללים את התיקון.</span>
-          <Button type="button" size="sm" variant="outline" className="ms-auto h-8 bg-white text-xs" onClick={() => setIsCorrectionMode(true)}>
-            תיקון נוסף
-          </Button>
-        </div>
-      );
-    }
-  }
+  const showHistory = canManageAll && activeViewTab === 'history' && !isEditMode;
 
   // Participants header: count + free seats (cancelled / absent participants don't take a seat).
   const lessonCapability = (instructors || [])
@@ -1392,7 +1348,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const seatsLabel = freeSeats == null
     ? ''
     : (freeSeats <= 0 ? ' · השיעור מלא' : (freeSeats === 1 ? ' · מקום פנוי אחד' : ' · ' + freeSeats + ' מקומות פנויים'));
-  const canAddParticipant = canManageAll && isReportable && !instance.is_locked;
+  const canAddParticipant = canManageAll && isReportable;
 
   // One-line confirm strip state for the row it belongs to.
   const pendingPreview = restorePreview && attendancePreviewTarget && restorePreview.participantId === attendancePreviewTarget.participantId
@@ -1419,9 +1375,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       .map((participant) => getParticipantDisplayName(participant, 'לקוח/ה'))
     : [];
   let footNote = null;
-  if (isLessonLocked) {
-    footNote = { tone: 'muted', Icon: Lock, text: 'שינויים בשיעור נעול נעשים דרך תיקון בלבד.' };
-  } else if (isCancelled) {
+  if (isCancelled) {
     footNote = { tone: 'muted', Icon: null, text: 'השיעור בוטל.' };
   } else if (canQuickReport && hasUnsetParticipants) {
     footNote = {
@@ -1657,8 +1611,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           lessonStarted={lessonStarted}
           canMarkAttendance={canMarkAttendance}
           canManageAll={canManageAll}
-          isLocked={isLessonLocked}
-          isOperationallyOpen={isOperationallyOpen}
           isMarkingAttendance={isMarkingAttendance}
           reminderUpdating={reminderUpdating}
           sessionReportsEnabled={sessionReportsEnabled}
@@ -1966,27 +1918,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     </div>
   );
 
-  const correctionFooter = (
-    <div className="flex items-center gap-2.5">
-      <span className="text-[13px] text-slate-500">התיקון נשמר כרשומה נוספת ביומן הביקורת.</span>
-      <Button type="button" variant="ghost" className="ms-auto" onClick={() => setIsCorrectionMode(false)}>חזרה לשיעור</Button>
-    </div>
-  );
-
   let body;
-  if (isCorrectionMode) {
-    body = (
-      <LockedCorrectionPanel
-        instance={instance}
-        orgId={org?.id}
-        forceOpen
-        onApplied={() => {
-          onUpdate?.();
-          setIsCorrectionMode(false);
-        }}
-      />
-    );
-  } else if (isEditMode) {
+  if (isEditMode) {
     body = editBody;
   } else if (showHistory) {
     body = (
@@ -2017,11 +1950,9 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             status={isCancelled ? 'cancelled' : displayInstance.status}
             statusLabel={headerStatusLabel}
             exceptionReason={schedulingOverrideReason}
-            corrected={Boolean(instance.latest_correction)}
             dateLabel={headerDateLabel}
             timeRange={startTime && endTime ? startTime + '–' + endTime : '—'}
             instructorName={displayInstance.instructor?.full_name || 'לא ידוע'}
-            notice={headerNotice}
             tabs={headerTabs}
             activeTab={activeViewTab}
             onTabChange={setActiveViewTab}
@@ -2052,7 +1983,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           </div>
 
           <div className="rounded-b-[22px] border-t border-slate-200 bg-white px-5 py-3.5 sm:px-7">
-            {isCorrectionMode ? correctionFooter : (isEditMode ? editFooter : viewFooter)}
+            {isEditMode ? editFooter : viewFooter}
           </div>
         </DialogContent>
 

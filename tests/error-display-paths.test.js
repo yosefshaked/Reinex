@@ -1,5 +1,5 @@
-// The duplicate-check failure path of the documents screens, and the locked-correction message
-// (docs/project-rules/20, "Showing an error"): what the user reads, and the copy for support.
+// The duplicate-check failure path of the documents screens (docs/project-rules/20, "Showing an
+// error"): what the user reads, and the copy for support.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
@@ -11,13 +11,11 @@ import {
   duplicateCheckFailureResult,
   reportDuplicateCheckFailure,
 } from '../src/features/students/api/duplicate-check-result.js';
-import { CORRECTION_ERROR_FALLBACK, resolveCorrectionErrorMessage } from '../src/features/calendar/utils/correctionErrorMessage.js';
 import {
   createNetworkError,
   createSupportAwareApiError,
   describeError,
   formatErrorDetailsForCopy,
-  stripSupportCode,
 } from '../src/lib/error-support.js';
 
 const CODE = 'ERR-20261125-DUP001';
@@ -98,47 +96,5 @@ describe('duplicate check: a failed check is reported and can be told apart from
     assert.deepEqual(result.duplicates, []);
     const success = { has_duplicates: false, duplicates: [] };
     assert.notEqual(result.check_failed === true, success.check_failed === true, 'a caller can tell them apart');
-  });
-});
-
-describe('locked correction: participants that need attention keep their business detail', () => {
-  const names = new Map([['p1', 'דנה כהן'], ['p2', 'יואב לוי']]);
-
-  it('an unmapped code with participant names: Hebrew title, public code, then the names', () => {
-    const error = createSupportAwareApiError({ message: 'participants_need_review', details: { participant_ids: ['p1', 'p2'] } }, 409);
-    assert.equal(
-      resolveCorrectionErrorMessage(error, names),
-      `${CORRECTION_ERROR_FALLBACK} (participants_need_review) משתתפים שדורשים טיפול: דנה כהן, יואב לוי.`,
-    );
-  });
-
-  it('unknown participants are counted instead of named', () => {
-    const error = createSupportAwareApiError({ message: 'participants_need_review', details: { participant_ids: ['x', 'y', 'z'] } }, 409);
-    assert.equal(resolveCorrectionErrorMessage(error, names), `${CORRECTION_ERROR_FALLBACK} (participants_need_review) 3 משתתפים דורשים טיפול.`);
-  });
-
-  it('a saved support code is appended; the public code stays in the title; the copy matches the screen', () => {
-    const error = createSupportAwareApiError({ message: 'participants_need_review', error_id: CODE, details: { participant_ids: ['p1'] } }, 500);
-    const text = resolveCorrectionErrorMessage(error, names);
-    assert.equal(text, `${CORRECTION_ERROR_FALLBACK} (participants_need_review) משתתפים שדורשים טיפול: דנה כהן. קוד תמיכה: ${CODE}`);
-    // The panel shows the text (the Alert lifts the support code into its chip) and passes the text
-    // without the code to ErrorDetails as `message`.
-    const shown = stripSupportCode(text);
-    const copied = formatErrorDetailsForCopy({ ...describeError(error, { fallback: CORRECTION_ERROR_FALLBACK }), message: shown });
-    assert.ok(copied.includes(`הודעה: ${shown}`));
-    assert.ok(copied.includes(`קוד תמיכה: ${CODE}`));
-    assert.ok(copied.includes('קוד שגיאה: participants_need_review'));
-  });
-
-  it('known codes keep their dedicated text with the names', () => {
-    const error = createSupportAwareApiError({ message: 'cancelled_instance_has_attended_participants', details: { participant_ids: ['p1'] } }, 409);
-    assert.equal(resolveCorrectionErrorMessage(error, names), 'לא ניתן לסמן את השיעור כמבוטל כל עוד יש משתתפים שסומנו כנוכחים: דנה כהן.');
-  });
-
-  it('no raw code prefix and no technical text', () => {
-    const error = createSupportAwareApiError({ message: 'duplicate key value violates "x_pkey"', details: { participant_ids: ['p1'] } }, 500);
-    const text = resolveCorrectionErrorMessage(error, names);
-    assert.ok(!text.includes('duplicate key'));
-    assert.equal(text, `${CORRECTION_ERROR_FALLBACK} (HTTP 500) משתתפים שדורשים טיפול: דנה כהן.`);
   });
 });

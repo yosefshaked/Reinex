@@ -105,28 +105,17 @@ export function getCancellationStatusLabel(status) {
 }
 
 export function getDisplayInstance(instance) {
-  const resolved = instance?.latest_correction?.effective_state?.instance
-    ? { ...instance, ...instance.latest_correction.effective_state.instance }
-    : instance;
-  if (!resolved || typeof resolved !== 'object') {
-    return resolved;
+  if (!instance || typeof instance !== 'object') {
+    return instance;
   }
   return {
-    ...resolved,
-    status: normalizeInstanceStatus(resolved.status) || resolved.status,
+    ...instance,
+    status: normalizeInstanceStatus(instance.status) || instance.status,
   };
 }
 
 export function getDisplayParticipants(instance) {
-  const baseParticipants = Array.isArray(instance?.participants) ? instance.participants : [];
-  const effectiveParticipants = Array.isArray(instance?.latest_correction?.effective_state?.participants)
-    ? instance.latest_correction.effective_state.participants
-    : [];
-  const effectiveById = new Map(effectiveParticipants.map((participant) => [participant.id, participant]));
-  return baseParticipants.map((participant) => ({
-    ...participant,
-    ...(effectiveById.get(participant.id) || {}),
-  }));
+  return Array.isArray(instance?.participants) ? instance.participants : [];
 }
 
 /**

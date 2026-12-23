@@ -16,7 +16,6 @@ import {
   validateInstructorRateForLesson,
 } from '../api/_shared/employee-finance.js';
 import {
-  applyCorrectionOverlay,
   computeEmployeePay,
   computeEmployeesPay,
   loadCountedLessons,
@@ -176,19 +175,6 @@ describe('one lesson', () => {
     // 08:00 UTC is 11:00 in Israel in October (summer time).
     assert.equal(result.start_time, '11:00');
   });
-
-  it('a correction replaces the instructor and the outcome the lesson is paid by', () => {
-    const original = lesson('l1', 'dana', '2026-10-05T08:00:00Z');
-    const { instance, participants } = applyCorrectionOverlay(original, [participant('p1', 'l1', 'attended')], {
-      effective_state: {
-        instance: { instructor_employee_id: 'omer' },
-        participants: [participant('p1', 'l1', 'attended')],
-      },
-    });
-    const result = counted(instance, participants);
-    assert.equal(result.employee_id, 'omer');
-    assert.equal(result.payout_amount, 11000);
-  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -233,7 +219,6 @@ function baseTables(extra = {}) {
   return {
     lesson_instances: [],
     lesson_participants: [],
-    calendar_instance_corrections: [],
     Services: [{ id: 'riding', org_id: ORG, name: 'רכיבה', payment_model: 'fixed_rate' }],
     RateHistory: RATES,
     Settings: [],
@@ -269,29 +254,6 @@ describe('the lessons of a period', () => {
     assert.deepEqual(lessons.map((row) => row.lesson_instance_id), ['october']);
     assert.equal(lessons[0].service_name, 'רכיבה');
     assert.equal(lessons[0].payout_amount, 12000);
-  });
-
-  it('a lesson corrected over to another instructor is paid to that instructor only', async () => {
-    const tables = baseTables({
-      lesson_instances: [lesson('moved', 'dana', '2026-10-05T08:00:00Z')],
-      lesson_participants: [participant('p1', 'moved', 'attended')],
-      calendar_instance_corrections: [{
-        id: 'c1',
-        org_id: ORG,
-        original_instance_id: 'moved',
-        status: 'applied',
-        created_at: '2026-10-06T10:00:00Z',
-        effective_state: { instance: { instructor_employee_id: 'omer' }, participants: [] },
-      }],
-    });
-    const period = { startDate: '2026-10-01', endDate: '2026-10-31', policies: POLICIES, now: NOW };
-
-    const dana = await loadCountedLessons(createFakeClient(tables), ORG, { employeeId: 'dana', ...period });
-    const omer = await loadCountedLessons(createFakeClient(tables), ORG, { employeeId: 'omer', ...period });
-
-    assert.deepEqual(dana, []);
-    assert.equal(omer.length, 1);
-    assert.equal(omer[0].payout_amount, 11000);
   });
 
   it('adds up lesson minutes per day for the days tab', async () => {

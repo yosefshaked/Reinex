@@ -8,7 +8,6 @@ import {
   resolveActorInstructorId,
   respondWithVersionConflict,
 } from '../_shared/calendar-editing.js';
-import { enrichInstancesWithCorrectionState } from '../_shared/calendar-corrections.js';
 import {
   ensureMembership,
   isAdminOrOffice,
@@ -798,8 +797,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
     };
   });
 
-  const coverageEnrichedInstances = await enrichLessonInstancesWithHmoCoverage(client, orgId, transformedInstances);
-  const enrichedInstances = await enrichInstancesWithCorrectionState(client, orgId, coverageEnrichedInstances);
+  const enrichedInstances = await enrichLessonInstancesWithHmoCoverage(client, orgId, transformedInstances);
   return respond(context, 200, enrichedInstances);
 }
 

@@ -172,7 +172,6 @@ function createMockClient(initialStore = {}) {
     hmo_providers: [],
     client_profiles: [{ id: 'client-1', first_name: 'Avi', middle_name: null, last_name: 'Cohen' }],
     finance_policies: [],
-    participant_locks: [],
     dashboard_tasks: [],
     ...initialStore,
   };

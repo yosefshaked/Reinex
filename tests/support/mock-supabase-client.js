@@ -182,7 +182,6 @@ export function createMockSupabaseClient(initialStore = {}) {
     hmo_provider_tracks: [],
     hmo_authorizations: [],
     dashboard_tasks: [],
-    participant_locks: [],
     ...initialStore,
   };
 
