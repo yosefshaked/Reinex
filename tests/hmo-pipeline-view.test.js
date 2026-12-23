@@ -8,7 +8,6 @@ import { formatCurrency } from '../src/lib/currency.js';
 
 import {
   defaultFilter,
-  describeAuthorization,
   describeAuthorizationSlot,
   describeCloseGapWait,
   describeLineNote,
@@ -51,10 +50,7 @@ test('the export holds the ready and submitted lines only', () => {
   assert.deepEqual(rows.map((row) => row['מצב']), ['מוכן', 'הוגש']);
 });
 
-test('the authorization column: number and slot, the number alone, or a dash', () => {
-  assert.equal(describeAuthorization(line('a')), '#88231 · 3/12');
-  assert.equal(describeAuthorization(line('a', { slot: null })), '#88231');
-  assert.equal(describeAuthorization(line('a', { slot: null, authorization_reference: null })), '—');
+test('the authorization column: the cell shows the slot beside the reference', () => {
   assert.equal(describeAuthorizationSlot(line('a')), '3/12', 'the cell copies the reference alone and shows the slot beside it');
   assert.equal(describeAuthorizationSlot(line('a', { slot: null })), '');
 });
@@ -188,8 +184,7 @@ test('a rejected line: its note, what the client pays, and why it cannot be subm
     describeRejection({ ...rejected, rejection: { ...rejected.rejection, rejected_by_name: 'מיכל' } }),
     `נדחה ב-12.01 (מיכל): "הוגש בטעות". הלקוח משלם חיוב מלא ${ils(18000)}`,
   );
-  assert.equal(describeAuthorization({ ...rejected, slot: null }), '#90112 · —', 'a rejected line has no slot');
-  assert.equal(describeAuthorizationSlot({ ...rejected, slot: null }), '—');
+  assert.equal(describeAuthorizationSlot({ ...rejected, slot: null }), '—', 'a rejected line has no slot');
   assert.equal(
     describeResubmitBlock(rejected),
     'אי אפשר להגיש מחדש: האישור #90112 נוצל במלואו (12/12). אם הקופה תגדיל את המכסה או תוציא אישור חדש לתאריך, השורה תיפתח להגשה.',

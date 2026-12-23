@@ -1,142 +1,121 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildHmoCoverageWarning } from '../api/calendar-generate/hmo-warning.js';
+import { buildCoverageWarningFromDecision } from '../api/calendar-generate/hmo-warning.js';
+import { decideAuthorizationCoverage } from '../api/_shared/calendar-hmo-coverage.js';
 
-const ACTIVE_AUTH = {
+// The generation warning is built from the live engine's coverage decision, as calendar-generate does.
+const AUTH = {
   id: 'auth-1',
   student_id: 'st-1',
   service_id: 'svc-1',
   status: 'active',
   valid_from: '2026-04-01',
   expires_at: '2026-04-30',
+  authorized_lessons: 2,
+  post_coverage_policy: 'service_default',
 };
 
-describe('buildHmoCoverageWarning — early return on missing fields', () => {
-  it('returns null when student_id is missing', () => {
-    assert.equal(buildHmoCoverageWarning({ service_id: 'svc-1', target_date: '2026-04-20' }, []), null);
+const CANDIDATE = {
+  student_id: 'st-1',
+  student_name: 'דנה כהן',
+  client_profile_id: 'cp-1',
+  service_id: 'svc-1',
+  service_name: 'רכיבה',
+  template_id: 'tpl-1',
+  datetime_start: '2026-04-20T07:00:00.000Z',
+};
+
+function warningFor(authorizations, { used = 0, candidate = CANDIDATE } = {}) {
+  const decision = decideAuthorizationCoverage({
+    authorizations,
+    usedById: new Map([['auth-1', used]]),
+    studentId: candidate.student_id,
+    serviceId: candidate.service_id,
+    lessonDate: candidate.datetime_start,
+  });
+  return buildCoverageWarningFromDecision(candidate, decision);
+}
+
+describe('generation HMO warning: when there is none', () => {
+  it('a covered lesson has no warning', () => {
+    assert.equal(warningFor([AUTH]), null);
   });
 
-  it('returns null when service_id is missing', () => {
-    assert.equal(buildHmoCoverageWarning({ student_id: 'st-1', target_date: '2026-04-20' }, []), null);
+  it('a student with no authorization for the service is a private student: no warning', () => {
+    assert.equal(warningFor([{ ...AUTH, service_id: 'other' }]), null);
+    assert.equal(warningFor([]), null);
   });
 
-  it('returns null when both target_date and datetime_start are missing', () => {
-    assert.equal(buildHmoCoverageWarning({ student_id: 'st-1', service_id: 'svc-1' }, []), null);
-  });
-
-  it('returns null when candidate itself is null', () => {
-    assert.equal(buildHmoCoverageWarning(null, []), null);
+  it('no decision, no warning', () => {
+    assert.equal(buildCoverageWarningFromDecision(CANDIDATE, null), null);
   });
 });
 
-describe('buildHmoCoverageWarning — target_date fallback from datetime_start', () => {
-  it('uses datetime_start date part when target_date is absent', () => {
-    const candidate = { student_id: 'st-1', service_id: 'svc-1', datetime_start: '2026-04-20T15:00:00' };
-    const warning = buildHmoCoverageWarning(candidate, []);
-    assert.ok(warning);
-    assert.equal(warning.target_date, '2026-04-20');
+describe('generation HMO warning: the gaps', () => {
+  it('an authorization that is not active warns that the lesson is charged as a regular lesson', () => {
+    const warning = warningFor([{ ...AUTH, status: 'cancelled' }]);
+    assert.equal(warning.reason, 'no_active_authorization');
+    assert.equal(warning.severity, 'warning');
+    assert.equal(warning.message, 'קיימת הרשאה לשירות אך היא אינה פעילה. החיוב יתבצע כחיוב רגיל.');
   });
 
-  it('reads the date of a UTC instant in Israel time (00:30 on 20.04 is 21:30Z on 19.04)', () => {
-    const candidate = { student_id: 'st-1', service_id: 'svc-1', datetime_start: '2026-04-19T21:30:00.000Z' };
-    assert.equal(buildHmoCoverageWarning(candidate, []).target_date, '2026-04-20');
+  it('an active authorization whose dates miss the lesson warns', () => {
+    const warning = warningFor([{ ...AUTH, valid_from: '2026-05-01', expires_at: '2026-05-31' }]);
+    assert.equal(warning.reason, 'no_active_authorization_for_date');
+    assert.equal(warning.severity, 'warning');
+  });
+
+  it('two overlapping authorizations block the charge (severity error)', () => {
+    const warning = warningFor([AUTH, { ...AUTH, id: 'auth-2' }]);
+    assert.equal(warning.reason, 'authorization_conflict');
+    assert.equal(warning.severity, 'error');
+    assert.equal(warning.authorization_id, null);
+  });
+
+  it('an exhausted authorization says the next lesson moves to the post-coverage policy', () => {
+    const warning = warningFor([AUTH], { used: 2 });
+    assert.equal(warning.reason, 'authorization_exhausted');
+    assert.equal(warning.authorization_id, 'auth-1');
+    assert.equal(warning.message, 'מכסת ההרשאה נוצלה במלואה, והשיעור הבא יעבור אוטומטית למדיניות המשך.');
+  });
+
+  it('an exhausted authorization with a manual block says billing stops', () => {
+    const warning = warningFor([{ ...AUTH, post_coverage_policy: 'manual_block' }], { used: 2 });
+    assert.equal(warning.message, 'מכסת ההרשאה נוצלה במלואה והמסלול מוגדר לחסימה ידנית אחרי מיצוי הזכאות.');
   });
 });
 
-describe('buildHmoCoverageWarning — no authorization found', () => {
-  it('returns warning when authorization list is empty', () => {
-    const candidate = { student_id: 'st-2', service_id: 'svc-2', target_date: '2026-04-20' };
-    const warning = buildHmoCoverageWarning(candidate, []);
-    assert.ok(warning);
+describe('generation HMO warning: what the review list shows', () => {
+  it('carries the lesson, the student and the links to fix it', () => {
+    const warning = warningFor([{ ...AUTH, status: 'cancelled' }]);
     assert.equal(warning.type, 'hmo_authorization_gap');
-    assert.equal(warning.reason, 'no_authorization_found');
-    assert.equal(warning.severity, 'warning');
-    assert.equal(warning.student_id, 'st-2');
-    assert.equal(warning.service_id, 'svc-2');
+    assert.equal(warning.student_name, 'דנה כהן');
+    assert.equal(warning.service_name, 'רכיבה');
+    assert.equal(warning.template_id, 'tpl-1');
+    assert.deepEqual(warning.repair_targets.map((target) => target.path), [
+      '/students/st-1/financial',
+      '/calendar/templates?edit_template_id=tpl-1',
+    ]);
   });
 
-  it('returns warning when no auth matches student+service combination', () => {
-    const candidate = { student_id: 'st-A', service_id: 'svc-A', target_date: '2026-04-20' };
-    const otherAuth = { ...ACTIVE_AUTH, student_id: 'st-B', service_id: 'svc-B' };
-    const warning = buildHmoCoverageWarning(candidate, [otherAuth]);
-    assert.ok(warning);
-    assert.equal(warning.reason, 'no_authorization_found');
-  });
-});
-
-describe('buildHmoCoverageWarning — authorization found but not active', () => {
-  it('returns warning when authorization status is cancelled', () => {
-    const candidate = { student_id: 'st-3', service_id: 'svc-3', target_date: '2026-04-20' };
-    const auth = { ...ACTIVE_AUTH, student_id: 'st-3', service_id: 'svc-3', status: 'cancelled' };
-    const warning = buildHmoCoverageWarning(candidate, [auth]);
-    assert.ok(warning);
-    assert.equal(warning.reason, 'no_active_authorization');
-    assert.equal(warning.severity, 'warning');
+  it('reads the date and time of a UTC instant in Israel time (00:30 on 20.04 is 21:30Z on 19.04)', () => {
+    const warning = warningFor([{ ...AUTH, status: 'cancelled' }], {
+      candidate: { ...CANDIDATE, datetime_start: '2026-04-19T21:30:00.000Z' },
+    });
+    assert.equal(warning.target_date, '2026-04-20');
+    assert.equal(warning.time_of_day, '00:30:00');
   });
 
-  it('returns warning when authorization status is expired', () => {
-    const candidate = { student_id: 'st-3', service_id: 'svc-3', target_date: '2026-04-20' };
-    const auth = { ...ACTIVE_AUTH, student_id: 'st-3', service_id: 'svc-3', status: 'expired' };
-    const warning = buildHmoCoverageWarning(candidate, [auth]);
-    assert.ok(warning);
-    assert.equal(warning.reason, 'no_active_authorization');
-  });
-});
-
-describe('buildHmoCoverageWarning — active authorization outside date range', () => {
-  it('returns warning when target date is before valid_from', () => {
-    const candidate = { student_id: 'st-4', service_id: 'svc-4', target_date: '2026-03-31' };
-    const auth = { ...ACTIVE_AUTH, student_id: 'st-4', service_id: 'svc-4' };
-    const warning = buildHmoCoverageWarning(candidate, [auth]);
-    assert.ok(warning);
-    assert.equal(warning.reason, 'no_active_authorization_for_date');
+  it('prefers the candidate\'s own target date and time when it has them', () => {
+    const warning = warningFor([{ ...AUTH, status: 'cancelled' }], {
+      candidate: { ...CANDIDATE, target_date: '2026-04-21', time_of_day: '09:15:00' },
+    });
+    assert.equal(warning.target_date, '2026-04-21');
+    assert.equal(warning.time_of_day, '09:15:00');
   });
 
-  it('returns warning when target date is after expires_at', () => {
-    const candidate = { student_id: 'st-4', service_id: 'svc-4', target_date: '2026-05-01' };
-    const auth = { ...ACTIVE_AUTH, student_id: 'st-4', service_id: 'svc-4' };
-    const warning = buildHmoCoverageWarning(candidate, [auth]);
-    assert.ok(warning);
-    assert.equal(warning.reason, 'no_active_authorization_for_date');
-  });
-});
-
-describe('buildHmoCoverageWarning — active authorization covers date (no warning)', () => {
-  it('returns null when active authorization covers target date', () => {
-    const candidate = {
-      template_id: 'tpl-1',
-      student_id: 'st-1',
-      service_id: 'svc-1',
-      target_date: '2026-04-20',
-      datetime_start: '2026-04-20T15:00:00',
-    };
-    const warning = buildHmoCoverageWarning(candidate, [ACTIVE_AUTH]);
-    assert.equal(warning, null);
-  });
-
-  it('returns null on valid_from boundary (inclusive)', () => {
-    const candidate = { student_id: 'st-1', service_id: 'svc-1', target_date: '2026-04-01' };
-    assert.equal(buildHmoCoverageWarning(candidate, [ACTIVE_AUTH]), null);
-  });
-
-  it('returns null on expires_at boundary (inclusive)', () => {
-    const candidate = { student_id: 'st-1', service_id: 'svc-1', target_date: '2026-04-30' };
-    assert.equal(buildHmoCoverageWarning(candidate, [ACTIVE_AUTH]), null);
-  });
-
-  it('returns null when one auth is expired but another active auth covers the date', () => {
-    const candidate = { student_id: 'st-1', service_id: 'svc-1', target_date: '2026-05-15' };
-    const expired = { ...ACTIVE_AUTH, id: 'auth-old', expires_at: '2026-04-30' };
-    const current = { ...ACTIVE_AUTH, id: 'auth-new', valid_from: '2026-05-01', expires_at: '2026-05-31' };
-    assert.equal(buildHmoCoverageWarning(candidate, [expired, current]), null);
-  });
-
-  it('returns warning when multiple auths exist but none cover the target date', () => {
-    const candidate = { student_id: 'st-1', service_id: 'svc-1', target_date: '2026-06-15' };
-    const auth1 = { ...ACTIVE_AUTH, id: 'a1', expires_at: '2026-04-30' };
-    const auth2 = { ...ACTIVE_AUTH, id: 'a2', valid_from: '2026-05-01', expires_at: '2026-05-31' };
-    const warning = buildHmoCoverageWarning(candidate, [auth1, auth2]);
-    assert.ok(warning);
-    assert.equal(warning.reason, 'no_active_authorization_for_date');
+  it('a lesson with no template links only to the student', () => {
+    const warning = warningFor([{ ...AUTH, status: 'cancelled' }], { candidate: { ...CANDIDATE, template_id: null } });
+    assert.deepEqual(warning.repair_targets.map((target) => target.type), ['student_profile']);
   });
 });

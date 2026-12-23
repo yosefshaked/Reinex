@@ -57,29 +57,6 @@ export function clientStatusOnDate(rows, dateKey, clientProfileId = '') {
 }
 
 /**
- * How a client shows on `todayKey`: `active`; `suspended` with the date the next "active" version
- * starts; or `inactive` with no return date.
- */
-export function describeClientStatus(rows, todayKey, clientProfileId = '') {
-  const today = normalizeDateKey(todayKey);
-  if (clientStatusOnDate(rows, today, clientProfileId) === 'active') {
-    return { state: 'active', returns_on: null };
-  }
-  const comingBack = versionsOf(rows, clientProfileId)
-    .find((version) => version.effective_date > today && version.status === 'active');
-  return comingBack
-    ? { state: 'suspended', returns_on: comingBack.effective_date }
-    : { state: 'inactive', returns_on: null };
-}
-
-/** The students whose client is active on the date; lesson generation creates lessons only for them. */
-export function filterStudentsActiveOnDate(students, rows, dateKey) {
-  return (Array.isArray(students) ? students : []).filter((student) => (
-    clientStatusOnDate(rows, dateKey, student?.client_profile_id) === 'active'
-  ));
-}
-
-/**
  * Every status version of an organisation, a page at a time. The org has a few rows per client at
  * most, so this reads them all instead of sending a list of client ids in the request URL.
  */

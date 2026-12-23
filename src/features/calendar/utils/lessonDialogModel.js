@@ -99,11 +99,6 @@ export function shouldShowGraceWaiver(policy, status) {
   return isGraceEligibleStatus(normalizedStatus) && Boolean(policy?.[normalizedStatus]);
 }
 
-export function getCancellationStatusLabel(status) {
-  if (normalizeInstanceStatus(status) === 'cancelled') return 'שיעור בוטל';
-  return 'ביטול';
-}
-
 export function getDisplayInstance(instance) {
   if (!instance || typeof instance !== 'object') {
     return instance;
@@ -321,16 +316,6 @@ export function getCompensationDecisionLabel(decision) {
   return 'יש לבחור';
 }
 
-export function formatAgorotPreview(value) {
-  const amount = Number(value || 0);
-  return new Intl.NumberFormat('he-IL', {
-    style: 'currency',
-    currency: 'ILS',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(toShekel(amount));
-}
-
 export function getPreviewImpactClass(severity) {
   if (severity === 'blocking') {
     return 'border-red-200 bg-red-50 text-red-950';
@@ -355,18 +340,6 @@ export function getOpenActionToneClass(tone) {
   return 'border-slate-200 bg-white text-slate-900';
 }
 
-export function getOpenActionTab(actionId) {
-  if (actionId === 'attendance') return 'participants';
-  if (actionId === 'reminders') return 'participants';
-  if (actionId === 'documentation') return 'workflow';
-  if (actionId === 'exception') return 'overview';
-  return 'overview';
-}
-
-export function isResolvedParticipantStatus(status) {
-  return ['attended', 'no_show', 'cancelled_student', 'cancelled_clinic'].includes(String(status || '').trim().toLowerCase());
-}
-
 export function getImpactGroupMeta(type) {
   if (['billing_reversal', 'billing_charge', 'billing_update', 'billing_blocked', 'post_coverage_charge'].includes(type)) {
     return { key: 'billing', label: 'חיוב כספי', borderClass: 'border-amber-200', bgClass: 'bg-amber-50/70' };
@@ -381,20 +354,6 @@ export function getImpactGroupMeta(type) {
     return { key: 'hmo', label: 'גורם מממן', borderClass: 'border-fuchsia-200', bgClass: 'bg-fuchsia-50/70' };
   }
   return { key: 'workflow', label: 'זרימת שיעור', borderClass: 'border-slate-200', bgClass: 'bg-slate-50/70' };
-}
-
-export function groupPreviewImpacts(impacts) {
-  const groups = [];
-  for (const impact of Array.isArray(impacts) ? impacts : []) {
-    const meta = getImpactGroupMeta(impact?.type);
-    let group = groups.find((entry) => entry.key === meta.key);
-    if (!group) {
-      group = { ...meta, impacts: [] };
-      groups.push(group);
-    }
-    group.impacts.push(impact);
-  }
-  return groups;
 }
 
 export function buildConflictLines(baseInstance, latestInstance, participantId) {

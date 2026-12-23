@@ -32,12 +32,6 @@ export function describeAuthorizationSlot(line) {
   return slot;
 }
 
-/** "#88231 · 3/12", "#88231" or "—". */
-export function describeAuthorization(line) {
-  const reference = line?.authorization_reference ? `#${line.authorization_reference}` : '';
-  return [reference, describeAuthorizationSlot(line)].filter(Boolean).join(' · ') || '—';
-}
-
 export function describeStage(line) {
   if (line?.stage === 'submitted' && line?.anomaly) return 'הוגש · השתנה';
   return STAGE_LABELS[line?.stage] || '';

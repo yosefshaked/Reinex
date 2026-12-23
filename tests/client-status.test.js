@@ -9,8 +9,6 @@ import { describe, it } from 'node:test';
 import {
   CLIENT_STATUS_KEY,
   clientStatusOnDate,
-  describeClientStatus,
-  filterStudentsActiveOnDate,
 } from '../api/_shared/client-status.js';
 
 const CLIENT = 'client-1';
@@ -50,33 +48,3 @@ describe('clientStatusOnDate', () => {
   });
 });
 
-describe('describeClientStatus: how a template shows the student', () => {
-  it('shows a temporary suspension with its return date', () => {
-    assert.deepEqual(describeClientStatus(SUSPENDED_NOVEMBER, '2026-11-15'), { state: 'suspended', returns_on: '2026-12-01' });
-  });
-
-  it('shows an inactive client with no return date as inactive', () => {
-    assert.deepEqual(describeClientStatus([statusRow('2026-11-01', 'inactive')], '2026-11-15'), { state: 'inactive', returns_on: null });
-  });
-
-  it('shows an active client as active, even with a suspension ahead', () => {
-    assert.deepEqual(describeClientStatus([statusRow('2026-12-20', 'inactive')], '2026-12-08'), { state: 'active', returns_on: null });
-  });
-});
-
-describe('filterStudentsActiveOnDate: lesson generation skips a student who is not active', () => {
-  const students = [
-    { id: 'student-1', client_profile_id: CLIENT },
-    { id: 'student-2', client_profile_id: 'client-2' },
-  ];
-
-  it('drops a suspended student on a date inside the suspension and keeps the rest', () => {
-    const ids = filterStudentsActiveOnDate(students, SUSPENDED_NOVEMBER, '2026-11-02').map((student) => student.id);
-    assert.deepEqual(ids, ['student-2']);
-  });
-
-  it('keeps the suspended student on the first date back', () => {
-    const ids = filterStudentsActiveOnDate(students, SUSPENDED_NOVEMBER, '2026-12-07').map((student) => student.id);
-    assert.deepEqual(ids, ['student-1', 'student-2']);
-  });
-});

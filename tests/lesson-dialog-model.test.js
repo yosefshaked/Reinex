@@ -12,14 +12,10 @@ import {
   buildRateSelectionKey,
   buildSchedulingOverrideMetadata,
   resolveEditClockChangeNotice,
-  formatAgorotPreview,
-  getCancellationStatusLabel,
   getDisplayInstance,
   getDisplayParticipants,
   getImpactGroupMeta,
-  getOpenActionTab,
   getParticipantStatusLabel,
-  groupPreviewImpacts,
   hasAttendanceMarkChanged,
   resolveExcuseRequestField,
   absenceCompensationChoice,
@@ -27,7 +23,6 @@ import {
   absencePayDecisionToSend,
   readStoredAttendanceMark,
   isCancellationStatus,
-  isResolvedParticipantStatus,
   normalizeInstanceStatus,
   pickMissingRateForSelection,
   readMissingLessonRate,
@@ -90,22 +85,11 @@ describe('lessonDialogModel: constants and status helpers', () => {
     assert.equal(normalizeInstanceStatus(undefined), '');
   });
 
-  it('isCancellationStatus / getCancellationStatusLabel follow the normalized status', () => {
+  it('isCancellationStatus follows the normalized status', () => {
     assert.equal(isCancellationStatus('cancelled'), true);
     assert.equal(isCancellationStatus('cancelled_clinic'), true);
     assert.equal(isCancellationStatus('no_show'), true);
     assert.equal(isCancellationStatus('scheduled'), false);
-    assert.equal(getCancellationStatusLabel('cancelled_student'), 'שיעור בוטל');
-    assert.equal(getCancellationStatusLabel('scheduled'), 'ביטול');
-  });
-
-  it('isResolvedParticipantStatus accepts only final participant statuses', () => {
-    for (const status of ['attended', 'no_show', 'cancelled_student', 'cancelled_clinic', ' ATTENDED ']) {
-      assert.equal(isResolvedParticipantStatus(status), true, status);
-    }
-    for (const status of ['scheduled', 'cancelled', 'completed', '', null]) {
-      assert.equal(isResolvedParticipantStatus(status), false, String(status));
-    }
   });
 
   it('getParticipantStatusLabel maps known statuses and defaults to "scheduled"', () => {
@@ -545,9 +529,9 @@ describe('lessonDialogModel: resolveMutationError', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Preview impacts / open actions / small formatters
+// Preview impact groups / small formatters
 // ---------------------------------------------------------------------------
-describe('lessonDialogModel: groupPreviewImpacts / getOpenActionTab / formatters', () => {
+describe('lessonDialogModel: impact groups / formatters', () => {
   it('getImpactGroupMeta maps impact types to groups, defaulting to workflow', () => {
     assert.equal(getImpactGroupMeta('billing_charge').key, 'billing');
     assert.equal(getImpactGroupMeta('post_coverage_charge').key, 'billing');
@@ -560,59 +544,6 @@ describe('lessonDialogModel: groupPreviewImpacts / getOpenActionTab / formatters
       borderClass: 'border-slate-200',
       bgClass: 'bg-slate-50/70',
     });
-  });
-
-  it('groups impacts in order of first appearance, keeping input order within a group', () => {
-    const impacts = [
-      { id: 1, type: 'instructor_earning_add' },
-      { id: 2, type: 'billing_charge' },
-      { id: 3, type: 'status_change' },
-      { id: 4, type: 'billing_reversal' },
-      { id: 5, type: 'hmo_split_detail' },
-      { id: 6, type: 'instructor_attendance_update' },
-      { id: 7, type: 'instructor_earning_reversal' },
-    ];
-    const groups = groupPreviewImpacts(impacts);
-    assert.deepEqual(groups.map((group) => group.key), ['payroll', 'billing', 'workflow', 'hmo', 'attendance']);
-    assert.deepEqual(groups.map((group) => group.impacts.map((impact) => impact.id)), [[1, 7], [2, 4], [3], [5], [6]]);
-    assert.deepEqual(
-      groups.map((group) => group.label),
-      ['שכר מדריך', 'חיוב כספי', 'זרימת שיעור', 'גורם מממן', 'נוכחות מדריך'],
-    );
-    assert.equal(groups[0].impacts[0], impacts[0], 'impacts are kept by reference');
-  });
-
-  it('returns [] for non-array input and puts null entries in the workflow group', () => {
-    assert.deepEqual(groupPreviewImpacts(null), []);
-    assert.deepEqual(groupPreviewImpacts({ type: 'billing_charge' }), []);
-    const groups = groupPreviewImpacts([null]);
-    assert.equal(groups.length, 1);
-    assert.equal(groups[0].key, 'workflow');
-    assert.deepEqual(groups[0].impacts, [null]);
-  });
-
-  it('getOpenActionTab routes each open action to its dialog tab', () => {
-    const expected = {
-      attendance: 'participants',
-      reminders: 'participants',
-      documentation: 'workflow',
-      // The billing, HMO and closure actions were removed with lesson closure (stage 7 S6).
-      billing: 'overview',
-      closure: 'overview',
-      exception: 'overview',
-      anything_else: 'overview',
-    };
-    for (const [actionId, tab] of Object.entries(expected)) {
-      assert.equal(getOpenActionTab(actionId), tab, actionId);
-    }
-    assert.equal(getOpenActionTab(undefined), 'overview');
-  });
-
-  it('formatAgorotPreview formats agorot as ILS with two decimals', () => {
-    const formatted = formatAgorotPreview(12345);
-    assert.match(formatted, /123\.45/);
-    assert.match(formatted, /₪/);
-    assert.match(formatAgorotPreview(null), /0\.00/);
   });
 
   it('shortId keeps the last 8 characters', () => {

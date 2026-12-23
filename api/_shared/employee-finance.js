@@ -919,11 +919,6 @@ export function resolveLeaveDayDetail({ targetDate, ...facts }) {
   return createLeaveDayValuer(facts).detailOf(targetDate);
 }
 
-/** The value of one full leave day on `targetDate`, in agorot (see createLeaveDayValuer). */
-export function resolveLeaveDayValue(params) {
-  return resolveLeaveDayDetail(params).value;
-}
-
 /**
  * What an employee is owed for a period: every part they actually have rates for, added together.
  *
