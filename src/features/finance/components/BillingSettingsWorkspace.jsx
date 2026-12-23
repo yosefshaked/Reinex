@@ -68,6 +68,7 @@ export default function BillingSettingsWorkspace({
     setEffectiveDate,
     changedKeys,
     loading: loadingPolicy,
+    loadFailed: policyLoadFailed,
     saving: savingPolicy,
   } = policies;
   const disabled = !canMutateBillingPolicy || savingPolicy || loadingPolicy;
@@ -138,7 +139,7 @@ export default function BillingSettingsWorkspace({
             </p>
           </div>
           {canMutateBillingPolicy ? (
-            <Button onClick={() => void handleSave()} disabled={savingPolicy || loadingPolicy || changedKeys.length === 0}>
+            <Button onClick={() => void handleSave()} disabled={savingPolicy || loadingPolicy || policyLoadFailed || changedKeys.length === 0}>
               {savingPolicy ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
               שמור מדיניות
             </Button>

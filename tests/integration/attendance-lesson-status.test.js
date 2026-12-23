@@ -19,6 +19,7 @@ import { before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import attendanceHandler from '../../api/calendar-attendance/index.js';
+import { createActorClient } from '../../api/_shared/history-actor.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
 const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -32,9 +33,8 @@ if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(SUPABASE_URL).hostname
   process.exit(1);
 }
 
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+// Seeds go through the history actor: a tracked table refuses a write with no actor (history_log).
+const admin = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
 
 async function insertRow(table, row) {
   const { data, error } = await admin.from(table).insert(row).select('*').single();
@@ -58,7 +58,7 @@ async function seedOrg(role = 'admin') {
   const employee = await insertRow('Employees', {
     org_id: org.id, first_name: 'מדריך', last_name: 'בדיקה', employee_id: `attendance-${RUN_ID}`,
   });
-  return { orgId: org.id, token: session.session.access_token, serviceId: service.id, employeeId: employee.id };
+  return { orgId: org.id, userId: created.user.id, token: session.session.access_token, serviceId: service.id, employeeId: employee.id };
 }
 
 /** A lesson two days ago with the given participants, all scheduled. */
@@ -91,6 +91,22 @@ async function readLesson(lessonId) {
   const { data, error } = await admin.from('lesson_instances').select('status, version, metadata').eq('id', lessonId).single();
   if (error) throw error;
   return data;
+}
+
+/** Calls api/calendar-attendance as the org's user; returns the response. */
+async function callAttendance(org, body) {
+  const context = {
+    env: { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY },
+    log: Object.assign(() => {}, { info: () => {}, warn: () => {}, error: () => {} }),
+    res: null,
+  };
+  await attendanceHandler(context, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${org.token}`, 'x-org-id': org.orgId },
+    query: {},
+    body: { org_id: org.orgId, ...body },
+  });
+  return context.res;
 }
 
 /** Marks one participant as the lesson dialog does: with the lesson's and the participant's versions. */
@@ -147,5 +163,57 @@ describe('attendance moves the lesson status (local stack)', () => {
     const { lesson, participants } = await seedPastLesson(office, 1);
     await mark(office, lesson.id, participants[0].id, 'attended');
     assert.equal((await readLesson(lesson.id)).status, 'completed');
+  });
+
+  it('a participant of another lesson is not found, for a save and for a preview', async () => {
+    const first = await seedPastLesson(org, 1);
+    const second = await seedPastLesson(org, 1);
+    const save = await callAttendance(org, {
+      instance_id: first.lesson.id, participant_id: second.participants[0].id, participant_status: 'attended',
+    });
+    assert.equal(save.status, 404);
+    const preview = await callAttendance(org, {
+      action: 'preview-participant-status-change', instance_id: first.lesson.id, participant_id: second.participants[0].id,
+      participant_status: 'no_show',
+    });
+    assert.equal(preview.status, 404);
+    const reminder = await callAttendance(org, {
+      action: 'update-reminder', instance_id: first.lesson.id, participant_id: second.participants[0].id, reminder_sent: true,
+    });
+    assert.equal(reminder.status, 404);
+  });
+
+  it('a waiver already in place keeps who waived it, when and why when the absence is saved again', async () => {
+    const { lesson, participants } = await seedPastLesson(org, 1);
+    const id = participants[0].id;
+    const first = await callAttendance(org, {
+      instance_id: lesson.id, participant_id: id, participant_status: 'no_show', is_excused: true, reason: 'חולה',
+    });
+    assert.ok(first.status < 300, JSON.stringify(first.body));
+    const read = async () => (await admin.from('lesson_participants')
+      .select('charge_waived_at, charge_waiver_reason, charge_waived_by').eq('id', id).single()).data;
+    const waived = await read();
+    assert.equal(waived.charge_waiver_reason, 'חולה');
+    const again = await callAttendance(org, {
+      instance_id: lesson.id, participant_id: id, participant_status: 'no_show', is_excused: true, reason: 'אחר', notes: 'עדכון הערה',
+    });
+    assert.ok(again.status < 300, JSON.stringify(again.body));
+    assert.deepEqual(await read(), waived, 'the waiver is the first one, untouched');
+  });
+
+  it('an instructor changes the reminder marks of their own lessons only', async () => {
+    const teacher = await seedOrg('member');
+    await admin.from('Employees').update({ user_id: teacher.userId }).eq('id', teacher.employeeId);
+    const own = await seedPastLesson(teacher, 1);
+    const ok = await callAttendance(teacher, {
+      action: 'update-reminder', instance_id: own.lesson.id, participant_id: own.participants[0].id, reminder_sent: true,
+    });
+    assert.ok(ok.status < 300, JSON.stringify(ok.body));
+    const other = await insertRow('Employees', { org_id: teacher.orgId, first_name: 'אחר', last_name: 'מדריך', employee_id: `other-${RUN_ID}` });
+    await admin.from('lesson_instances').update({ instructor_employee_id: other.id }).eq('id', own.lesson.id);
+    const refused = await callAttendance(teacher, {
+      action: 'update-reminder', instance_id: own.lesson.id, participant_id: own.participants[0].id, reminder_sent: false,
+    });
+    assert.equal(refused.status, 403);
   });
 });

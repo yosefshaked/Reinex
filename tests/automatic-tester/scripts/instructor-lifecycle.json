@@ -148,10 +148,10 @@
         },
         {
           "id": "pick-student",
-          "description": "The first student of the test organisation, one of the clean baseline students setup creates (service key, read only)",
+          "description": "The first student of the test organisation who is active today (client_status_today; service key, read only)",
           "action": "apiCall",
           "method": "GET",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/students?select=id,client_profile:client_profiles!inner(first_name)&org_id=eq.{{TEST_ORG_ID}}&order=created_at.asc&limit=1",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/students?select=id,client_profile:client_profiles!inner(first_name),status:client_status_today!inner(is_active)&org_id=eq.{{TEST_ORG_ID}}&status.is_active=eq.true&order=created_at.asc&limit=1",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
             "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"

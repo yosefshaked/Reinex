@@ -184,14 +184,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
       await authenticatedFetch('billing', {
         session,
         method: 'POST',
-        // Dated now: the statement shows the cancellation on the day it was made, not on the payment's date.
-        body: {
-          org_id: activeOrgId,
-          action: 'reverse_transaction',
-          transaction_id: cancelLine.id,
-          reason_code: 'manual_reversal',
-          effective_at: new Date().toISOString(),
-        },
+        body: { org_id: activeOrgId, action: 'reverse_transaction', transaction_id: cancelLine.id, reason_code: 'manual_reversal' },
       });
       toast.success(cancelLine.kind === 'payment' ? 'התשלום בוטל.' : 'ההתאמה בוטלה.');
       setCancelLine(null);
