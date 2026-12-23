@@ -1293,7 +1293,7 @@
     {
       "id": "ui-moved-line-stays-in-month",
       "name": "UI – A submitted lesson moved to next month stays in the month it was submitted for (stage 7 S7f)",
-      "description": "The current month's line is marked attended again, then its lesson is moved to the first of next month through the real calendar endpoint. The line stays in this month with the date it was submitted for, its note gives the new date and the day of the move (read from the change history), and next month does not show it.",
+      "description": "The current month's line is marked attended again, then its lesson is moved to the first of next month through the real calendar endpoint. The move preview first warns that the lesson was submitted (the calendar asks to confirm). The line stays in this month with the date it was submitted for, its note gives the new date and the day of the move (read from the change history), and next month does not show it.",
       "steps": [
         {
           "id": "mark-attended-again",
@@ -1309,6 +1309,30 @@
             "is_excused": false
           },
           "expectedStatus": 200
+        },
+        {
+          "id": "move-preview-warns",
+          "action": "apiCall",
+          "description": "The move preview warns that the lesson was already submitted to the fund; the move waits for the confirmation",
+          "method": "PUT",
+          "endpoint": "/api/calendar/instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "id": "{{CURR_INSTANCE_ID}}",
+            "datetime_start": "{{NEXT_MONTH_FIRST_DAY}}T08:00:00Z",
+            "metadata": {
+              "scheduling_override": {
+                "reason": "בדיקת העברת שיעור שהוגש לקופה"
+              }
+            },
+            "action": "preview-update-instance"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "preview.can_apply": true,
+            "preview.impacts.1.type": "hmo_submitted",
+            "preview.impacts.1.severity": "warning"
+          }
         },
         {
           "id": "move-lesson",

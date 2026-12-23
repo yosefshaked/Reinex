@@ -44,6 +44,7 @@ import {
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
 import { createActorClient } from '../_shared/history-actor.js';
+import { countSubmittedParticipantsOfLesson } from '../_shared/hmo-pipeline.js';
 
 const MAX_BODY_BYTES = 128 * 1024;
 
@@ -146,6 +147,7 @@ function buildUpdateInstancePreview({
   serviceChanged,
   schedulingOverrideBefore,
   schedulingOverrideAfter,
+  submittedCount = 0,
 }) {
   const changes = [
     buildEditFieldChange('datetime_start', 'מועד', existingInstance.datetime_start, target.datetimeStart),
@@ -176,6 +178,21 @@ function buildUpdateInstancePreview({
       severity: 'info',
       label: 'שיבוץ',
       message: 'מועד השיעור או פרטי השיבוץ יעודכנו.',
+    });
+  }
+
+  // A lesson already submitted to a fund moves to another day: the fund was billed for the old day
+  // (owner decision 2026-12-23). The move is still allowed; the preview's confirmation is the stop.
+  const movedDay = localDateKey(target.datetimeStart) !== localDateKey(existingInstance.datetime_start);
+  if (movedDay && submittedCount > 0) {
+    const oldDay = localDateKey(existingInstance.datetime_start).split('-').reverse().slice(0, 2).join('.');
+    impacts.push({
+      type: 'hmo_submitted',
+      severity: 'warning',
+      label: 'הוגש לקופה',
+      message: submittedCount === 1
+        ? `השיעור כבר הוגש לקופה לתאריך ${oldDay}. אחרי ההעברה יש לעדכן את הקופה בתאריך החדש.`
+        : `${submittedCount} משתתפים בשיעור כבר הוגשו לקופה לתאריך ${oldDay}. אחרי ההעברה יש לעדכן את הקופה בתאריך החדש.`,
     });
   }
 
@@ -1392,8 +1409,15 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
       return respond(context, 403, { message: 'forbidden' });
     }
 
+    let submittedCount = 0;
+    try {
+      submittedCount = await countSubmittedParticipantsOfLesson(client, orgId, existingInstance.id);
+    } catch (submittedError) {
+      return respondTrackedCalendarError({ message: 'failed_to_load_hmo_submissions', error: submittedError });
+    }
     const preview = buildUpdateInstancePreview({
       existingInstance,
+      submittedCount,
       target: {
         datetimeStart: body.datetime_start || existingInstance.datetime_start,
         durationMinutes: targetDurationMinutes,

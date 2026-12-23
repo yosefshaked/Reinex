@@ -482,6 +482,30 @@ async function loadMonthClosures(client, orgId, providerId, serviceMonth) {
 }
 
 /**
+ * How many participants of a lesson have an active HMO submission (not voided, not rejected): the
+ * calendar warns before such a lesson moves to another date, since the fund was billed for its date
+ * (owner decision 2026-12-23).
+ */
+export async function countSubmittedParticipantsOfLesson(client, orgId, lessonInstanceId) {
+  const { data: participants, error } = await withOrgScope(client, 'lesson_participants', orgId)
+    .select('id')
+    .eq('lesson_instance_id', lessonInstanceId);
+  if (error) throw error;
+  const ids = (participants || []).map((row) => text(row.id)).filter(Boolean);
+  if (ids.length === 0) return 0;
+  const { data, error: submissionsError } = await selectInChunks(
+    () => withOrgScope(client, 'insurance_submissions', orgId)
+      .select('lesson_participant_id')
+      .is('voided_at', null)
+      .is('rejected_at', null),
+    'lesson_participant_id',
+    ids,
+  );
+  if (submissionsError) throw submissionsError;
+  return new Set((data || []).map((row) => text(row.lesson_participant_id))).size;
+}
+
+/**
  * The submitted lines whose lesson date changed after their submission (hmo_moved_submissions), with
  * from/to those whose date then or today is in the range; all of them without a range.
  */
