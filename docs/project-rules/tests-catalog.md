@@ -111,6 +111,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/automatic-tester/engine/local-mail.test.js`](../../tests/automatic-tester/engine/local-mail.test.js) | The tester's mail check reads the same link in both bodies. |
 | [`form-sending`](../../tests/automatic-tester/scripts/form-sending.json) (scenario) | Sending a form from every entry point. |
 | [`required-forms-workflow`](../../tests/automatic-tester/scripts/required-forms-workflow.json) (scenario) | A required form from its template to the public submission. |
+| [`session-reports-gate`](../../tests/automatic-tester/scripts/session-reports-gate.json) (scenario) | With session reports off, no report form type on the forms page and no report form section in the service dialog. |
 
 ### Billing, HMO, payroll and leave ([`80`](80-finance-billing-payroll.md))
 | Test | What it proves |
