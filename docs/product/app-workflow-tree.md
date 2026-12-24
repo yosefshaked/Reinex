@@ -345,6 +345,7 @@ System Admin
 │   └── Encryption Keys → /system-admin/encryption-keys  [coming soon]
 ├── Customers
 │   ├── Organizations → /system-admin/organizations
+│   │   └── Org drawer — tabs: Overview (details, members, activity, import cleanup) | Features (turn the org's features on and off)
 │   ├── Users → /system-admin/users
 │   └── Impersonation Queue → /system-admin/impersonation-queue
 ├── Operations

@@ -50,6 +50,14 @@ A console write job uses `POST` with `tool` in the body and follows this pattern
 
 If you only add to `LIVE_ELEMENTS` but forget the `<Route>`, navigation will hit the catch-all `path="*"` and redirect loop (triggers repeated `is_system_admin` checks visible as network spam).
 
+## Org features — Organizations → Features
+
+The organization drawer has two tabs: **Overview** (details, members, activity, import cleanup) and **Features**, where the system admin turns an org's features on and off and sets their values (`organizations.permissions`).
+
+- **The catalog.** [`../../api/_shared/org-features.js`](../../api/_shared/org-features.js) `ORG_FEATURES` lists every `permission_registry` key with its label, a one-line explanation of what it does in the code today, its kind (`boolean`, `number`, `storage_access`) and its status: `available`, `not_available` (setting it has no effect yet; the tab tags it "Not available yet") or `global` (the code reads only the registry default; the tab shows it read-only as "Same for all orgs"). **Why:** the admin must know what a switch really does before turning it on for a customer.
+- **Adding or changing a feature.** A new registry key needs its seed row in `database/setup-sql.js` (and a migration for existing databases) and a catalog entry. When a feature is built or removed, change its status and explanation in the same change. `api/_shared/org-features.test.js` fails when a key and the catalog differ, when an `available` key is read by no code, or when an explanation is longer than one line.
+- **Writing.** `system-admin-org-features` (GET `?org_id`, POST `{ org_id, key, value }`) accepts only catalog keys and values of their kind. Every console write of an org permission goes through `setOrgPermission`, the Backups gate included: it updates only while `updated_at` is unchanged and retries on the new row, so two changes never overwrite each other, and it writes one `audit_log` row (`permission.enabled`, `permission.disabled` or `permission.updated`, with the previous value). **Why:** the audit row is the record of who turned on what for a customer.
+
 ## `admin_data` Table — Generic Module Storage
 
 Modules that need shared persistent state (Incidents, Knowledge Base, Future Ideas, Compliance, Announcements) use the `admin_data` table via the `system-admin-store` endpoint and the `useAdminStore` hook.

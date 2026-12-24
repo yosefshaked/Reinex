@@ -168,6 +168,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`api/_shared/email-log.test.js`](../../api/_shared/email-log.test.js) | A sent email is logged. |
+| [`api/_shared/org-features.test.js`](../../api/_shared/org-features.test.js) | The features catalog matches the registry, an available feature is read by code, values are checked by kind, and a write keeps a concurrent change and is audited. |
+| [`tests/integration/org-features.test.js`](../../tests/integration/org-features.test.js) | The Features tab endpoint lists, sets and audits an org feature, and refuses a wrong value or a user who is not a system admin. |
 
 ### Repository tools ([`00`](00-core-rules.md))
 | Test | What it proves |

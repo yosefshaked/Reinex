@@ -161,6 +161,7 @@ export const AUDIT_ACTIONS = {
   // Permissions
   PERMISSION_ENABLED: 'permission.enabled',
   PERMISSION_DISABLED: 'permission.disabled',
+  PERMISSION_UPDATED: 'permission.updated',
   
   // Membership
   MEMBER_INVITED: 'member.invited',

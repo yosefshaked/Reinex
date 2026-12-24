@@ -4591,21 +4591,11 @@ INSERT INTO public.permission_registry (
     'can_use_custom_logo_on_exports',
     'Custom Logo on Exports',
     'לוגו מותאם ביצוא',
-    'Allow organization to display their custom logo alongside TutTiud logo on PDF exports',
-    'אפשר לארגון להציג את הלוגו המותאם שלו לצד לוגו TutTiud ביצוא PDF',
+    'Allow organization to print its custom logo on PDF exports',
+    'אפשר לארגון להדפיס את הלוגו המותאם שלו בייצוא PDF',
     'false'::jsonb,
     'branding',
     true
-  ),
-  (
-    'invitation_expiry_seconds',
-    'Invitation Expiry Seconds',
-    'שניות תוקף הזמנה',
-    'Number of seconds until invitation links expire (global). Overrides Supabase auth config if set.',
-    'מספר שניות עד פקיעת קישורי הזמנה (גלובלי). דורס את הגדרת Supabase אם מוגדר.',
-    '36399'::jsonb,
-    'features',
-    false
   ),
   (
     'logo_enabled',

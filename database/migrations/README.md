@@ -116,3 +116,6 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
   and lesson charges and `get_student_remaining_balance` are dropped (it fails if one is still there), and
   `client_profiles.is_active` where 0008 left it. Run it before `setup-sql.js`, which adds the ledger owner
   trigger and the history trigger of `lesson_participants` without `commitment_id`.
+- `0021_org_feature_registry.sql` - `invitation_expiry_seconds` is removed from `permission_registry` and from
+  every org's permissions (no code read it), and the registry texts of `can_use_custom_logo_on_exports` no
+  longer name the old product.

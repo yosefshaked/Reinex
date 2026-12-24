@@ -61,6 +61,7 @@ const ACTION_LABELS_HE = {
   'logo.updated': 'לוגו הארגון עודכן',
   'permission.enabled': 'הרשאה הופעלה',
   'permission.disabled': 'הרשאה הושבתה',
+  'permission.updated': 'הגדרת הרשאה עודכנה',
 
   // Legacy uppercase variants
   STUDENT_CREATED: 'נוצר תלמיד חדש',
