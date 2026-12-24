@@ -67,14 +67,6 @@ export const ORG_FEATURES = Object.freeze([
     status: 'not_available',
   },
   {
-    key: 'can_reupload_legacy_reports',
-    group: 'Sessions',
-    label: 'Re-upload legacy reports',
-    description: "Replaces a student's legacy reports by uploading the file again; no screen offers it yet.",
-    kind: 'boolean',
-    status: 'not_available',
-  },
-  {
     key: 'logo_enabled',
     group: 'Branding',
     label: 'Custom logo',

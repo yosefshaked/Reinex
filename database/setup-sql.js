@@ -4578,16 +4578,6 @@ INSERT INTO public.permission_registry (
     true
   ),
   (
-    'can_reupload_legacy_reports',
-    'Re-upload Legacy Session Reports',
-    'העלאה חוזרת של דוחות עבר',
-    'Allow organization admins/owners to upload legacy session records for a student more than once (subsequent uploads replace previous legacy data).',
-    'מאפשר למנהלי ובעלי הארגון להעלות מחדש נתוני מפגשי עבר לתלמיד יותר מפעם אחת (העלאה חדשה מחליפה נתונים קודמים).',
-    'false'::jsonb,
-    'features',
-    true
-  ),
-  (
     'can_use_custom_logo_on_exports',
     'Custom Logo on Exports',
     'לוגו מותאם ביצוא',

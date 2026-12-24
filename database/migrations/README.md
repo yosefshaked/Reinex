@@ -119,3 +119,6 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
 - `0021_org_feature_registry.sql` - `invitation_expiry_seconds` is removed from `permission_registry` and from
   every org's permissions (no code read it), and the registry texts of `can_use_custom_logo_on_exports` no
   longer name the old product.
+- `0022_remove_legacy_report_reupload.sql` - `can_reupload_legacy_reports` is removed from
+  `permission_registry` and from every org's permissions, with the dead `students-legacy-import`
+  endpoint that read it.
