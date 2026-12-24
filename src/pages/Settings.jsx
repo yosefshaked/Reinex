@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EnhancedDialogHeader } from '@/components/ui/DialogHeader';
-import { Sparkles, ClipboardList, ShieldCheck, Tag, EyeOff, HardDrive, FileText, Briefcase, History, CalendarClock } from 'lucide-react';
+import { Sparkles, ShieldCheck, Tag, EyeOff, HardDrive, FileText, Briefcase, History, CalendarClock } from 'lucide-react';
 import LocalExportImportManager from '@/components/settings/LocalExportImportManager.jsx';
 import BackupManager from '@/components/settings/BackupManager.jsx';
 import LogoManager from '@/components/settings/LogoManager.jsx';
@@ -377,7 +377,7 @@ export default function Settings() {
   return (
     <PageLayout
       title="הגדרות הארגון"
-      description="נטרו את מצב החיבור, הזמינו חברי צוות, ונטרו את טופס שאלות המפגש עבור הארגון הפעיל."
+      description="ההגדרות של הארגון הפעיל: חיוב, חופשה, מסמכים, תגיות, אחסון וגיבוי."
       contentClassName="space-y-md md:space-y-lg"
     >
 
@@ -779,36 +779,6 @@ export default function Settings() {
           </Card>
           )}
 
-          {/* Session Form Card (Future Feature) */}
-          <Card className="group relative w-full overflow-hidden border-0 bg-slate-50 shadow-md transition-all duration-200 flex flex-col opacity-85">
-            <CardHeader className="space-y-2 pb-3 flex-1">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <div className="rounded-lg bg-emerald-100 p-2 text-emerald-600">
-                    <ClipboardList className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <CardTitle className="text-lg font-bold text-slate-900">
-                    טופס שאלות מפגש
-                  </CardTitle>
-                </div>
-                <Badge className="bg-amber-100 text-amber-800 border-0">פיצ׳ר עתידי</Badge>
-              </div>
-              <p className="text-sm text-slate-600 leading-relaxed min-h-[2.5rem]">
-                יתווסף מחדש בעתיד כחלק ממודל דוחות/מפגשים של Reinex או אינטגרציה עם TutTiud.
-              </p>
-            </CardHeader>
-            <CardContent className="pt-0 mt-auto">
-              <Button
-                size="sm"
-                className="w-full gap-2"
-                disabled
-                variant="secondary"
-                title="פיצ׳ר עתידי"
-              >
-                <ClipboardList className="h-4 w-4" /> יתווסף בהמשך
-              </Button>
-            </CardContent>
-          </Card>
         </div>
         )}
 
