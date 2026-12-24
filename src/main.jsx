@@ -2,10 +2,19 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+// The app font, bundled with the app (no request to an outside font server): the weights in use, 400-700.
+import '@fontsource/assistant/400.css';
+import '@fontsource/assistant/500.css';
+import '@fontsource/assistant/600.css';
+import '@fontsource/assistant/700.css';
+// The accessibility "readable font" mode (Arimo: Arial's open twin, Hebrew and Latin). The browser downloads it only when the mode is on.
+import '@fontsource/arimo/400.css';
+import '@fontsource/arimo/500.css';
+import '@fontsource/arimo/600.css';
+import '@fontsource/arimo/700.css';
 import './index.css';
 import { installNumberInputWheelGuard } from './lib/number-input-wheel-guard.js';
 import AppShell from './components/layout/AppShell.jsx';
-import DashboardPage from './pages/DashboardPage.jsx';
 import CalendarPage from './features/calendar/pages/CalendarPage.jsx';
 import TemplateManagerPage from './features/calendar/pages/TemplateManagerPage.jsx';
 import EmployeesPage from './pages/EmployeesPage.jsx';
@@ -101,8 +110,6 @@ function App({ config = null }) {
                   <Route path="/system-admin/*" element={<AdminApp />} />
                   <Route element={<AppShell />}>
                     {/* הגדרת כל העמודים */}
-                    <Route path="/dashboard" element={<DashboardPage />} />
-                    <Route path="/Dashboard" element={<Navigate to="/dashboard" replace />} />
                     <Route path="/calendar" element={<CalendarPage />} />
                     <Route path="/calendar/templates" element={<TemplateManagerPage />} />
                     <Route path="/employees" element={<EmployeesPage />} />

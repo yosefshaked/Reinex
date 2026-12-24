@@ -33,6 +33,16 @@ const SYSTEM_TABLES = new Set([
 /**
  * Read the server-managed backup encryption key from env.
  */
+/**
+ * The backup format. 3.0 (stage 7): the status and the prices are dated (migrations 0008, 0010,
+ * 0013) and grace_cancellation_requests is gone. 3.1: the claim batches are gone (migration 0015).
+ * 3.2: commitments, the lesson locks, the corrections, dashboard_tasks and the old ledger and lesson
+ * columns are gone (migration 0020).
+ * Any other format is refused before anything is written, rather than converted: the old shapes
+ * are not supported.
+ */
+export const BACKUP_FORMAT_VERSION = '3.2';
+
 export function keyFromEnv(env = process.env ?? {}) {
   const hex = env?.BACKUP_ENCRYPTION_KEY;
   if (!hex || !/^[0-9a-fA-F]{64}$/.test(hex)) {
@@ -96,14 +106,17 @@ export async function decryptBackup(encryptedData, env = process.env ?? {}) {
  */
 export const EXPORT_TABLES = [
   'Settings',
-  'SettingsHistory',
   'Services',
+  // After Services: a version references its service.
+  'service_price_history',
   'Employees',
+  // After Employees: an employee's own version references its employee.
+  'SettingsHistory',
   'hmo_providers',
   'guardians',
   'client_profiles',
-  'claim_batches',
-  'dashboard_tasks',
+  // After client_profiles: the dated status and personal price of a client.
+  'client_settings_history',
   'forms',
   'shared_form_blocks',
   'Documents',
@@ -113,6 +126,7 @@ export const EXPORT_TABLES = [
   'instructor_breaks',
   'RateHistory',
   'hmo_provider_tracks',
+  'hmo_track_price_history',
   'client_guardians',
   'students',
   'form_shared_block_links',
@@ -125,25 +139,26 @@ export const EXPORT_TABLES = [
   'form_submissions',
   'hmo_authorizations',
   'waiting_list_entries',
-  'commitments',
   'ledger_transactions',
   'lesson_templates',
   'lesson_template_overrides',
   'lesson_template_participants',
   'lesson_instances',
   'lesson_participants',
-  'grace_cancellation_requests',
-  'instance_locks',
-  'participant_locks',
-  'calendar_instance_corrections',
   'ledger_accounts',
-  'hmo_invoice_batches',
-  'hmo_invoice_batch_items',
+  // After lesson_participants and hmo_authorizations, which it references.
+  'insurance_submissions',
+  // After hmo_providers, which it references.
+  'hmo_month_closures',
   'import_workspaces',
   'import_rows',
   'import_candidates',
   'import_commit_ledger',
+  // Last: its rows name lessons, participants, HMO authorizations and client profiles. Restoring
+  // those tables above also adds history rows of the restore itself.
+  'history_log',
 ];
+
 
 async function assertBackupTableCoverage(tenantClient) {
   const { data: liveTableRows, error: liveTablesError } = await tenantClient
@@ -199,7 +214,7 @@ export async function exportTenantData(tenantClient, orgId) {
   await assertBackupTableCoverage(tenantClient);
 
   const manifest = {
-    version: '2.0',
+    version: BACKUP_FORMAT_VERSION,
     schema_version: 'reinex_v2',
     org_id: orgId,
     exported_at: new Date().toISOString(),
@@ -243,7 +258,7 @@ export function validateBackupManifest(manifest) {
     return { valid: false, error: 'missing_required_fields' };
   }
 
-  if (manifest.version !== '2.0') {
+  if (manifest.version !== BACKUP_FORMAT_VERSION) {
     return { valid: false, error: 'unsupported_manifest_version' };
   }
 
@@ -264,9 +279,10 @@ export async function restoreTenantData(tenantClient, manifest, { clearExisting 
   };
 
   const tablesToRestore = EXPORT_TABLES;
+  const backupTables = manifest.tables || {};
 
   for (const table of tablesToRestore) {
-    const rows = manifest.tables[table] || [];
+    const rows = backupTables[table] || [];
     if (!rows.length) continue;
 
     try {

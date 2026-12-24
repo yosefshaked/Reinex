@@ -32,7 +32,7 @@ test('buildIntakeFinanceNotice exposes recent matched waiting-list funding inten
 test('buildIntakeFinanceNotice hides once finance activity exists', () => {
   assert.equal(buildIntakeFinanceNotice({
     entry: matchedEntry(),
-    hasLedgerActivity: true,
+    hasFinanceActivity: true,
     now: NOW,
   }), null);
   assert.equal(buildIntakeFinanceNotice({

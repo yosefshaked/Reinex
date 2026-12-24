@@ -20,9 +20,15 @@
  *   --browser <name>   chromium (default) | firefox | webkit
  *   --timeout <ms>     Override per-step timeout
  *   --no-stop-on-fail  Continue running remaining scripts even if one fails
+ *   --keep-data        With --all: keep the test organisation's data from earlier runs
+ *
+ * A full run (--all) starts from a clean test organisation: it runs `setup.js --reset` first, so
+ * data left by earlier runs (hundreds of employees and lessons) cannot slow or break a scenario.
+ * A single --script run keeps the data.
  */
 
 import { readFileSync, readdirSync } from 'fs';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
@@ -66,6 +72,7 @@ const opts = {
   validateOnly: flag('--validate'),
   headed:       flag('--headed'),
   noStopOnFail: flag('--no-stop-on-fail'),
+  keepData:     flag('--keep-data'),
   scriptId:     arg('--script', null),
   browser:      arg('--browser', process.env.DEFAULT_BROWSER || 'chromium'),
   timeout:      arg('--timeout', null) ? parseInt(arg('--timeout', null), 10) : null,
@@ -89,6 +96,7 @@ if (!opts.all && !opts.scriptId && !opts.validateOnly) {
     --browser <name>    chromium (default) | firefox | webkit
     --timeout <ms>      Override per-step timeout (default: 12000)
     --no-stop-on-fail   Continue running remaining scripts on failure
+    --keep-data         With --all: do not reset the test organisation first
 
   First time setup:
     npm install
@@ -208,12 +216,27 @@ function buildDynamicVars() {
     PREV_MONTH_THIRD_DAY_START: new Date(Date.UTC(y, m - 1, 3, 8, 0, 0)).toISOString(),
     PREV_MONTH_THIRD_DAY: dateKeyFromUtcCalendarDate(new Date(Date.UTC(y, m - 1, 3))),
     PREV_MONTH_FOURTH_DAY_START: new Date(Date.UTC(y, m - 1, 4, 8, 0, 0)).toISOString(),
+    PREV_MONTH_FIRST_DAY: dateKeyFromUtcCalendarDate(new Date(Date.UTC(y, m - 1, 1))),
+    // The first week of the previous month ends on its 7th: a past range for generating from templates.
+    PREV_MONTH_SEVENTH_DAY: dateKeyFromUtcCalendarDate(new Date(Date.UTC(y, m - 1, 7))),
     CURRENT_MONTH_FIRST_DAY: `${y}-${String(m + 1).padStart(2, '0')}-01`,
+    // The previous month as 'YYYY-MM' (a month query, e.g. the HMO pipeline's month).
+    PREV_MONTH_KEY: dateKeyFromUtcCalendarDate(new Date(Date.UTC(y, m - 1, 1))).slice(0, 7),
     // Today and the first day of next month in the org's zone, as date keys (dated settings).
     TODAY: todayKey(),
     CURRENT_YEAR: todayKey().slice(0, 4),
     TODAY_DISPLAY: todayKey().split('-').reverse().join('.'),
+    // Today as the HMO screen shows a day: 'DD.MM'.
+    TODAY_DAY_MONTH: todayKey().slice(5).split('-').reverse().join('.'),
+    CURRENT_MONTH_KEY: todayKey().slice(0, 7),
     NEXT_MONTH_FIRST_DAY: addMonths(firstDayOfMonth(todayKey()), 1),
+    NEXT_MONTH_FIRST_DAY_DISPLAY: addMonths(firstDayOfMonth(todayKey()), 1).split('-').reverse().join('.'),
+    // The first of next month as the HMO screen shows a day ('DD.MM'), and its month key.
+    NEXT_MONTH_FIRST_DAY_MONTH: addMonths(firstDayOfMonth(todayKey()), 1).slice(5).split('-').reverse().join('.'),
+    NEXT_MONTH_KEY: addMonths(firstDayOfMonth(todayKey()), 1).slice(0, 7),
+    // A future range for a scheduled suspension and its return date (dated client status).
+    MONTH_AFTER_NEXT_FIRST_DAY: addMonths(firstDayOfMonth(todayKey()), 2),
+    MONTH_AFTER_NEXT_FIRST_DAY_DISPLAY: addMonths(firstDayOfMonth(todayKey()), 2).split('-').reverse().join('.'),
     RUN_ID:              `run-${runNumericId}`,
     RUN_UUID:            randomUUID(),
     RUN_NUMERIC_ID:      runNumericId,
@@ -286,6 +309,17 @@ async function main() {
   if (opts.validateOnly) {
     console.log('');
     process.exit(invalidCount > 0 ? 1 : 0);
+  }
+
+  // ── Phase 1b: A full run starts from a clean test organisation ───────
+
+  if (opts.all && !opts.keepData) {
+    console.log(C.bold('\n── Resetting the test organisation (setup.js --reset) ──\n'));
+    const reset = spawnSync(process.execPath, [join(__dirname, 'setup.js'), '--reset'], { stdio: 'inherit' });
+    if (reset.status !== 0) {
+      console.error(C.red('\nThe reset failed; nothing was run. Use --keep-data to run on the existing data.\n'));
+      process.exit(1);
+    }
   }
 
   // ── Phase 2: Prepare report directory ────────────────────────────────

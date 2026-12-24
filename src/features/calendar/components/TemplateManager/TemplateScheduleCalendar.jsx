@@ -13,6 +13,7 @@ import { getAvailabilityWindowsForDay, isWithinAvailabilityWindows, timeToMinute
 import { cn } from '@/lib/utils';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 import { toast } from '@/lib/toast.jsx';
+import { splitTemplateParticipants } from '@/features/students/utils/student-status.js';
 import '../reinex-fullcalendar.css';
 import './template-schedule-calendar.css';
 
@@ -61,8 +62,14 @@ function getPersonName(person) {
   return person.full_name || [person.first_name, person.middle_name, person.last_name].filter(Boolean).join(' ').trim() || person.email || '—';
 }
 
+/** The participants a card names: inactive students with no return date are left out. */
+function getVisibleParticipants(template) {
+  const { shown, hidden } = splitTemplateParticipants(template?.participants || []);
+  return shown.length > 0 ? shown : hidden;
+}
+
 function getTemplateStudentName(template) {
-  const participants = template?.participants || [];
+  const participants = getVisibleParticipants(template);
   if (participants.length === 0) {
     return getPersonName(template?.student || template?.client_profile);
   }
@@ -397,7 +404,7 @@ function TemplateEventContent({ event }) {
     );
   }
 
-  const participants = template?.participants || [];
+  const participants = getVisibleParticipants(template);
   const serviceColor = getServiceColor(template);
 
   const card = (
@@ -438,7 +445,10 @@ function TemplateEventContent({ event }) {
         <TooltipTrigger asChild>{card}</TooltipTrigger>
         <TooltipContent side="top" className="text-right">
           {participants.map((p, i) => (
-            <div key={p.id || i}>{getPersonName(p?.student)}</div>
+            <div key={p.id || i} className={p.statusView?.state === 'active' ? '' : 'opacity-70'}>
+              {getPersonName(p?.student)}
+              {p.statusView?.state === 'active' ? null : ` · ${p.statusView.label}`}
+            </div>
           ))}
         </TooltipContent>
       </Tooltip>

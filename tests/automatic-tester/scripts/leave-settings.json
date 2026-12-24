@@ -4,7 +4,7 @@
     "name": "Leave — the organisation's \"חופשה\" settings and the employee's \"חופשה\" row",
     "description": "Leave is set in one place per level. Settings page: one tile \"חופשה\" opens one dialog with two steps — step 1 \"כמה ימי חופשה מגיעים בשנה?\" (leave_entitlement_policy: \"כמות קבועה\" with a table per seniority year, the default and listed first, or \"מומלץ: לפי ותק וימי עבודה\") and, once step 1 has a choice, step 2 \"כמה משלמים על יום חופשה?\" (leave_pay_policy: \"ממוצע מומלץ\" — 3 months by calendar days, no months to set — or \"ממוצע היסטורי\" with its months). Both are dated settings: one \"בתוקף מ-\", one save that writes a version of each key that changed, and one \"היסטוריה\" that lists both, labelled. Per employee: the \"נוכחות\" tab has a \"חופשה\" row next to the balance (\"ימים: ... · תשלום: ...\") with one \"שינוי\" that opens the same two steps (Employees.annual_leave_days, Employees.leave_pay_method); the \"פיננסים\" tab has no leave box. The run resets both defaults through the API (and checks the server refuses bad values), creates an instructor who started on 2020-01-01 with no lessons (the recommended count gives 0 days so far), switches the organisation to \"כמות קבועה\" + \"ממוצע היסטורי\" in one save and reads the history, sees the instructor follow it, sets 9 days and \"ממוצע מומלץ\" for the instructor, goes back to the defaults, and restores the organisation defaults in the dialog. The words \"לפי החוק\" appear nowhere.",
     "version": "2.0.0",
-    "last_validated_at": "2026-11-18T13:00:00Z",
+    "last_validated_at": "2026-12-20T15:18:57Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
@@ -37,10 +37,10 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
+          "id": "assert-calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -538,12 +538,12 @@
         {
           "id": "reload",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "back-to-settings",
@@ -582,12 +582,6 @@
           "description": "Today's pay version, labelled",
           "action": "waitForSelector",
           "selector": "[role='dialog'] li[data-history-key='leave_pay_policy']:has-text('תשלום'):has-text('ממוצע היסטורי'):has-text('מ-{{TODAY_DISPLAY}}')"
-        },
-        {
-          "id": "assert-history-first-version",
-          "description": "The pay version carried over from before dated settings is shown as \"מאז ההתחלה\"",
-          "action": "waitForSelector",
-          "selector": "[role='dialog'] li[data-history-key='leave_pay_policy']:has-text('מאז ההתחלה')"
         },
         {
           "id": "screenshot-history",
@@ -829,12 +823,12 @@
           "id": "leave-page",
           "description": "Leave the employees page first so it reads the new version from the server",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees",
@@ -1019,12 +1013,12 @@
         {
           "id": "reload",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "back-to-settings",
@@ -1255,12 +1249,12 @@
         {
           "id": "leave-page",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees-again",

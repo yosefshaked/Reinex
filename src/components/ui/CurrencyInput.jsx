@@ -12,7 +12,7 @@ const MAX_AGOROT_DEFAULT = 10_000_000; // ₪100,000
  * keeps explicit control over what gets submitted.
  *
  * @param {{ value: string, onChange: (v: string) => void, disabled?: boolean,
- *           max?: number, id?: string, className?: string }} props
+ *           max?: number, id?: string, className?: string, placeholder?: string }} props
  */
 export default function CurrencyInput({
   value = '',
@@ -22,6 +22,7 @@ export default function CurrencyInput({
   allowZero = false,
   id,
   className = '',
+  placeholder,
 }) {
   const hasValue = value !== '' && value !== undefined && value !== null;
   const agorot = toAgorot(value);
@@ -41,6 +42,7 @@ export default function CurrencyInput({
           step="0.01"
           dir="ltr"
           value={value}
+          placeholder={placeholder}
           onChange={(event) => onChange?.(event.target.value)}
           disabled={disabled}
           className={[

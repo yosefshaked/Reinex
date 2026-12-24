@@ -37,6 +37,7 @@ import {
 import { validateIsraeliPhone, coerceEmail, coerceOptionalDate } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
 import { mergeMetadata } from '../_shared/metadata-utils.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 const MAX_CANDIDATES_PER_CALL = 25;
 
@@ -486,7 +487,6 @@ async function commitLesson(supabase, orgId, workspaceId, candidate) {
       service_id: service.id,
       status: data.lesson_status,
       documentation_status: 'undocumented',
-      is_closed: false,
       created_source: 'migration',
       metadata,
     })
@@ -564,10 +564,10 @@ export default async function importCommitChunk(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSingleClient(env);
+  const authClient = createSingleClient(env);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (err) {
     context.log?.error?.('import-commit-chunk: auth failed', { message: err?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -576,6 +576,8 @@ export default async function importCommitChunk(context, req) {
     return respond(context, 401, { message: 'invalid_or_expired_token' });
   }
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(env, { userId, requestId: context.invocationId });
 
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);

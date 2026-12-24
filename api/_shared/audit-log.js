@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { trackErrorEvent } from './error-events.js';
 /**
  * Audit Logging Utilities
  * 
@@ -23,6 +24,24 @@
  * @param {Object} [params.metadata] - Additional context (IP, user agent, etc.)
  * @returns {Promise<string>} Log entry ID
  */
+/**
+ * A write to audit_log that failed is saved to error_events (the support search finds it), so a
+ * gap in the access record is never silent. It never throws: the action itself already happened.
+ */
+export async function reportAuditWriteFailure(supabaseClient, { eventType, orgId = null, userId = null, error }) {
+  console.error('Failed to write audit_log', { eventType, error: error?.message });
+  await trackErrorEvent(null, null, supabaseClient, {
+    status: 500,
+    message: 'audit_log_write_failed',
+    route: 'audit_log',
+    severity: 'error',
+    orgId,
+    userId,
+    error,
+    metadata: { event_type: eventType || null },
+  });
+}
+
 export async function logAuditEvent(supabaseClient, params) {
   const {
     orgId = null,
@@ -68,7 +87,7 @@ export async function logAuditEvent(supabaseClient, params) {
     .single();
 
   if (error) {
-    console.error('Failed to log audit event', { actionType, error: error.message });
+    await reportAuditWriteFailure(supabaseClient, { eventType: actionType, orgId, userId, error });
     return null;
   }
 
@@ -118,7 +137,7 @@ export async function logSystemAuditEvent(supabaseClient, params) {
     .single();
 
   if (error) {
-    console.error('Failed to log system audit event', { actionType, error: error.message });
+    await reportAuditWriteFailure(supabaseClient, { eventType: actionType, orgId, error });
     return null;
   }
 
@@ -142,6 +161,7 @@ export const AUDIT_ACTIONS = {
   // Permissions
   PERMISSION_ENABLED: 'permission.enabled',
   PERMISSION_DISABLED: 'permission.disabled',
+  PERMISSION_UPDATED: 'permission.updated',
   
   // Membership
   MEMBER_INVITED: 'member.invited',

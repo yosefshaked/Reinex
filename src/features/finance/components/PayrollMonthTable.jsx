@@ -79,7 +79,7 @@ export default function PayrollMonthTable({ payroll, loading, orgId, session, mo
       setPrintRequest({ detailed: true, id: Date.now() });
     } catch (error) {
       console.error('Failed to load pay details for printing', error);
-      toast.error(error?.message || 'טעינת פירוט השכר להדפסה נכשלה.');
+      toast.apiError(error, { fallback: 'טעינת פירוט השכר להדפסה נכשלה.' });
     } finally {
       setLoadingDetails(false);
     }

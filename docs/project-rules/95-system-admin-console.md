@@ -44,15 +44,19 @@ The one exception is the public announcement endpoint (`api/announcement/`) whic
 3. In `navConfig.js`: set `status: 'live'` for the nav item
 4. In `AdminApp.jsx`: add import, add to `LIVE_ELEMENTS`, add `<Route path="<name>" element={...} />`
 
-Current example: `Admin Tools` lives at `/system-admin/admin-tools` and is backed by `api/system-admin-admin-tools/`.
+Current example: `Data Quality` lives at `/system-admin/data-quality`. (The `Admin Tools` page held one diagnostic, the HMO claim batch readiness, and was removed with the claim batches in stage 7 S7.)
 
-Admin Tools has two kinds of tool:
-- **Read-only diagnostics** use `GET`, for example `hmo_claim_readiness`.
-- **Write jobs** use `POST` with `tool` in the body. The first is `lesson_closure_resync` (logic in [`../../api/_shared/lesson-closure-maintenance.js`](../../api/_shared/lesson-closure-maintenance.js), UI in `src/admin/modules/LessonClosureResyncTool.jsx`). It re-evaluates stored lesson closure state in keyset pages. `preview` never writes. `apply` writes only changed lessons, which bumps their versions, and logs `system_admin.lesson_closure_resync` to `audit_log`.
-
-New write jobs follow the same pattern: preview then apply, one page per request (the console loops on `next_cursor`), shared plan/apply code with the product flow, and an audit row for every apply page that changes data.
+A console write job uses `POST` with `tool` in the body and follows this pattern: preview then apply, one page per request (the console loops on `next_cursor`), shared plan/apply code with the product flow, and an audit row for every apply page that changes data.
 
 If you only add to `LIVE_ELEMENTS` but forget the `<Route>`, navigation will hit the catch-all `path="*"` and redirect loop (triggers repeated `is_system_admin` checks visible as network spam).
+
+## Org features — Organizations → Features
+
+The organization drawer has two tabs: **Overview** (details, members, activity, import cleanup) and **Features**, where the system admin turns an org's features on and off and sets their values (`organizations.permissions`).
+
+- **The catalog.** [`../../api/_shared/org-features.js`](../../api/_shared/org-features.js) `ORG_FEATURES` lists every `permission_registry` key with its label, a one-line explanation of what it does in the code today, its kind (`boolean`, `number`, `storage_access`) and its status: `available`, `not_available` (setting it has no effect yet; the tab tags it "Not available yet") or `global` (the code reads only the registry default; the tab shows it read-only as "Same for all orgs"). **Why:** the admin must know what a switch really does before turning it on for a customer.
+- **Adding or changing a feature.** A new registry key needs its seed row in `database/setup-sql.js` (and a migration for existing databases) and a catalog entry. When a feature is built or removed, change its status and explanation in the same change. `api/_shared/org-features.test.js` fails when a key and the catalog differ, when an `available` key is read by no code, or when an explanation is longer than one line.
+- **Writing.** `system-admin-org-features` (GET `?org_id`, POST `{ org_id, key, value }`) accepts only catalog keys and values of their kind. Every console write of an org permission goes through `setOrgPermission`, the Backups gate included: it updates only while `updated_at` is unchanged and retries on the new row, so two changes never overwrite each other, and it writes one `audit_log` row (`permission.enabled`, `permission.disabled` or `permission.updated`, with the previous value). **Why:** the audit row is the record of who turned on what for a customer.
 
 ## `admin_data` Table — Generic Module Storage
 
@@ -97,6 +101,7 @@ Operational support/debug events are stored in `error_events` via `respondTracke
 The destructive org purge flow lives under `/system-admin/org-purge` and uses `api/org-purge/prepare` plus `api/org-purge/execute`.
 
 - The deletion order is owned by `api/org-purge/purge-manifest.js`; update it whenever an org-scoped table is added.
+- The org's files in managed storage (`managed/{orgId}/`, `imports/{orgId}/`) are deleted before any row, and a storage failure stops the purge with no row deleted (owner decision 2026-12-16: no orphaned files; `org-purge.md` Section 8). A new kind of org file in managed storage needs its prefix added to `managedPrefixes` in `api/org-purge/storage-handler.js`.
 - `docs/project-rules/org-purge.md` is the design record and must be kept in sync with the manifest version, phase table, and retained platform table list.
 - `error_events`, `audit_log`, and `impersonation_sessions` are retained platform/support records whose org FK points to the tombstoned organization while retained.
 - The C7 backup guard reads `organizations.backup_history` through `api/_shared/backup-history.js` and verifies that the referenced encrypted backup file still exists in managed storage. Do not treat a stale history row as enough to unblock purge.

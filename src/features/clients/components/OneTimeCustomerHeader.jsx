@@ -5,6 +5,7 @@ import ProfileMasterStrip from '@/components/ui/ProfileMasterStrip.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
+import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
 import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
 import CreateClientProfileDialog from '@/features/clients/components/CreateClientProfileDialog.jsx';
@@ -39,6 +40,7 @@ export default function OneTimeCustomerHeader({
           session,
           params: {
             org_id: activeOrgId,
+            view: 'wallet',
             client_profile_id: clientProfile.id,
           },
         }),
@@ -52,7 +54,7 @@ export default function OneTimeCustomerHeader({
         }),
       ]);
 
-      const balanceAgorot = coerceAgorot(billingPayload?.summary?.balance);
+      const balanceAgorot = coerceAgorot(billingPayload?.wallet?.balance);
       setSummary({
         formsCount: Array.isArray(formsPayload) ? formsPayload.length : 0,
         balance: balanceAgorot > 0 ? balanceAgorot : 0,
@@ -66,6 +68,13 @@ export default function OneTimeCustomerHeader({
 
   useEffect(() => {
     void loadSummary();
+  }, [loadSummary]);
+
+  // The balance changes on the wallet tab: reload it with the wallet.
+  useEffect(() => {
+    const reload = () => { void loadSummary(); };
+    window.addEventListener(WALLET_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(WALLET_CHANGED_EVENT, reload);
   }, [loadSummary]);
 
   if (!clientProfile) return null;

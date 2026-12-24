@@ -3,6 +3,7 @@
 import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
+import { createActorClient } from '../_shared/history-actor.js';
 import {
   ensureMembership,
   normalizeString,
@@ -42,10 +43,10 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (authError) {
     context.log?.error?.('payroll-adjustments failed to validate token', { message: authError?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -55,6 +56,7 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET'
     ? {}
     : parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'payroll-adjustments' });

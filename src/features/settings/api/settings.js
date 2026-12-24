@@ -135,6 +135,28 @@ export async function fetchDatedSetting({ session, orgId, key, signal } = {}) {
 }
 
 /**
+ * Several dated settings in one request: { [key]: { value, versions } }, each as fetchDatedSetting
+ * returns it.
+ */
+export async function fetchDatedSettings({ session, orgId, keys, signal } = {}) {
+  const list = (Array.isArray(keys) ? keys : []).filter(Boolean);
+  if (!list.length) {
+    throw new Error('נדרש מפתח הגדרה לקריאה.');
+  }
+  const validatedSession = ensureSession(session);
+  const normalizedOrgId = normalizeOrgId(orgId);
+  if (!normalizedOrgId) {
+    throw new Error('יש לבחור ארגון פעיל לפני ביצוע הפעולה.');
+  }
+  const search = `?org_id=${encodeURIComponent(normalizedOrgId)}&keys=${encodeURIComponent(list.join(','))}&include_versions=1`;
+  const response = await authenticatedFetch(`settings${search}`, { session: validatedSession, method: 'GET', signal });
+  return Object.fromEntries(list.map((key) => [key, {
+    value: response?.settings?.[key] ?? null,
+    versions: Array.isArray(response?.versions?.[key]) ? response.versions[key] : [],
+  }]));
+}
+
+/**
  * Saves new versions of several dated settings in one request, all in force from `effectiveDate`:
  * `versions` is [{ key, value }].
  */

@@ -23,13 +23,16 @@ import { isDateKey, normalizeDateKey } from './local-time.js';
 import { selectInChunks } from './query-chunks.js';
 
 /**
- * The settings that are read as of a date. Each affects pay: what pays an instructor, what a leave
- * day is worth, and how many leave days an employee is owed (leave-entitlement.js).
+ * The settings that are read as of a date. Each affects money: what pays an instructor, what a leave
+ * day is worth, how many leave days an employee is owed (leave-entitlement.js), which participant
+ * outcomes charge the student, and what an HMO student who did not attend pays.
  */
 export const DATED_SETTING_KEYS = Object.freeze([
   'instructor_earnings_policy',
   'leave_pay_policy',
   'leave_entitlement_policy',
+  'billing_consumption_policy',
+  'hmo_non_attendance_billing_policy',
 ]);
 
 const DATED_KEY_SET = new Set(DATED_SETTING_KEYS);
@@ -43,9 +46,6 @@ const DATED_KEY_SET = new Set(DATED_SETTING_KEYS);
  */
 export const EMPLOYEE_SETTING_KEYS = Object.freeze(['leave_pay_method']);
 const EMPLOYEE_KEY_SET = new Set(EMPLOYEE_SETTING_KEYS);
-
-/** The `employee_id` of a version of the whole organisation (the column is part of the unique index). */
-export const ORG_LEVEL_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000';
 
 /**
  * The "since the beginning" date of a first version, the same date rates carried over from before
@@ -72,9 +72,7 @@ export function normalizeSettingVersion(row) {
   return {
     id: row.id || null,
     key,
-    employee_id: normalizeString(row.employee_id) && normalizeString(row.employee_id) !== ORG_LEVEL_EMPLOYEE_ID
-      ? normalizeString(row.employee_id)
-      : null,
+    employee_id: normalizeString(row.employee_id) || null,
     effective_date: effectiveDate,
     settings_value: row.settings_value ?? null,
     notes: row.notes ?? null,
@@ -180,7 +178,7 @@ export async function cancelDatedSettingVersion(client, orgId, { key, effectiveD
   const { data, error } = await withOrgScope(client, 'SettingsHistory', orgId)
     .delete()
     .eq('key', checked.value.key)
-    .eq('employee_id', ORG_LEVEL_EMPLOYEE_ID)
+    .is('employee_id', null)
     .eq('effective_date', checked.value.effectiveDate)
     .select('id');
   if (error) return { error: 'failed_to_cancel_version', status: 500, cause: error };

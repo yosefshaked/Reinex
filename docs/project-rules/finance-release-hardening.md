@@ -94,13 +94,13 @@ Blockers:
 1. Run:
    - node --test tests/finance-preview-contract.test.js
    - node --test tests/calendar-generate-hmo-warning.test.js
-   - node --test tests/billing-claim-payment.test.js
+   - npm run test:finance-calendar
 2. Run diagnostics for changed files.
 3. Run anchor checks:
    - hmo_split_detail
    - hmo_authorization_gap
-   - view=hmo_claims
-   - record_hmo_claim_payment
+   - view=hmo_month
+   - record_hmo_payment
 4. Confirm no new direct SQL balance arithmetic was introduced in API endpoints.
 
 Exit criteria:

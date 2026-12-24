@@ -26,6 +26,9 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 
+import { createActorClient } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
+
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
@@ -65,10 +68,9 @@ const state = {
   startedHostAutomatically: false,
 };
 
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
 function makeAdminClient() {
-  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  return createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
 }
 
 function makeAnonClient(orgId) {
@@ -234,20 +236,7 @@ before(async () => {
   state.admin = makeAdminClient();
   const admin = state.admin;
 
-  // Create ORG_ALPHA and ORG_OMEGA
-  state.orgAlpha = await insertOneOrThrow(admin, 'organizations', {
-    name: `ORG_ALPHA (${RUN_ID})`,
-    slug: `org-alpha-${RUN_ID}`,
-    created_by: '00000000-0000-0000-0000-000000000000',
-  });
-
-  state.orgOmega = await insertOneOrThrow(admin, 'organizations', {
-    name: `ORG_OMEGA (${RUN_ID})`,
-    slug: `org-omega-${RUN_ID}`,
-    created_by: '00000000-0000-0000-0000-000000000000',
-  });
-
-  // Create ORG_ALPHA auth user and membership
+  // Create ORG_ALPHA auth user
   const { data: alphaUserData, error: alphaUserError } = await admin.auth.admin.createUser({
     email: ALPHA_EMAIL,
     password: ALPHA_PASSWORD,
@@ -257,6 +246,19 @@ before(async () => {
     throw new Error(`Failed creating ORG_ALPHA test user: ${alphaUserError?.message || 'unknown_error'}`);
   }
   state.alphaUserId = alphaUserData.user.id;
+
+  // Create ORG_ALPHA and ORG_OMEGA (organizations.created_by references auth.users)
+  state.orgAlpha = await insertOneOrThrow(admin, 'organizations', {
+    name: `ORG_ALPHA (${RUN_ID})`,
+    slug: `org-alpha-${RUN_ID}`,
+    created_by: state.alphaUserId,
+  });
+
+  state.orgOmega = await insertOneOrThrow(admin, 'organizations', {
+    name: `ORG_OMEGA (${RUN_ID})`,
+    slug: `org-omega-${RUN_ID}`,
+    created_by: state.alphaUserId,
+  });
 
   await insertOneOrThrow(admin, 'org_memberships', {
     org_id: state.orgAlpha.id,
@@ -298,7 +300,6 @@ before(async () => {
       phone: `05400000${String(index + 1).padStart(2, '0')}`,
       email: `${RUN_ID}.alpha.student.${index + 1}@test.local`,
       default_notification_method: 'whatsapp',
-      is_active: true,
     });
 
     const student = await insertOneOrThrow(admin, 'students', {
@@ -343,7 +344,6 @@ before(async () => {
     phone: '0549999999',
     email: `${RUN_ID}.omega.secret@test.local`,
     default_notification_method: 'whatsapp',
-    is_active: true,
   });
   state.omegaSecretClientProfileId = omegaSecretProfile.id;
 
@@ -368,39 +368,10 @@ before(async () => {
 });
 
 after(async () => {
-  const admin = state.admin;
-  if (!admin) return;
-
-  // Cleanup by org scope first (respects foreign key dependencies)
-  const scopedTables = [
-    'ledger_transactions',
-    'commitments',
-    'lesson_participants',
-    'lesson_instances',
-    'students',
-    'client_profiles',
-    'Employees',
-    'Services',
-    'org_memberships',
-  ];
-
-  for (const table of scopedTables) {
-    await admin
-      .from(table)
-      .delete()
-      .in('org_id', [state.orgAlpha?.id, state.orgOmega?.id].filter(Boolean));
-  }
-
-  if (state.orgAlpha?.id) {
-    await admin.from('organizations').delete().eq('id', state.orgAlpha.id);
-  }
-  if (state.orgOmega?.id) {
-    await admin.from('organizations').delete().eq('id', state.orgOmega.id);
-  }
-
-  if (state.alphaUserId) {
-    await admin.auth.admin.deleteUser(state.alphaUserId);
-  }
+  await cleanupTestOrgs({
+    orgIds: [state.orgAlpha?.id, state.orgOmega?.id],
+    userIds: [state.alphaUserId],
+  });
 
   if (state.startedHostAutomatically && state.startedHostProcess) {
     console.log('Isolation stress test started the Azure Functions host; attempting graceful shutdown...');
@@ -501,22 +472,16 @@ describe('Multi-Tenant Isolation Stress Test (Red Team)', () => {
     assertNoLeak(response.data, [SECRET_NAME, state.omegaSecretStudentId], 'Cross-Org Write');
   });
 
-  it('Test 4 (RPC Leak): ORG_ALPHA cannot read ORG_OMEGA secret balance via get_student_remaining_balance', async () => {
-    const { data, error } = await state.alphaClient.rpc('get_student_remaining_balance', {
+  it('Test 4 (RPC Leak): ORG_ALPHA cannot call the student roster RPC for ORG_OMEGA', async () => {
+    // Tenant RPCs run only for the service role (database/function-privileges.js); a signed-in
+    // user calling one directly is refused, whatever org it names.
+    const { data, error } = await state.alphaClient.rpc('list_students_roster', {
       p_org_id: state.orgOmega.id,
-      p_student_id: state.omegaSecretStudentId,
+      p_status: 'all',
     });
 
-    // Either explicit denial (error) or safely non-leaking value is acceptable.
-    // Returning any non-zero result here is treated as leak signal.
-    if (error) {
-      assert.ok(true, `RPC call was blocked as expected: ${error.message}`);
-      return;
-    }
-
-    assert.ok(
-      data === null || Number(data) === 0,
-      `Expected non-leaking RPC result (null/0), got: ${JSON.stringify(data)}`,
-    );
+    assert.ok(error, 'the RPC call must be refused');
+    assert.equal(error.code, '42501', `expected permission denied, got: ${error.code} ${error.message}`);
+    assertNoLeak(data, [SECRET_NAME, state.omegaSecretStudentId], 'RPC Leak');
   });
 });

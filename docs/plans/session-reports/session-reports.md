@@ -463,6 +463,10 @@ Post-handoff hardening also applies the same cap to service-bank metadata in `ap
       (`src/api/students-export.js`) has no caller anywhere in `src/**`; adding an "export PDF"
       button is a separate, un-requested UI task and was left out to keep this change scoped to
       "wire reports in minimally."
+      **Correction (2026-12-24):** the export never ran. It still loads the student from the dropped
+      `Students` table and needs a Chromium pack (`CHROMIUM_PACK_URL`) that is not configured. The
+      owner chose a browser-side print instead of server PDF; tracked in
+      [issue #94](https://github.com/yosefshaked/Reinex/issues/94).
 - [ ] Full manual E2E on a pilot org with the permission ON. **Not done** — no live DB/deployed
       environment available in this pass; all Phase 4/5 work is verified by static code trace only,
       matching the verification style already used for Phases 2/3.
@@ -508,6 +512,9 @@ trace for every item except the full manual E2E box above.
        `lesson_participant_id`. Unmatched → stays a **blocked import candidate** (the
        existing review queue) — never auto-create a lesson. Store raw answers; `form_id`
        null / legacy-render.
+       **Tracked in [issue #94](https://github.com/yosefshaked/Reinex/issues/94)** (2026-12-24). The
+       old per-student re-upload (`students-legacy-import`, `can_reupload_legacy_reports`) was
+       removed by migration 0022; the owner wants no mechanism that replaces reports already entered.
 
 Verification: dry-run counts (matched vs review-queue) before commit; spot-check a migrated report
 renders and anchors to the right lesson/student/instructor; re-run is idempotent; a second source

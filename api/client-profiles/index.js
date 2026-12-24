@@ -12,7 +12,7 @@ import {
   respond,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
+import { logRecordAccess, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import {
   coerceBooleanFlag,
   coerceEmail,
@@ -24,7 +24,9 @@ import {
   validateIsraeliPhone,
 } from '../_shared/student-validation.js';
 import { createOrReuseClientProfile, fetchPrimaryGuardianForClientProfile, maskIfAnonymized } from '../_shared/client-profiles.js';
+import { applyStatusToday, takeStatusFromPayload, withStatusToday } from '../_shared/client-status.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 
 function buildDisplayName(row) {
@@ -159,10 +161,10 @@ export default async function handler(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch {
     return respond(context, 401, { message: 'invalid_or_expired_token' });
   }
@@ -171,6 +173,8 @@ export default async function handler(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET' ? parseRequestBody(null) : parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
   if (!orgId) {
@@ -207,9 +211,11 @@ export default async function handler(context, req) {
         .maybeSingle();
       if (error) return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error });
       if (!profile) return respond(context, 404, { message: 'client_profile_not_found' });
+      const [profileWithStatus] = await withStatusToday(supabase, orgId, [profile]);
       const { data: student } = await withOrgScope(supabase, 'students', orgId).select('id').eq('client_profile_id', clientProfileId).maybeSingle();
       const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileId);
-      return respond(context, 200, mergeClientProfile(profile, student?.id || null, guardian || null));
+      await logRecordAccess(supabase, { orgId, userId, resourceType: 'client_profile', resourceId: clientProfileId, action: 'viewed' });
+      return respond(context, 200, mergeClientProfile(profileWithStatus, student?.id || null, guardian || null));
     }
 
     const paginationRequested = isPaginationRequested(req?.query);
@@ -276,7 +282,7 @@ export default async function handler(context, req) {
     }
 
     const totalRows = rows.length;
-    const pagedRows = paginationRequested ? rows.slice(offset, offset + limit) : rows;
+    const pagedRows = await withStatusToday(supabase, orgId, paginationRequested ? rows.slice(offset, offset + limit) : rows);
 
     const mergedRows = [];
     for (const row of pagedRows) {
@@ -327,6 +333,11 @@ export default async function handler(context, req) {
     const emailResult = coerceEmail(body?.email);
     if (!emailResult.valid) {
       return respond(context, 400, { message: 'invalid_email' });
+    }
+
+    // A client is created to be reached: a phone or an email is required.
+    if (!phoneResult.value && !emailResult.value) {
+      return respond(context, 400, { message: 'missing_contact' });
     }
 
     const dateOfBirthResult = coerceOptionalDate(body?.date_of_birth ?? body?.dateOfBirth);
@@ -381,7 +392,8 @@ export default async function handler(context, req) {
       .eq('client_profile_id', result.clientProfileId)
       .maybeSingle();
     const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, result.clientProfileId);
-    const merged = mergeClientProfile(profile, student?.id || null, guardian || null);
+    const [profileWithStatus] = await withStatusToday(supabase, orgId, [profile]);
+    const merged = mergeClientProfile(profileWithStatus, student?.id || null, guardian || null);
 
     try {
       await logTenantAuditEvent(supabase, {
@@ -429,9 +441,18 @@ export default async function handler(context, req) {
   if (beforeError) return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: beforeError });
   if (!beforeProfile) return respond(context, 404, { message: 'client_profile_not_found' });
 
-  const { data: updated, error } = await withOrgScope(supabase, 'client_profiles', orgId)
+  // An edit may not remove the last way to reach the client.
+  const nextPhone = 'phone' in normalized.updates ? normalized.updates.phone : beforeProfile.phone;
+  const nextEmail = 'email' in normalized.updates ? normalized.updates.email : beforeProfile.email;
+  if ((beforeProfile.phone || beforeProfile.email) && !nextPhone && !nextEmail) {
+    return respond(context, 400, { message: 'missing_contact' });
+  }
+
+  // The status is dated: a change here applies from today, through the atomic RPC.
+  const { columns: columnUpdates, isActive } = takeStatusFromPayload(normalized.updates);
+  const { data: updatedRow, error } = await withOrgScope(supabase, 'client_profiles', orgId)
     .update({
-      ...normalized.updates,
+      ...columnUpdates,
       updated_at: new Date().toISOString(),
     })
     .eq('id', clientProfileId)
@@ -439,7 +460,14 @@ export default async function handler(context, req) {
     .maybeSingle();
 
   if (error) return respondTracked(context, 500, { message: 'failed_to_update_client_profile' }, undefined, { error });
-  if (!updated) return respond(context, 404, { message: 'client_profile_not_found' });
+  if (!updatedRow) return respond(context, 404, { message: 'client_profile_not_found' });
+
+  try {
+    await applyStatusToday(supabase, { orgId, clientProfileId, isActive, actorUserId: userId });
+  } catch (statusError) {
+    return respondTracked(context, 500, { message: 'failed_to_update_client_status' }, undefined, { error: statusError });
+  }
+  const [updated] = await withStatusToday(supabase, orgId, [updatedRow]);
 
   const { data: student } = await withOrgScope(supabase, 'students', orgId).select('id').eq('client_profile_id', clientProfileId).maybeSingle();
   const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileId);

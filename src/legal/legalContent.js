@@ -171,7 +171,7 @@ export const legalPages = [
     slug: 'cookies',
     title: 'הודעת Cookies ואחסון בדפדפן',
     priority: 'MVP core',
-    updated: '2026-05-03',
+    updated: '2026-12-24',
     summary: 'פירוט cookies, localStorage ו-sessionStorage לפי המימוש הנוכחי.',
     sections: [
       {
@@ -193,7 +193,7 @@ export const legalPages = [
             ['פונקציונלי', 'reinex_calendar_*', 'שמירת תצוגת ותאריך יומן ב-session', 'לא', 'session', 'נמוך'],
             ['פונקציונלי/רגיש', 'reinex_calendar_generation_review_v1:*', 'שמירת תוצאות סקירת יצירת שיעורים', 'לא', 'session', 'גבוה: שמות/מזהים/מידע תפעולי טיפולי'],
             ['פונקציונלי/רגיש', 'reinex_sheet_draft_v1:*', 'טיוטות גיליונות/חיובים', 'לא', 'session', 'בינוני-גבוה: חיוב/לקוח/תלמיד'],
-            ['פונקציונלי', 'tuttiud:student-filters:*', 'פילטרים וחיפוש במסכי תלמידים', 'לא', 'session', 'בינוני אם הוזנו שמות/טלפונים בחיפוש'],
+            ['פונקציונלי', 'reinex_student_filters:*', 'פילטרים וחיפוש במסכי תלמידים', 'לא', 'session', 'בינוני אם הוזנו שמות/טלפונים בחיפוש'],
             ['אבטחה/אדמין', 'reinex_impersonation_v1', 'שמירת מצב התחזות אדמין', 'כן כאשר feature בשימוש', 'session', 'גבוה מאוד: access/refresh tokens, email, org id'],
             ['אנליטיקה/ביצועים', 'ph_* / PostHog', 'אנליטיקה מוצרית, אבחון, web vitals, feature flags; Session Replay כבוי ו-Web autocapture כבוי ל-MVP', 'לא', 'תלוי PostHog SDK/config', 'בינוני-גבוה אם מזוהה משתמש או אדמין; לא לטעון לאנונימיות ללא אימות'],
           ],

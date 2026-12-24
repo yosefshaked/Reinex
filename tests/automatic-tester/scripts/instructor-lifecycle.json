@@ -9,7 +9,6 @@
     "dependencies": {
       "routes": [
         "/employees",
-        "/dashboard",
         "/calendar",
         "/students-list"
       ],
@@ -79,17 +78,17 @@
           "role": "instructor"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Confirm instructor lands on the dashboard",
+          "id": "assert-calendar",
+          "description": "Confirm the instructor lands on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
-          "id": "screenshot-instructor-dashboard",
-          "description": "Capture the instructor's dashboard",
+          "id": "screenshot-instructor-calendar",
+          "description": "Capture the instructor's calendar",
           "action": "screenshot",
-          "name": "02-instructor-dashboard"
+          "name": "02-instructor-calendar"
         }
       ]
     },
@@ -149,10 +148,10 @@
         },
         {
           "id": "pick-student",
-          "description": "An active student of the test organisation (service key, read only)",
+          "description": "The first student of the test organisation who is active today (client_status_today; service key, read only)",
           "action": "apiCall",
           "method": "GET",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/students?select=id,client_profile:client_profiles!inner(first_name,is_active)&org_id=eq.{{TEST_ORG_ID}}&client_profile.is_active=eq.true&order=created_at.asc&limit=1",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/students?select=id,client_profile:client_profiles!inner(first_name),status:client_status_today!inner(is_active)&org_id=eq.{{TEST_ORG_ID}}&status.is_active=eq.true&order=created_at.asc&limit=1",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
             "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
@@ -183,14 +182,15 @@
         },
         {
           "id": "create-template",
-          "description": "An active weekly template: this instructor, that student (service key)",
+          "description": "An active weekly template: this instructor, that student (service key; templates are tracked in history_log, so the write names the fixture as the actor)",
           "action": "apiCall",
           "method": "POST",
           "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_templates",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
             "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=representation"
+            "Prefer": "return=representation",
+            "x-reinex-actor": "system:tester_fixture"
           },
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
@@ -332,7 +332,8 @@
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
             "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=minimal"
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
           },
           "ignoreStatus": [
             400

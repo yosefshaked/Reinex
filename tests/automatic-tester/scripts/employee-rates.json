@@ -4,7 +4,7 @@
     "name": "Employee Pay Rates — dated rates screen",
     "description": "Payroll phase 1b: the rates panel in an employee's finance tab. Creates an instructor with a service capability through the API (the DB trigger seeds its first rate), then in the UI schedules a future rate, checks the warnings for a back-dated rate and for a date that already has a rate, adds a rate for another service through the add-rate dialog, and adds an hourly rate — which switches the employee's pay model so the rate is actually read. Rates are never edited in place (PAY-A1, PAY-A2). A missing rate blocks adding a lesson (422 instructor_rate_not_configured) but never blocks marking attendance. Leave pay is a method chosen in the attendance tab's leave row (\"חופשה\", for any employee type), with the fixed day value beside it, and the finance tab has no leave box; leave itself is recorded from the attendance tab's day editor, which is the only leave screen.",
     "version": "1.12.0",
-    "last_validated_at": "2026-11-15T12:00:00Z",
+    "last_validated_at": "2026-12-20T15:18:57Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
@@ -44,10 +44,10 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
+          "id": "assert-calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -75,13 +75,19 @@
           "storeField": "0.name"
         },
         {
-          "id": "get-second-service-name",
-          "description": "Store a second service name, the one added through the rate picker",
+          "id": "create-second-service",
           "action": "apiCall",
-          "method": "GET",
-          "endpoint": "/api/services?org_id={{TEST_ORG_ID}}",
+          "description": "Create this run's second service, the one the instructor gets a rate for through the dialog",
+          "method": "POST",
+          "endpoint": "/api/services",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "name": "שירות תעריף {{RUN_NUMERIC_ID}}",
+            "duration_minutes": 45,
+            "payment_model": "fixed_rate"
+          },
           "store": "OTHER_SERVICE_NAME",
-          "storeField": "1.name"
+          "storeField": "name"
         },
         {
           "id": "create-instructor",

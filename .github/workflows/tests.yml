@@ -1,0 +1,70 @@
+name: Tests
+
+# Unit tests, and the integration tests against a local Supabase stack built from
+# database/setup-sql.js. A failure fails the pull request check.
+on:
+  push:
+    branches: [staging, main]
+  pull_request:
+    branches: [staging, main]
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix api --ignore-scripts
+      # GitHub runners are in UTC: a test that depends on the machine's zone fails here.
+      - run: npm run test:unit
+
+  integration:
+    name: Integration tests (local Supabase)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix api --ignore-scripts
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.101.0
+
+      - name: Start local Supabase
+        working-directory: tests/automatic-tester
+        run: supabase start -x studio,realtime,imgproxy,edge-runtime,logflare,vector,supavisor,postgres-meta
+
+      - name: Export the stack's URL and keys
+        working-directory: tests/automatic-tester
+        run: |
+          eval "$(supabase status -o env)"
+          echo "::add-mask::$SERVICE_ROLE_KEY"
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+
+      - name: Apply database/setup-sql.js
+        run: |
+          node -e "import('./database/setup-sql.js').then((m) => require('fs').writeFileSync('setup.sql', m.SETUP_SQL_SCRIPT))"
+          # The script's own output (it prints a generated key) stays out of the public log.
+          PGOPTIONS="-c client_min_messages=warning" psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f setup.sql > /dev/null
+          psql "$DB_URL" -q -c "NOTIFY pgrst, 'reload schema';"
+          rm setup.sql
+
+      - run: npm run test:integration

@@ -99,34 +99,18 @@ export function shouldShowGraceWaiver(policy, status) {
   return isGraceEligibleStatus(normalizedStatus) && Boolean(policy?.[normalizedStatus]);
 }
 
-export function getCancellationStatusLabel(status) {
-  if (normalizeInstanceStatus(status) === 'cancelled') return 'שיעור בוטל';
-  return 'ביטול';
-}
-
 export function getDisplayInstance(instance) {
-  const resolved = instance?.latest_correction?.effective_state?.instance
-    ? { ...instance, ...instance.latest_correction.effective_state.instance }
-    : instance;
-  if (!resolved || typeof resolved !== 'object') {
-    return resolved;
+  if (!instance || typeof instance !== 'object') {
+    return instance;
   }
   return {
-    ...resolved,
-    status: normalizeInstanceStatus(resolved.status) || resolved.status,
+    ...instance,
+    status: normalizeInstanceStatus(instance.status) || instance.status,
   };
 }
 
 export function getDisplayParticipants(instance) {
-  const baseParticipants = Array.isArray(instance?.participants) ? instance.participants : [];
-  const effectiveParticipants = Array.isArray(instance?.latest_correction?.effective_state?.participants)
-    ? instance.latest_correction.effective_state.participants
-    : [];
-  const effectiveById = new Map(effectiveParticipants.map((participant) => [participant.id, participant]));
-  return baseParticipants.map((participant) => ({
-    ...participant,
-    ...(effectiveById.get(participant.id) || {}),
-  }));
+  return Array.isArray(instance?.participants) ? instance.participants : [];
 }
 
 /**
@@ -250,6 +234,24 @@ export function absenceCompensationChoice(form) {
 }
 
 /**
+ * Whether the absence form asks for the instructor's pay: when the server says the status needs a
+ * decision, and the fee is not waived. A waived absence pays nothing (payroll PD4, PD20).
+ *
+ * @param {{ requires_instructor_compensation_decision?: boolean } | null} requirements
+ * @param {boolean} waived
+ */
+export function absenceNeedsPayChoice(requirements, waived) {
+  return Boolean(requirements?.requires_instructor_compensation_decision) && !waived;
+}
+
+/**
+ * The pay decision an absence save sends: none for a waived absence, otherwise the form's choice.
+ */
+export function absencePayDecisionToSend(form, waived) {
+  return waived ? null : absenceCompensationChoice(form);
+}
+
+/**
  * The attendance mark stored on a participant row, in the shape the save sends: status, notes, the
  * instructor pay decision and whether the fee was waived.
  */
@@ -260,8 +262,17 @@ export function readStoredAttendanceMark(participant) {
     status: String(participant?.participant_status || '').trim().toLowerCase() || 'scheduled',
     notes: typeof metadata.notes === 'string' ? metadata.notes : '',
     instructorCompensationDecision: String(workflow.instructor_compensation?.decision || '').trim().toLowerCase(),
-    isExcused: workflow.is_excused === true,
+    isExcused: Boolean(participant?.charge_waived_at),
   };
+}
+
+/**
+ * The is_excused field a save sends: true to waive the charge, false to remove a stored waiver, and
+ * nothing when there is no waiver to remove, so a save that does not touch the waiver leaves it.
+ */
+export function resolveExcuseRequestField(participant, isExcused) {
+  if (isExcused === true) return true;
+  return participant?.charge_waived_at ? false : undefined;
 }
 
 /**
@@ -305,130 +316,6 @@ export function getCompensationDecisionLabel(decision) {
   return 'יש לבחור';
 }
 
-export function getWorkflowDecisionLabel(decision, kind = 'generic') {
-  if (kind === 'student_billing') {
-    if (decision === 'pending') return 'ממתין לחיוב';
-    if (decision === 'unknown') return 'טרם נקבע';
-    if (decision === 'resolved') return 'החיוב טופל';
-    if (decision === 'not_applicable') return 'לא רלוונטי';
-  }
-  if (kind === 'hmo_claim') {
-    if (decision === 'expected') return 'צפויה תביעה';
-    if (decision === 'pending') return 'ממתין להגשת תביעה';
-    if (decision === 'required') return 'נדרשת תביעה';
-    if (decision === 'not_required') return 'לא נדרשת תביעה';
-    if (decision === 'blocked') return 'דורש בדיקת גורם מממן';
-    if (decision === 'unknown') return 'טרם נקבע';
-  }
-  if (kind === 'instructor_compensation') {
-    if (decision === 'compensated') return 'המדריך מתוגמל';
-    if (decision === 'not_compensated') return 'המדריך לא מתוגמל';
-    if (decision === 'pending') return 'ממתין להחלטת שכר';
-    if (decision === 'unknown') return 'טרם נקבע';
-    if (decision === 'not_applicable') return 'לא רלוונטי';
-  }
-  if (decision === 'resolved') return 'טופל';
-  if (decision === 'pending') return 'ממתין';
-  if (decision === 'unknown') return 'לא נקבע';
-  return decision || 'לא נקבע';
-}
-
-export function deriveDisplayWorkflowDecisions(participant, billingPolicy) {
-  const workflow = participant?.metadata?.workflow && typeof participant.metadata.workflow === 'object'
-    ? participant.metadata.workflow
-    : {};
-  const status = String(participant?.participant_status || '').trim().toLowerCase();
-  const hmoCoverageStatus = String(participant?.hmo_coverage?.status || '').trim().toLowerCase();
-  const studentBillingDecision = workflow.student_billing?.decision || 'unknown';
-  const compensationDecision = workflow.instructor_compensation?.decision || 'unknown';
-  const hmoDecision = workflow.hmo_claim?.decision || 'unknown';
-  const hasResolvedStatus = ['attended', 'no_show', 'cancelled_student', 'cancelled_clinic'].includes(status);
-  const hasCoveredHmoAuthorization = hmoCoverageStatus === 'covered';
-  let resolvedStudentBillingDecision = studentBillingDecision;
-  if (studentBillingDecision === 'pending' && !billingPolicy?.[status]) {
-    resolvedStudentBillingDecision = 'not_applicable';
-  }
-  let resolvedHmoDecision = hmoDecision;
-  if (resolvedHmoDecision === 'unknown') {
-    if (hmoCoverageStatus === 'blocked') {
-      resolvedHmoDecision = 'blocked';
-    } else if (hasCoveredHmoAuthorization && status === 'scheduled') {
-      resolvedHmoDecision = 'expected';
-    } else if (hasCoveredHmoAuthorization && status === 'attended') {
-      resolvedHmoDecision = 'pending';
-    } else if (['no_show', 'cancelled_student', 'cancelled_clinic'].includes(status)) {
-      resolvedHmoDecision = 'not_required';
-    }
-  }
-
-  return {
-    studentBillingDecision: resolvedStudentBillingDecision !== 'unknown'
-      ? resolvedStudentBillingDecision
-      : (!hasResolvedStatus
-        ? 'unknown'
-        : (billingPolicy?.[status] ? 'pending' : 'not_applicable')),
-    compensationDecision: compensationDecision !== 'unknown'
-      ? compensationDecision
-      : (status === 'attended'
-        ? 'compensated'
-        : 'unknown'),
-    hmoDecision: resolvedHmoDecision,
-  };
-}
-
-export function getWorkflowReasonLabel(reason) {
-  if (reason === 'attendance_unresolved') return 'יש משתתפים שטרם קיבלו סטטוס סופי.';
-  if (reason === 'student_billing_unresolved') return 'יש חיוב שעדיין לא הושלם.';
-  if (reason === 'hmo_claim_unresolved') return 'יש תביעת גורם מממן שעדיין לא הושלמה.';
-  if (reason === 'missing_instance') return 'פרטי השיעור אינם זמינים.';
-  return reason || 'קיים שלב פתוח בתהליך הסגירה.';
-}
-
-export function parseIsoDateSafe(value) {
-  if (typeof value !== 'string' || !value.trim()) return 0;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-export function resolveLatestWorkflowState(preferredState, fallbackState) {
-  const hasPreferred = preferredState && typeof preferredState === 'object';
-  const hasFallback = fallbackState && typeof fallbackState === 'object';
-
-  if (!hasPreferred && !hasFallback) {
-    return {};
-  }
-  if (!hasPreferred) {
-    return fallbackState;
-  }
-  if (!hasFallback) {
-    return preferredState;
-  }
-
-  const preferredTs = parseIsoDateSafe(preferredState.evaluated_at);
-  const fallbackTs = parseIsoDateSafe(fallbackState.evaluated_at);
-  return fallbackTs > preferredTs ? fallbackState : preferredState;
-}
-
-export function resolveClosureStepState(summary, key, isClosed) {
-  if (summary && typeof summary[key] === 'boolean') {
-    return summary[key];
-  }
-  if (isClosed === true) {
-    return true;
-  }
-  return null;
-}
-
-export function formatAgorotPreview(value) {
-  const amount = Number(value || 0);
-  return new Intl.NumberFormat('he-IL', {
-    style: 'currency',
-    currency: 'ILS',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(toShekel(amount));
-}
-
 export function getPreviewImpactClass(severity) {
   if (severity === 'blocking') {
     return 'border-red-200 bg-red-50 text-red-950';
@@ -453,18 +340,6 @@ export function getOpenActionToneClass(tone) {
   return 'border-slate-200 bg-white text-slate-900';
 }
 
-export function getOpenActionTab(actionId) {
-  if (actionId === 'attendance') return 'participants';
-  if (actionId === 'reminders') return 'participants';
-  if (['documentation', 'billing', 'hmo', 'closure'].includes(actionId)) return 'workflow';
-  if (actionId === 'exception') return 'overview';
-  return 'overview';
-}
-
-export function isResolvedParticipantStatus(status) {
-  return ['attended', 'no_show', 'cancelled_student', 'cancelled_clinic'].includes(String(status || '').trim().toLowerCase());
-}
-
 export function getImpactGroupMeta(type) {
   if (['billing_reversal', 'billing_charge', 'billing_update', 'billing_blocked', 'post_coverage_charge'].includes(type)) {
     return { key: 'billing', label: 'חיוב כספי', borderClass: 'border-amber-200', bgClass: 'bg-amber-50/70' };
@@ -475,24 +350,10 @@ export function getImpactGroupMeta(type) {
   if (type === 'instructor_attendance_update') {
     return { key: 'attendance', label: 'נוכחות מדריך', borderClass: 'border-sky-200', bgClass: 'bg-sky-50/70' };
   }
-  if (['hmo_task_resolve', 'hmo_split_detail'].includes(type)) {
+  if (type === 'hmo_split_detail') {
     return { key: 'hmo', label: 'גורם מממן', borderClass: 'border-fuchsia-200', bgClass: 'bg-fuchsia-50/70' };
   }
   return { key: 'workflow', label: 'זרימת שיעור', borderClass: 'border-slate-200', bgClass: 'bg-slate-50/70' };
-}
-
-export function groupPreviewImpacts(impacts) {
-  const groups = [];
-  for (const impact of Array.isArray(impacts) ? impacts : []) {
-    const meta = getImpactGroupMeta(impact?.type);
-    let group = groups.find((entry) => entry.key === meta.key);
-    if (!group) {
-      group = { ...meta, impacts: [] };
-      groups.push(group);
-    }
-    group.impacts.push(impact);
-  }
-  return groups;
 }
 
 export function buildConflictLines(baseInstance, latestInstance, participantId) {
@@ -601,9 +462,6 @@ export function summarizePreviewImpacts(preview) {
           label: impact.hmo_provider_name || 'גורם מממן',
           value: `השתתפות ${formatAgorotCompact(impact.hmo_student_copay_amount)} · תביעה ${formatAgorotCompact(impact.hmo_insurer_claim_amount)}`,
         });
-        break;
-      case 'hmo_task_resolve':
-        segments.push({ key: 'hmo', label: 'גורם מממן', value: 'משימת התביעה תבוטל' });
         break;
       case 'instructor_earning_add':
         segments.push({ key: 'payroll', label: 'שכר', value: `${formatAgorotCompact(impact.amount)} יתווספו` });

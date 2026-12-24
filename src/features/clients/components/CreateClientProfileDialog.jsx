@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { resolveApiErrorMessage } from '@/lib/error-support.js';
 
 const INITIAL_FORM = {
   firstName: '',
@@ -80,6 +81,10 @@ export default function CreateClientProfileDialog({
       setError('יש להזין שם משפחה.');
       return;
     }
+    if (!formData.phone.trim() && !formData.email.trim()) {
+      setError('יש להזין טלפון או אימייל.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -117,9 +122,9 @@ export default function CreateClientProfileDialog({
       onSuccess?.(payload);
       onOpenChange(false);
     } catch (submitError) {
-      const message = submitError?.message || (isEditMode ? 'עדכון הלקוח/ה נכשל.' : 'יצירת הלקוח/ה נכשלה.');
-      setError(message);
-      toast.error(message);
+      const fallback = isEditMode ? 'עדכון הלקוח/ה נכשל.' : 'יצירת הלקוח/ה נכשלה.';
+      setError(resolveApiErrorMessage(submitError, fallback));
+      toast.apiError(submitError, { fallback });
     } finally {
       setIsSubmitting(false);
     }
@@ -180,7 +185,7 @@ export default function CreateClientProfileDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="client-phone">טלפון</Label>
+              <Label htmlFor="client-phone">טלפון (או אימייל)</Label>
               <Input
                 id="client-phone"
                 value={formData.phone}
@@ -190,7 +195,7 @@ export default function CreateClientProfileDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="client-email">אימייל</Label>
+              <Label htmlFor="client-email">אימייל (או טלפון)</Label>
               <Input
                 id="client-email"
                 type="email"

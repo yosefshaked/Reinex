@@ -61,8 +61,10 @@ export const DEFAULT_INSTRUCTOR_EARNINGS_POLICY = Object.freeze({
   cancelled_clinic: false,
 });
 
+// copay_only replaced hmo_coverage in stage 7 (plan rule 10; migration 0011): a no-show or a
+// cancellation is never claimed from the fund, so the only choice is what the student pays.
 export const HMO_NON_ATTENDANCE_BILLING_POLICIES = new Set([
-  'hmo_coverage',
+  'copay_only',
   'student_private_rate',
 ]);
 
@@ -115,6 +117,10 @@ function normalizeBooleanPolicy(raw, defaults) {
 }
 
 function normalizeHmoNonAttendanceBillingPolicy(raw) {
+  // The settings API stores the policy as a JSON string ("copay_only"), which reads back as a plain
+  // string; an older row may hold it JSON-encoded twice. Both mean the same policy.
+  const plain = normalizeString(raw).toLowerCase();
+  if (HMO_NON_ATTENDANCE_BILLING_POLICIES.has(plain)) return plain;
   const parsed = parseJsonValue(raw, DEFAULT_HMO_NON_ATTENDANCE_BILLING_POLICY);
   const normalized = normalizeString(parsed).toLowerCase();
   return HMO_NON_ATTENDANCE_BILLING_POLICIES.has(normalized)
@@ -188,6 +194,35 @@ export function validateLeavePayPolicyInput(raw) {
 }
 
 const INSTRUCTOR_EARNINGS_STATUSES = Object.keys(DEFAULT_INSTRUCTOR_EARNINGS_POLICY);
+const BILLING_CONSUMPTION_STATUSES = Object.keys(DEFAULT_BILLING_CONSUMPTION_POLICY);
+
+/**
+ * Checks a billing_consumption_policy written through the settings API: an object whose four
+ * statuses are booleans. A missing status takes the default; anything else is refused.
+ * Returns { value } (normalized) or { error }.
+ */
+export function validateBillingConsumptionPolicyInput(raw) {
+  const parsed = parseJsonValue(raw, null);
+  if (!isPlainObject(parsed)) {
+    return { error: 'invalid_billing_consumption_policy' };
+  }
+  for (const status of BILLING_CONSUMPTION_STATUSES) {
+    if (parsed[status] !== undefined && typeof parsed[status] !== 'boolean') {
+      return { error: 'invalid_billing_consumption_policy' };
+    }
+  }
+  return { value: normalizeBooleanPolicy({ ...DEFAULT_BILLING_CONSUMPTION_POLICY, ...parsed }, DEFAULT_BILLING_CONSUMPTION_POLICY) };
+}
+
+/**
+ * Checks a hmo_non_attendance_billing_policy written through the settings API: one of the known
+ * policies, stored as a plain string. Returns { value } or { error }.
+ */
+export function validateHmoNonAttendanceBillingPolicyInput(raw) {
+  const plain = normalizeString(raw).toLowerCase();
+  if (HMO_NON_ATTENDANCE_BILLING_POLICIES.has(plain)) return { value: plain };
+  return { error: 'invalid_hmo_non_attendance_billing_policy' };
+}
 
 /**
  * Checks an instructor_earnings_policy written through the settings API: an object whose four
@@ -246,8 +281,9 @@ export async function loadSettingsMap(tenantClient, orgId, keys = []) {
 /**
  * The organisation's finance policies as they stand on a date.
  *
- * The plain settings (leave balance rules, student billing) have one value. The dated ones
- * (`instructorEarningsPolicy`, `leavePayPolicy`) are the versions in force on the date
+ * The plain setting (leave balance rules) has one value. The dated ones (`instructorEarningsPolicy`,
+ * `leavePayPolicy`, `leaveEntitlementPolicy`, `billingConsumptionPolicy`,
+ * `hmoNonAttendanceBillingPolicy`) are the versions in force on the date
  * (dated-settings.js). Every policies object also has `asOfDate` and `onDate(dateKey)`, which
  * returns the same policies as they stand on another date without reading the database again, so
  * pay code resolves each lesson and each leave day by its own local date (`financePoliciesOnDate`).
@@ -264,11 +300,7 @@ export async function loadFinancePolicies(tenantClient, orgId, { asOf } = /** @t
     throw new Error('loadFinancePolicies needs an as-of date key (YYYY-MM-DD)');
   }
   const [settingsMap, datedRows] = await Promise.all([
-    loadSettingsMap(tenantClient, orgId, [
-      'leave_policy',
-      'billing_consumption_policy',
-      'hmo_non_attendance_billing_policy',
-    ]),
+    loadSettingsMap(tenantClient, orgId, ['leave_policy']),
     loadDatedSettingRows(tenantClient, orgId),
   ]);
   return buildFinancePolicies({ settingsMap, datedRows, asOf: asOfDate });
@@ -282,8 +314,6 @@ export async function loadFinancePolicies(tenantClient, orgId, { asOf } = /** @t
 export function buildFinancePolicies({ settingsMap = {}, datedRows = [], asOf }) {
   const undated = {
     leavePolicy: normalizeLeavePolicy(settingsMap.leave_policy),
-    billingConsumptionPolicy: normalizeBooleanPolicy(settingsMap.billing_consumption_policy, DEFAULT_BILLING_CONSUMPTION_POLICY),
-    hmoNonAttendanceBillingPolicy: normalizeHmoNonAttendanceBillingPolicy(settingsMap.hmo_non_attendance_billing_policy),
   };
   const byDate = new Map();
   const onDate = (dateKey) => {
@@ -298,6 +328,13 @@ export function buildFinancePolicies({ settingsMap = {}, datedRows = [], asOf })
         instructorEarningsPolicy: normalizeBooleanPolicy(
           resolveSettingOnDate(datedRows, 'instructor_earnings_policy', date)?.settings_value,
           DEFAULT_INSTRUCTOR_EARNINGS_POLICY,
+        ),
+        billingConsumptionPolicy: normalizeBooleanPolicy(
+          resolveSettingOnDate(datedRows, 'billing_consumption_policy', date)?.settings_value,
+          DEFAULT_BILLING_CONSUMPTION_POLICY,
+        ),
+        hmoNonAttendanceBillingPolicy: normalizeHmoNonAttendanceBillingPolicy(
+          resolveSettingOnDate(datedRows, 'hmo_non_attendance_billing_policy', date)?.settings_value,
         ),
         asOfDate: date,
         onDate,
@@ -431,31 +468,43 @@ export function normalizeServicePaymentModel(value) {
   return SERVICE_PAYMENT_MODELS.has(normalized) ? normalized : 'fixed_rate';
 }
 
-export async function loadGraceCancellationParticipantIds(tenantClient, orgId, participantIds = []) {
-  const scopedOrgId = requireOrgId(orgId, 'loadGraceCancellationParticipantIds');
+/**
+ * The participants whose charge is waived (`lesson_participants.charge_waived_at`, the one waiver
+ * fact). Read by id, because a corrected lesson's participants come from its correction snapshot.
+ */
+export async function loadWaivedParticipantIds(tenantClient, orgId, participantIds = []) {
+  const scopedOrgId = requireOrgId(orgId, 'loadWaivedParticipantIds');
   const ids = Array.from(new Set((participantIds || []).map((participantId) => normalizeString(participantId)).filter(Boolean)));
   if (ids.length === 0) {
     return new Set();
   }
 
-  const { data: graceRows, error: graceRowsError } = await withOrgScope(tenantClient, 'grace_cancellation_requests', scopedOrgId)
-    .select('lesson_participant_id')
-    .in('lesson_participant_id', ids);
+  const { data: waivedRows, error: waivedRowsError } = await withOrgScope(tenantClient, 'lesson_participants', scopedOrgId)
+    .select('id')
+    .in('id', ids)
+    .not('charge_waived_at', 'is', null);
 
-  if (graceRowsError && graceRowsError.code !== '42P01') {
-    throw graceRowsError;
+  if (waivedRowsError) {
+    throw waivedRowsError;
   }
 
-  return new Set((graceRows || [])
-    .map((row) => normalizeString(row?.lesson_participant_id))
+  return new Set((waivedRows || [])
+    .map((row) => normalizeString(row?.id))
     .filter(Boolean));
 }
 
-export function resolveCompensationEligibleParticipants(participants = [], policies = null, graceParticipantIds = new Set()) {
-  return (participants || []).filter((participant) => (
-    !graceParticipantIds.has(normalizeString(participant?.id))
-    && shouldParticipantTriggerInstructorCompensation(participant, policies)
-  ));
+const EXCUSABLE_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
+
+/**
+ * The participants that pay their instructor. A waived non-attendance is an excused absence and pays
+ * nothing (PD4, PD20); a waived lesson that took place still pays (stage 7, rule 6).
+ */
+export function resolveCompensationEligibleParticipants(participants = [], policies = null, waivedParticipantIds = new Set()) {
+  return (participants || []).filter((participant) => {
+    const excused = waivedParticipantIds.has(normalizeString(participant?.id))
+      && EXCUSABLE_STATUSES.has(normalizeString(participant?.participant_status).toLowerCase());
+    return !excused && shouldParticipantTriggerInstructorCompensation(participant, policies);
+  });
 }
 
 export function resolveLessonInstructorPayout({
@@ -870,11 +919,6 @@ export function resolveLeaveDayDetail({ targetDate, ...facts }) {
   return createLeaveDayValuer(facts).detailOf(targetDate);
 }
 
-/** The value of one full leave day on `targetDate`, in agorot (see createLeaveDayValuer). */
-export function resolveLeaveDayValue(params) {
-  return resolveLeaveDayDetail(params).value;
-}
-
 /**
  * What an employee is owed for a period: every part they actually have rates for, added together.
  *
@@ -942,73 +986,93 @@ export function buildLeaveDayRows({
   }));
 }
 
-export async function fetchApprovedLeaveDays(tenantClient, orgId, { employeeId, startDate, endDate, excludeEntryId = '' }) {
-  const scopedOrgId = requireOrgId(orgId, 'fetchApprovedLeaveDays');
+const LEAVE_DAY_COLUMNS = 'id, leave_entry_id, employee_id, leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata';
+const LEAVE_ENTRY_COLUMNS = 'id, employee_id, leave_type, status, duration_mode, half_day_part, start_date, end_date, reason, notes, source_type, approved_by, created_by, updated_by, created_at, updated_at, metadata';
+const ATTENDANCE_COLUMNS = 'id, employee_id, attendance_date, status, other_minutes, notes, source_type, created_by, updated_by, created_at, updated_at, metadata';
+const BULK_PAGE_SIZE = 1000;
+
+const uniqueIds = (ids) => Array.from(new Set((ids || []).map((id) => normalizeString(id)).filter(Boolean)));
+
+/** A missing table reads as no rows (an older database); any other error is thrown. */
+function rowsOrThrow({ data, error }) {
+  if (error) {
+    if (error.code === '42P01') return null;
+    throw error;
+  }
+  return data || [];
+}
+
+/**
+ * The approved leave days of several employees between two dates (inclusive), each with its leave entry:
+ * one chunked, paged read of the days and one of their entries, whatever the number of employees.
+ */
+export async function fetchApprovedLeaveDaysOf(tenantClient, orgId, { employeeIds = [], startDate, endDate, excludeEntryId = '' }) {
+  const scopedOrgId = requireOrgId(orgId, 'fetchApprovedLeaveDaysOf');
   const startKey = localDateKey(startDate);
   const endKey = localDateKey(endDate);
-  if (!employeeId || !startKey || !endKey) {
-    return [];
-  }
+  const ids = uniqueIds(employeeIds);
+  if (ids.length === 0 || !startKey || !endKey) return [];
 
-  const { data: leaveDays, error: leaveDayError } = await withOrgScope(tenantClient, 'employee_leave_days', scopedOrgId)
-    .select('id, leave_entry_id, employee_id, leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata')
-    .eq('employee_id', employeeId)
-    .gte('leave_date', startKey)
-    .lte('leave_date', endKey)
-    .order('leave_date', { ascending: true });
+  const leaveDays = rowsOrThrow(await selectInChunks(
+    () => withOrgScope(tenantClient, 'employee_leave_days', scopedOrgId)
+      .select(LEAVE_DAY_COLUMNS)
+      .gte('leave_date', startKey)
+      .lte('leave_date', endKey)
+      .order('leave_date', { ascending: true })
+      .order('id', { ascending: true }),
+    'employee_id',
+    ids,
+    { pageSize: BULK_PAGE_SIZE },
+  ));
+  if (!leaveDays || leaveDays.length === 0) return [];
 
-  if (leaveDayError) {
-    if (leaveDayError.code === '42P01') {
-      return [];
-    }
-    throw leaveDayError;
-  }
+  const entries = rowsOrThrow(await selectInChunks(
+    () => withOrgScope(tenantClient, 'employee_leave_entries', scopedOrgId)
+      .select(LEAVE_ENTRY_COLUMNS)
+      .order('id', { ascending: true }),
+    'id',
+    uniqueIds(leaveDays.map((row) => row.leave_entry_id)),
+    { pageSize: BULK_PAGE_SIZE },
+  ));
+  if (!entries) return [];
 
-  if (!Array.isArray(leaveDays) || leaveDays.length === 0) {
-    return [];
-  }
-
-  const entryIds = Array.from(new Set(leaveDays.map((row) => row.leave_entry_id).filter(Boolean)));
-  const { data: entries, error: entriesError } = await withOrgScope(tenantClient, 'employee_leave_entries', scopedOrgId)
-    .select('id, employee_id, leave_type, status, duration_mode, half_day_part, start_date, end_date, reason, notes, source_type, approved_by, created_by, updated_by, created_at, updated_at, metadata')
-    .in('id', entryIds);
-
-  if (entriesError) {
-    if (entriesError.code === '42P01') {
-      return [];
-    }
-    throw entriesError;
-  }
-
-  const entryMap = new Map((entries || []).map((entry) => [entry.id, entry]));
+  const entryMap = new Map(entries.map((entry) => [entry.id, entry]));
   return leaveDays
     .map((day) => ({ ...day, entry: entryMap.get(day.leave_entry_id) || null }))
     .filter((day) => day.entry?.status === 'approved' && day.leave_entry_id !== excludeEntryId);
 }
 
-export async function fetchAttendanceRecords(tenantClient, orgId, { employeeId, startDate, endDate }) {
-  const scopedOrgId = requireOrgId(orgId, 'fetchAttendanceRecords');
+export async function fetchApprovedLeaveDays(tenantClient, orgId, { employeeId, startDate, endDate, excludeEntryId = '' }) {
+  requireOrgId(orgId, 'fetchApprovedLeaveDays');
+  if (!employeeId) return [];
+  return fetchApprovedLeaveDaysOf(tenantClient, orgId, { employeeIds: [employeeId], startDate, endDate, excludeEntryId });
+}
+
+/** The attendance records of several employees between two dates (inclusive): one chunked, paged read. */
+export async function fetchAttendanceRecordsOf(tenantClient, orgId, { employeeIds = [], startDate, endDate }) {
+  const scopedOrgId = requireOrgId(orgId, 'fetchAttendanceRecordsOf');
   const startKey = localDateKey(startDate);
   const endKey = localDateKey(endDate);
-  if (!employeeId || !startKey || !endKey) {
-    return [];
-  }
+  const ids = uniqueIds(employeeIds);
+  if (ids.length === 0 || !startKey || !endKey) return [];
 
-  const { data, error } = await withOrgScope(tenantClient, 'employee_attendance_records', scopedOrgId)
-    .select('id, employee_id, attendance_date, status, other_minutes, notes, source_type, created_by, updated_by, created_at, updated_at, metadata')
-    .eq('employee_id', employeeId)
-    .gte('attendance_date', startKey)
-    .lte('attendance_date', endKey)
-    .order('attendance_date', { ascending: true });
+  return rowsOrThrow(await selectInChunks(
+    () => withOrgScope(tenantClient, 'employee_attendance_records', scopedOrgId)
+      .select(ATTENDANCE_COLUMNS)
+      .gte('attendance_date', startKey)
+      .lte('attendance_date', endKey)
+      .order('attendance_date', { ascending: true })
+      .order('id', { ascending: true }),
+    'employee_id',
+    ids,
+    { pageSize: BULK_PAGE_SIZE },
+  )) || [];
+}
 
-  if (error) {
-    if (error.code === '42P01') {
-      return [];
-    }
-    throw error;
-  }
-
-  return data || [];
+export async function fetchAttendanceRecords(tenantClient, orgId, { employeeId, startDate, endDate }) {
+  requireOrgId(orgId, 'fetchAttendanceRecords');
+  if (!employeeId) return [];
+  return fetchAttendanceRecordsOf(tenantClient, orgId, { employeeIds: [employeeId], startDate, endDate });
 }
 
 export async function fetchLessonConflicts(tenantClient, orgId, { employeeId, startDate, endDate, excludeInstanceId = '' }) {
@@ -1131,54 +1195,6 @@ export async function assertNoOperationalConflictsForLeave(tenantClient, orgId, 
   }
 
   return null;
-}
-
-export async function upsertLeaveBalanceUsage(tenantClient, leaveDays, {
-  orgId,
-  leaveEntryId,
-  employeeId,
-  leaveType,
-  notes,
-  createdBy,
-}) {
-  const usageRows = (leaveDays || []).filter((row) => Number(row.balance_days_delta || 0) !== 0);
-  if (usageRows.length === 0) {
-    return [];
-  }
-
-  const payload = usageRows.map((row) => ({
-    employee_id: employeeId,
-    leave_entry_id: leaveEntryId,
-    leave_day_id: row.id,
-    event_type: 'usage',
-    leave_type: leaveType,
-    quantity_days: row.balance_days_delta,
-    effective_date: row.leave_date,
-    notes: notes || null,
-    created_by: createdBy || null,
-    metadata: { pay_fraction: row.pay_fraction, day_portion: row.day_portion },
-  }));
-
-  const { data, error } = await withOrgScope(tenantClient, 'employee_leave_balance_events', orgId)
-    .insert(payload)
-    .select('id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date, notes, created_by, created_at, metadata');
-
-  if (error) {
-    throw error;
-  }
-
-  return data || [];
-}
-
-export async function deleteLeaveArtifacts(tenantClient, orgId, leaveEntryId) {
-  if (!leaveEntryId) return;
-  await withOrgScope(tenantClient, 'employee_leave_balance_events', orgId)
-    .delete()
-    .eq('leave_entry_id', leaveEntryId);
-
-  await withOrgScope(tenantClient, 'employee_leave_days', orgId)
-    .delete()
-    .eq('leave_entry_id', leaveEntryId);
 }
 
 /**

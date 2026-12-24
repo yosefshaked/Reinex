@@ -1,4 +1,4 @@
-import { Flag, ShieldCheck, X } from 'lucide-react';
+import { Flag, X } from 'lucide-react';
 import { DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../components/ui/tooltip';
 
@@ -30,11 +30,9 @@ export function LessonDialogHeader({
   status,
   statusLabel,
   exceptionReason,
-  corrected,
   dateLabel,
   timeRange,
   instructorName,
-  notice,
   tabs,
   activeTab,
   onTabChange,
@@ -71,11 +69,6 @@ export function LessonDialogHeader({
                 <Flag className="h-3.5 w-3.5" />
               </HeaderFlag>
             ) : null}
-            {corrected ? (
-              <HeaderFlag label="השיעור תוקן — הערכים המוצגים כוללים את התיקון" className="bg-sky-50 text-sky-700">
-                <ShieldCheck className="h-3.5 w-3.5" />
-              </HeaderFlag>
-            ) : null}
           </div>
         </div>
 
@@ -91,8 +84,6 @@ export function LessonDialogHeader({
       </div>
 
       <DialogDescription className="sr-only">פרטי השיעור, המשתתפים והפעולות הזמינות.</DialogDescription>
-
-      {notice ? <div className="mt-4">{notice}</div> : null}
 
       {hasEdgeControl ? (
         <div className="relative z-10 -mb-5 mt-4 flex justify-center">

@@ -4,13 +4,10 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import {
   fetchLessonMutationState,
-  isLockedState,
   parseExpectedVersion,
   resolveActorInstructorId,
-  respondWithLockedMutation,
   respondWithVersionConflict,
 } from '../_shared/calendar-editing.js';
-import { enrichInstancesWithCorrectionState } from '../_shared/calendar-corrections.js';
 import {
   ensureMembership,
   isAdminOrOffice,
@@ -27,10 +24,10 @@ import {
   hasLessonPayDateChanged,
 } from '../_shared/employee-finance.js';
 import { localDateKey, localDateRangeUtc, todayKey } from '../_shared/local-time.js';
+import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
-import BillingLedgerService from '../_shared/BillingLedgerService.js';
+import { loadLessonBillingWarnings } from '../_shared/billing-facts.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { syncLessonClosureState } from '../_shared/calendar-workflow.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
 import {
   extractScheduleSlotFromIso,
@@ -45,6 +42,8 @@ import {
 } from '../_shared/lesson-instance-status.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
+import { createActorClient } from '../_shared/history-actor.js';
+import { countSubmittedParticipantsOfLesson } from '../_shared/hmo-pipeline.js';
 
 const MAX_BODY_BYTES = 128 * 1024;
 
@@ -147,6 +146,7 @@ function buildUpdateInstancePreview({
   serviceChanged,
   schedulingOverrideBefore,
   schedulingOverrideAfter,
+  submittedCount = 0,
 }) {
   const changes = [
     buildEditFieldChange('datetime_start', 'מועד', existingInstance.datetime_start, target.datetimeStart),
@@ -177,6 +177,21 @@ function buildUpdateInstancePreview({
       severity: 'info',
       label: 'שיבוץ',
       message: 'מועד השיעור או פרטי השיבוץ יעודכנו.',
+    });
+  }
+
+  // A lesson already submitted to a fund moves to another day: the fund was billed for the old day
+  // (owner decision 2026-12-23). The move is still allowed; the preview's confirmation is the stop.
+  const movedDay = localDateKey(target.datetimeStart) !== localDateKey(existingInstance.datetime_start);
+  if (movedDay && submittedCount > 0) {
+    const oldDay = localDateKey(existingInstance.datetime_start).split('-').reverse().slice(0, 2).join('.');
+    impacts.push({
+      type: 'hmo_submitted',
+      severity: 'warning',
+      label: 'הוגש לקופה',
+      message: submittedCount === 1
+        ? `השיעור כבר הוגש לקופה לתאריך ${oldDay}. אחרי ההעברה יש לעדכן את הקופה בתאריך החדש.`
+        : `${submittedCount} משתתפים בשיעור כבר הוגשו לקופה לתאריך ${oldDay}. אחרי ההעברה יש לעדכן את הקופה בתאריך החדש.`,
     });
   }
 
@@ -296,9 +311,10 @@ function normalizePositiveDurationMinutes(value) {
   return Math.round(durationMinutes);
 }
 
-async function loadActiveServiceForCalendar(client, orgId, serviceId) {
+/** The active service, with its price on `onDate` (the lesson's start; service-prices.js). */
+async function loadActiveServiceForCalendar(client, orgId, serviceId, { onDate = null } = {}) {
   const { data, error } = await withOrgScope(client, 'Services', orgId)
-    .select('id, default_customer_charge_amount, duration_minutes, is_active')
+    .select('id, duration_minutes, is_active')
     .eq('id', serviceId)
     .eq('is_active', true)
     .maybeSingle();
@@ -306,8 +322,15 @@ async function loadActiveServiceForCalendar(client, orgId, serviceId) {
   if (error) {
     throw error;
   }
+  if (!data) {
+    return null;
+  }
 
-  return data || null;
+  const priceRows = await loadServicePriceRows(client, orgId);
+  return {
+    ...data,
+    default_customer_charge_amount: servicePriceOnDate(priceRows, data.id, localDateKey(onDate) || todayKey()),
+  };
 }
 
 async function validateLessonInstanceAvailability(client, orgId, {
@@ -385,11 +408,11 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('calendar/instances failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -400,6 +423,8 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'calendar/instances' });
   const orgId = resolveOrgId(req, body);
 
@@ -426,8 +451,6 @@ export default async function (context, req) {
 
   const canManageAll = isAdminOrOffice(role);
 
-  const billingService = new BillingLedgerService({ tenantClient: supabase, orgId });
-
   if (method === 'GET') {
     return await handleGetInstances(context, req, { client: supabase, orgId }, userId, canManageAll);
   }
@@ -439,7 +462,6 @@ export default async function (context, req) {
       userEmail: authResult.data.user.email || '',
       role,
       canManageAll,
-      billingService,
     });
   }
 
@@ -450,7 +472,6 @@ export default async function (context, req) {
       userEmail: authResult.data.user.email || '',
       role,
       canManageAll,
-      billingService,
     });
   }
 
@@ -528,6 +549,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
         attendance_confirmed_at,
         documented_at,
         metadata,
+        charge_waived_at,
         student:students(
           id,
           client_profile_id,
@@ -775,14 +797,13 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
     };
   });
 
-  const coverageEnrichedInstances = await enrichLessonInstancesWithHmoCoverage(client, orgId, transformedInstances);
-  const enrichedInstances = await enrichInstancesWithCorrectionState(client, orgId, coverageEnrichedInstances);
+  const enrichedInstances = await enrichLessonInstancesWithHmoCoverage(client, orgId, transformedInstances);
   return respond(context, 200, enrichedInstances);
 }
 
 async function handleCreateInstance(context, body, dbContext, supabase, authContext) {
   const { client, orgId } = dbContext;
-  const { userId, userEmail, role, canManageAll: isAdmin, billingService } = authContext;
+  const { userId, userEmail, role, canManageAll: isAdmin } = authContext;
   // Validate required fields
   if (!body.datetime_start) {
     return respond(context, 400, { message: 'missing_datetime_start' });
@@ -841,7 +862,7 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
   // Verify service exists
   let service;
   try {
-    service = await loadActiveServiceForCalendar(client, orgId, body.service_id);
+    service = await loadActiveServiceForCalendar(client, orgId, body.service_id, { onDate: body.datetime_start });
   } catch (serviceError) {
     context.log?.error?.('calendar/instances failed to load service on create', {
       message: serviceError.message,
@@ -1121,26 +1142,12 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
     });
   }
 
-  try {
-    await billingService.syncLessonInstanceCharges({
-      lessonInstanceId: instance.id,
-      actorUserId: userId,
-      reasonCode: 'lesson_updated',
-    });
-    await syncLessonClosureState(client, instance.id, userId);
-  } catch (syncError) {
-    context.log?.error?.('calendar/instances failed to sync financial artifacts after create', {
-      message: syncError?.message,
-      instanceId: instance?.id,
-    });
-  }
-
   return respond(context, 201, { id: instance.id, message: 'instance_created_successfully' });
 }
 
 async function handleUpdateInstance(context, req, body, dbContext, supabase, authContext) {
   const { client, orgId } = dbContext;
-  const { userId, userEmail, role, canManageAll, billingService } = authContext;
+  const { userId, userEmail, role, canManageAll } = authContext;
   const action = normalizeString(body.action).toLowerCase();
   const isPreviewUpdate = action === 'preview-update-instance';
   const respondTrackedCalendarError = ({ status = 500, message, error, metadata = {} }) => respondTrackedError(context, req, supabase, {
@@ -1181,13 +1188,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     return respond(context, 404, { message: 'instance_not_found' });
   }
 
-  if (isLockedState(mutationState)) {
-    return respondWithLockedMutation(context, {
-      instanceId: body.id,
-      instanceLocks: mutationState.instanceLocks,
-      closed: mutationState.instance?.is_closed || false,
-    });
-  }
 
   if (expectedVersion !== null && existingInstance.version !== expectedVersion) {
     return respondWithVersionConflict(context, {
@@ -1407,8 +1407,15 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
       return respond(context, 403, { message: 'forbidden' });
     }
 
+    let submittedCount = 0;
+    try {
+      submittedCount = await countSubmittedParticipantsOfLesson(client, orgId, existingInstance.id);
+    } catch (submittedError) {
+      return respondTrackedCalendarError({ message: 'failed_to_load_hmo_submissions', error: submittedError });
+    }
     const preview = buildUpdateInstancePreview({
       existingInstance,
+      submittedCount,
       target: {
         datetimeStart: body.datetime_start || existingInstance.datetime_start,
         durationMinutes: targetDurationMinutes,
@@ -1432,10 +1439,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
       instance_version: existingInstance.version,
       preview,
     });
-  }
-
-  if (body.closed_reason !== undefined) {
-    return respond(context, 422, { message: 'instance_closed_reason_not_supported' });
   }
 
   // Build update object (only update provided fields)
@@ -1539,28 +1542,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         return respond(context, 404, { message: 'instance_not_found' });
       }
 
-      if (cancellationResult.outcome === 'locked' || cancellationResult.outcome === 'closed') {
-        const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, orgId, {
-          instanceId: body.id,
-        });
-        if (refreshedError) {
-          context.log?.error?.('calendar/instances failed to refresh locked cancellation state', {
-            message: refreshedError.message,
-            instanceId: body.id,
-          });
-          return respondTrackedCalendarError({
-            message: 'failed_to_cancel_instance',
-            error: refreshedError,
-            metadata: { cancellation_outcome: cancellationResult.outcome },
-          });
-        }
-        return respondWithLockedMutation(context, {
-          instanceId: body.id,
-          instanceLocks: refreshedState.instanceLocks,
-          closed: refreshedState.instance?.is_closed || cancellationResult.outcome === 'closed',
-        });
-      }
-
       if (cancellationResult.outcome !== 'cancelled') {
         context.log?.error?.('calendar/instances received unexpected cancellation outcome', {
           outcome: cancellationResult.outcome,
@@ -1625,28 +1606,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
 
       if (completionResult.outcome === 'not_found') {
         return respond(context, 404, { message: 'instance_not_found' });
-      }
-
-      if (completionResult.outcome === 'locked' || completionResult.outcome === 'closed') {
-        const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, orgId, {
-          instanceId: body.id,
-        });
-        if (refreshedError) {
-          context.log?.error?.('calendar/instances failed to refresh locked completion state', {
-            message: refreshedError.message,
-            instanceId: body.id,
-          });
-          return respondTrackedCalendarError({
-            message: 'failed_to_complete_instance',
-            error: refreshedError,
-            metadata: { completion_outcome: completionResult.outcome },
-          });
-        }
-        return respondWithLockedMutation(context, {
-          instanceId: body.id,
-          instanceLocks: refreshedState.instanceLocks,
-          closed: refreshedState.instance?.is_closed || completionResult.outcome === 'closed',
-        });
       }
 
       if (completionResult.outcome !== 'completed') {
@@ -1856,29 +1815,14 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     }
   }
 
+  // A blocked live charge is shown in the lesson dialog after the save (billing-facts.js).
   let billingWarnings = [];
   try {
-    const billingResult = await billingService.syncLessonInstanceCharges({
-      lessonInstanceId: body.id,
-      actorUserId: userId,
-      reasonCode: 'lesson_updated',
-    });
-    await syncLessonClosureState(client, body.id, userId);
-    billingWarnings = (billingResult?.participantResults || [])
-      .filter((row) => row.status === 'blocked')
-      .map((row) => ({
-        participant_id: row.lessonParticipantId,
-        billing_status: 'blocked',
-        billing_reason: row.warnings?.[0] || 'blocked',
-      }));
-  } catch (syncError) {
-    context.log?.error?.('calendar/instances failed to sync financial artifacts after update', {
-      message: syncError?.message,
+    billingWarnings = await loadLessonBillingWarnings(client, orgId, body.id);
+  } catch (warningError) {
+    context.log?.warn?.('calendar/instances failed to read the billing warnings', {
+      message: warningError?.message,
       instanceId: body?.id,
-    });
-    return respondTrackedCalendarError({
-      message: 'failed_to_sync_financial_artifacts',
-      error: syncError,
     });
   }
 

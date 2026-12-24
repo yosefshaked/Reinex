@@ -16,6 +16,9 @@ import GuardianSelector from './GuardianSelector.jsx';
 import { useGuardians } from '@/hooks/useGuardians.js';
 import { normalizeTagIdsForWrite } from '@/features/students/utils/tags.js';
 import { createStudentFormState } from '@/features/students/utils/form-state.js';
+import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
+import { formatCurrency, toAgorot } from '@/lib/currency.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
 import { useIdentityNumberGuard } from '@/features/admin/hooks/useStudentDeduplication.js';
 import { validateIsraeliPhone } from '@/components/ui/helpers/phone.js';
 
@@ -33,6 +36,10 @@ export default function EditStudentForm({
 }) {
   const [values, setValues] = useState(() => createStudentFormState(student));
   const [touched, setTouched] = useState({});
+  // The personal price is dated: when it changes, the form asks from which date.
+  const initialSpecialRate = student?.special_rate ?? null;
+  const editedSpecialRate = values.specialRate === '' || values.specialRate === null ? null : toAgorot(values.specialRate);
+  const specialRateChanged = Boolean(student?.id) && editedSpecialRate !== initialSpecialRate;
   
   // Track the ID of the student currently being edited
   const currentStudentIdRef = useRef(student?.id);
@@ -166,6 +173,7 @@ export default function EditStudentForm({
       medicalProvider: values.medicalProvider?.trim() || null,
       notificationMethod: values.notificationMethod || 'whatsapp',
       specialRate: values.specialRate !== '' ? values.specialRate : null,
+      specialRateEffectiveDate: specialRateChanged ? values.specialRateEffectiveDate : undefined,
       notesInternal: values.notesInternal.trim() || null,
       tags: normalizeTagIdsForWrite(values.tags),
       isActive: values.isActive !== false,
@@ -377,9 +385,21 @@ export default function EditStudentForm({
             onBlur={handleBlur}
             required={false}
             disabled={isSubmitting}
-            description="אופציונלי – תעריף מיוחד לתלמיד זה (במקום תעריף ברירת מחדל)"
+            description={student?.special_rate_next_on
+              ? `אופציונלי – מחיר אישי במקום מחיר השירות. ישתנה ב-${formatDateKey(student.special_rate_next_on)} ל-${student.special_rate_next != null ? formatCurrency(student.special_rate_next) : 'מחיר השירות'}.`
+              : 'אופציונלי – מחיר אישי במקום מחיר השירות.'}
             placeholder="0.00"
           />
+          {specialRateChanged ? (
+            <DatedSettingFields
+              idPrefix="special-rate"
+              effectiveDate={values.specialRateEffectiveDate}
+              onEffectiveDateChange={(value) => setValues((prev) => ({ ...prev, specialRateEffectiveDate: value }))}
+              changed
+              pastDateWarning="המחיר יחול על שיעורים שכבר היו מהתאריך הזה, והחיוב שלהם יחושב לפיו."
+              disabled={isSubmitting}
+            />
+          ) : null}
         </div>
 
         {/* ── Status & organisation ── */}

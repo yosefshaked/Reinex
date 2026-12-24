@@ -252,7 +252,7 @@ For HMO:
 - reserved entitlement must be derived from future scheduled lessons that would resolve to the active authorization if they occurred now
 - post-coverage and standard-uncovered lessons must not consume HMO entitlement
 
-This must remain consistent with `resolveLessonCoverageDecision(...)` in `api/_shared/hmo.js`.
+This must remain consistent with the live charge engine (`api/_shared/billing-calculation.js`; `resolveLessonCoverageDecision` was removed on 2026-12-22).
 
 ---
 

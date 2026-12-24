@@ -44,11 +44,11 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Confirm landing on dashboard",
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -68,17 +68,15 @@
           "storeField": "0.id"
         },
         {
-          "id": "ensure-service-price-direct",
+          "id": "ensure-service-price",
           "action": "apiCall",
-          "description": "Direct Supabase PATCH to ensure the selected service has a default customer charge (billing blocks ledger creation without it).",
-          "method": "PATCH",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/Services?id=eq.{{SERVICE_ID}}&org_id=eq.{{TEST_ORG_ID}}",
-          "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=minimal"
-          },
+          "description": "Give the selected service a price in force since the beginning through PUT /api/services (a price is a version from a date). Billing blocks lesson ledger creation when the service has no price on the lesson date, even for fully HMO-covered lessons.",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
           "body": {
+            "org_id": "{{TEST_ORG_ID}}",
             "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
             "payment_model": "fixed_rate"
           }
         }
@@ -813,7 +811,7 @@
     {
       "id": "p3-history-tab",
       "name": "P3 – History tab loads typed events",
-      "description": "Opens the single lesson, switches to 'היסטוריה' and expects the creation entry ('השיעור נוצר') served by GET lesson-instances/{id}?view=history, with no load error.",
+      "description": "Opens the single lesson, switches to 'היסטוריה' and expects the creation entry ('השיעור נוצר') served by GET lesson-instances/{id}?view=history, with no load error; then the group lesson shows A2's two attendance marks from history_log with who made them, and no separate entry for the participants it was created with.",
       "steps": [
         {
           "id": "reset-dialogs",
@@ -866,6 +864,57 @@
         },
         {
           "id": "wait-dialog-closed",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden"
+        },
+        {
+          "id": "open-group-lesson-history",
+          "description": "Open the group lesson whose two participants A2 marked attended",
+          "action": "click",
+          "selector": ".reinex-calendar-event:has-text('קבוצה {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "open-group-history-tab",
+          "description": "Switch to the history tab",
+          "action": "click",
+          "selector": "[role='dialog'] [role='tab']:has-text('היסטוריה')"
+        },
+        {
+          "id": "wait-attendance-events",
+          "description": "The attendance marks come from history_log, with who made them",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] li:has-text('סומן/ה כנוכח/ת'):has-text('Admin Test')"
+        },
+        {
+          "id": "assert-two-attendance-events",
+          "description": "One entry per participant marked attended",
+          "action": "assert",
+          "type": "count",
+          "selector": "[role='dialog'] li:has-text('סומן/ה כנוכח/ת')",
+          "value": "2"
+        },
+        {
+          "id": "assert-creation-participants-folded",
+          "description": "The participants the lesson was created with are part of its creation, not separate entries",
+          "action": "assert",
+          "type": "exists",
+          "selector": "[role='dialog'] li:has-text('נוסף/ה לשיעור')",
+          "not": true
+        },
+        {
+          "id": "screenshot-group-history",
+          "action": "screenshot",
+          "name": "07-p3-group-history"
+        },
+        {
+          "id": "close-group-dialog",
+          "action": "pressKey",
+          "key": "Escape"
+        },
+        {
+          "id": "wait-group-dialog-closed",
           "action": "waitForSelector",
           "selector": "[role='dialog']",
           "state": "hidden"

@@ -14,7 +14,6 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
-import BillingLedgerService from '../_shared/BillingLedgerService.js';
 import {
   HMO_AUTHORIZATION_STATUSES,
   HMO_POST_COVERAGE_POLICIES,
@@ -22,8 +21,23 @@ import {
   loadHmoTrackMap,
 } from '../_shared/hmo.js';
 import { coerceAgorot } from '../_shared/currency.js';
+import { loadBillingFacts, summarizeAuthorizationUsage } from '../_shared/billing-facts.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+
+/** Used and reserved lessons per authorization of the student, from the live charges (billing-facts.js). */
+async function loadAuthorizationLessonCounts(supabase, orgId, studentId, authorizations) {
+  if (authorizations.length === 0) return new Map();
+  const { data: student, error } = await withOrgScope(supabase, 'students', orgId)
+    .select('client_profile_id')
+    .eq('id', studentId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!student?.client_profile_id) return new Map();
+  const facts = await loadBillingFacts(supabase, orgId, { clientProfileId: student.client_profile_id });
+  return summarizeAuthorizationUsage(facts, { authorizations });
+}
 
 function normalizeStatus(value) {
   const normalized = normalizeString(value).toLowerCase();
@@ -61,10 +75,10 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch {
     return respond(context, 401, { message: 'invalid_or_expired_token' });
   }
@@ -73,6 +87,8 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET'
     ? {}
     : parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'hmo-authorizations' });
@@ -86,8 +102,6 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const billingService = new BillingLedgerService({ tenantClient: supabase, orgId });
-
   if (method === 'GET') {
     try {
       const studentId = normalizeString(req?.query?.student_id);
@@ -100,10 +114,7 @@ export default async function (context, req) {
         activeOnly,
       });
       const authorizationLessonCounts = studentId
-        ? await billingService.getStudentAuthorizationLessonCounts({
-          studentId,
-          authorizations,
-        })
+        ? await loadAuthorizationLessonCounts(supabase, orgId, studentId, authorizations)
         : new Map();
       return respond(context, 200, {
         authorizations: authorizations.map((authorization) => ({
@@ -154,29 +165,28 @@ export default async function (context, req) {
         return respond(context, 409, { message: 'provider_track_missing_service' });
       }
 
-      const coveredCustomerChargeAmount = body?.covered_customer_charge_amount == null || body?.covered_customer_charge_amount === ''
-        ? coerceAgorot(providerTrack.default_customer_charge_amount)
-        : coerceAgorot(body.covered_customer_charge_amount);
-      const coveredInsurerClaimAmount = body?.covered_insurer_claim_amount == null || body?.covered_insurer_claim_amount === ''
-        ? coerceAgorot(providerTrack.default_insurer_claim_amount)
-        : coerceAgorot(body.covered_insurer_claim_amount);
+      // An amount left empty follows the track: its amount on each lesson's date
+      // (hmo_track_price_history). An amount given is the authorization's own (migrations/0013).
+      const ownAmount = (value) => (value == null || value === '' ? null : coerceAgorot(value));
+      const coveredCustomerChargeAmount = ownAmount(body?.covered_customer_charge_amount);
+      const coveredInsurerClaimAmount = ownAmount(body?.covered_insurer_claim_amount);
       const postCoveragePolicy = normalizePostCoveragePolicy(body?.post_coverage_policy)
         || normalizePostCoveragePolicy(providerTrack.default_post_coverage_policy)
         || 'service_default';
-      const postCoverageCustomerChargeAmount = body?.post_coverage_customer_charge_amount == null || body?.post_coverage_customer_charge_amount === ''
-        ? (providerTrack.default_post_coverage_customer_charge_amount == null
-          ? null
-          : coerceAgorot(providerTrack.default_post_coverage_customer_charge_amount))
-        : coerceAgorot(body.post_coverage_customer_charge_amount);
+      const postCoverageCustomerChargeAmount = ownAmount(body?.post_coverage_customer_charge_amount);
 
-      if (!Number.isFinite(coveredCustomerChargeAmount) || coveredCustomerChargeAmount < 0) {
+      // An amount is needed from one of the two: the authorization or the track today.
+      if ((coveredCustomerChargeAmount ?? providerTrack.default_customer_charge_amount) == null
+        || (coveredCustomerChargeAmount != null && coveredCustomerChargeAmount < 0)) {
         return respond(context, 400, { message: 'missing_covered_customer_charge_amount' });
       }
-      if (!Number.isFinite(coveredInsurerClaimAmount) || coveredInsurerClaimAmount < 0) {
+      if ((coveredInsurerClaimAmount ?? providerTrack.default_insurer_claim_amount) == null
+        || (coveredInsurerClaimAmount != null && coveredInsurerClaimAmount < 0)) {
         return respond(context, 400, { message: 'missing_covered_insurer_claim_amount' });
       }
       if (postCoveragePolicy === 'explicit_customer_charge'
-        && (!Number.isFinite(postCoverageCustomerChargeAmount) || postCoverageCustomerChargeAmount < 0)) {
+        && ((postCoverageCustomerChargeAmount ?? providerTrack.default_post_coverage_customer_charge_amount) == null
+          || (postCoverageCustomerChargeAmount != null && postCoverageCustomerChargeAmount < 0))) {
         return respond(context, 400, { message: 'missing_post_coverage_customer_charge_amount' });
       }
 
@@ -189,6 +199,11 @@ export default async function (context, req) {
         valid_from: normalizeOptionalDate(body?.valid_from),
         expires_at: normalizeOptionalDate(body?.expires_at),
       };
+      // A start date is required: without one every earlier lesson of the student in the service,
+      // paid privately before the authorization, would take its slots.
+      if (!proposedWindow.valid_from) {
+        return respond(context, 400, { message: 'missing_valid_from' });
+      }
       if (proposedWindow.valid_from && proposedWindow.expires_at && proposedWindow.valid_from > proposedWindow.expires_at) {
         return respond(context, 400, { message: 'invalid_authorization_window' });
       }
@@ -252,11 +267,6 @@ export default async function (context, req) {
         savedId = data.id;
       }
 
-      await billingService.resyncAuthorizationWindow({
-        hmoAuthorizationId: savedId,
-        actorUserId: userId,
-        reasonCode: method === 'POST' ? 'authorization_created' : 'authorization_updated',
-      });
       const [authorizationRow] = await loadHmoAuthorizations(supabase, { orgId, authorizationIds: [savedId] });
       return respond(context, method === 'POST' ? 201 : 200, { authorization: authorizationRow });
     }
@@ -283,11 +293,6 @@ export default async function (context, req) {
         return respond(context, 404, { message: 'authorization_not_found' });
       }
 
-      await billingService.resyncAuthorizationWindow({
-        hmoAuthorizationId: id,
-        actorUserId: userId,
-        reasonCode: 'authorization_cancelled',
-      });
       const [authorizationRow] = await loadHmoAuthorizations(supabase, { orgId, authorizationIds: [id] });
       return respond(context, 200, { authorization: authorizationRow, deleted: true });
     }

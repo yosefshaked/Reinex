@@ -607,6 +607,7 @@ export default async function handler(context, req) {
       clientProfileResult = await createOrReuseClientProfile(supabase, {
         org_id: orgId,
         ...payload,
+        actor_user_id: userId,
         metadata: {
           created_by: userId,
           created_at: createdAt,

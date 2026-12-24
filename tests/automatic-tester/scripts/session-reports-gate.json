@@ -1,0 +1,306 @@
+{
+  "meta": {
+    "id": "session-reports-gate",
+    "name": "Session reports gate",
+    "description": "With the org feature session_reports_enabled off (its default in the test org), the forms page does not offer the \"דוח מפגש\" form type and the service dialog has no \"טופס דיווח\" section. The system admin then turns the feature on in Organizations → Features, the section appears, and the admin turns it off again.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-24T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/forms",
+        "/services",
+        "/system-admin/*"
+      ],
+      "api_endpoints": [
+        "GET /api/forms",
+        "GET /api/services",
+        "GET /api/system-admin-org-features",
+        "POST /api/system-admin-org-features"
+      ]
+    }
+  },
+  "config": {
+    "timeout_ms": 20000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": false
+  },
+  "variables": {},
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login",
+      "description": "Sign in as admin.",
+      "steps": [
+        {
+          "id": "login-admin",
+          "action": "login",
+          "role": "admin",
+          "description": "Log in as admin"
+        }
+      ]
+    },
+    {
+      "id": "forms-page",
+      "name": "Forms — no session report type",
+      "description": "The new form dialog lists the other form types but not \"דוח מפגש\".",
+      "steps": [
+        {
+          "id": "open-forms",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/forms",
+          "description": "Open the forms page"
+        },
+        {
+          "id": "open-create",
+          "action": "click",
+          "selector": "button:has-text('צור טופס חדש') >> nth=0",
+          "description": "Open \"צור טופס חדש\""
+        },
+        {
+          "id": "wait-dialog",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('סוג הטופס')",
+          "description": "The dialog opens"
+        },
+        {
+          "id": "open-usage",
+          "action": "click",
+          "selector": "#form-usage",
+          "description": "Open \"סוג הטופס\""
+        },
+        {
+          "id": "wait-options",
+          "action": "waitForSelector",
+          "selector": "[role='option']:has-text('טופס חובה')",
+          "description": "The form types are listed"
+        },
+        {
+          "id": "assert-no-report-type",
+          "action": "assert",
+          "type": "exists",
+          "not": true,
+          "selector": "[role='option']:has-text('דוח מפגש')",
+          "description": "\"דוח מפגש\" is not offered"
+        },
+        {
+          "id": "close-select",
+          "action": "pressKey",
+          "key": "Escape",
+          "description": "Close the list"
+        },
+        {
+          "id": "close-dialog",
+          "action": "pressKey",
+          "key": "Escape",
+          "description": "Close the dialog"
+        }
+      ]
+    },
+    {
+      "id": "services-page",
+      "name": "Services — no report form section",
+      "description": "The new service dialog has no \"טופס דיווח\" section.",
+      "steps": [
+        {
+          "id": "open-services",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/services",
+          "description": "Open the services page"
+        },
+        {
+          "id": "open-create-service",
+          "action": "click",
+          "selector": "button:has-text('הוספת שירות')",
+          "description": "Open \"הוספת שירות\""
+        },
+        {
+          "id": "wait-service-dialog",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('שירות חדש')",
+          "description": "The dialog opens"
+        },
+        {
+          "id": "assert-no-report-section",
+          "action": "assert",
+          "type": "exists",
+          "not": true,
+          "selector": "[role='dialog'] span:has-text('טופס דיווח')",
+          "description": "There is no \"טופס דיווח\" section"
+        },
+        {
+          "id": "screenshot-service-dialog",
+          "action": "screenshot",
+          "name": "01-service-dialog-without-report-form",
+          "description": "The dialog without the report form section"
+        },
+        {
+          "id": "close-service-dialog",
+          "action": "pressKey",
+          "key": "Escape",
+          "description": "Close the dialog"
+        }
+      ]
+    },
+    {
+      "id": "admin-turn-on",
+      "name": "System admin — turn session reports on",
+      "description": "Organizations → the test org → Features: the session reports switch is turned on.",
+      "steps": [
+        {
+          "id": "admin-turn-on-open",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/system-admin/organizations",
+          "description": "Open Organizations in the system admin console"
+        },
+        {
+          "id": "admin-turn-on-search",
+          "action": "fill",
+          "selector": "input[placeholder^='Search by name']",
+          "value": "Reinex Test Org (auto)",
+          "description": "Find the test org"
+        },
+        {
+          "id": "admin-turn-on-row",
+          "action": "click",
+          "selector": "tr:has-text('Reinex Test Org (auto)')",
+          "description": "Open its drawer"
+        },
+        {
+          "id": "admin-turn-on-tab",
+          "action": "click",
+          "selector": "[role='tab']:has-text('Features')",
+          "description": "Open the Features tab"
+        },
+        {
+          "id": "admin-turn-on-wait-row",
+          "action": "waitForSelector",
+          "selector": "[data-feature-key='session_reports_enabled'] [role='switch']",
+          "description": "The session reports row is listed"
+        },
+        {
+          "id": "admin-turn-on-assert-tag",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-feature-key='can_export_pdf_reports']",
+          "value": "Not available yet",
+          "description": "A feature that is not built yet carries the \"Not available yet\" tag"
+        },
+        {
+          "id": "admin-turn-on-assert-global",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-feature-key='storage_grace_period_days']",
+          "value": "Same for all orgs",
+          "description": "A global setting is shown read-only"
+        },
+        {
+          "id": "admin-turn-on-screenshot",
+          "action": "screenshot",
+          "name": "02-features-tab",
+          "description": "The Features tab"
+        },
+        {
+          "id": "admin-turn-on-click",
+          "action": "click",
+          "selector": "[data-feature-key='session_reports_enabled'] [role='switch']",
+          "description": "Turn session reports on"
+        },
+        {
+          "id": "admin-turn-on-saved",
+          "action": "waitForSelector",
+          "selector": "[data-feature-key='session_reports_enabled'] [role='switch'][data-state='checked']:not([disabled])",
+          "description": "The switch shows the saved value"
+        }
+      ]
+    },
+    {
+      "id": "services-page-on",
+      "name": "Services — report form section with the feature on",
+      "description": "After a full reload (the org settings are read at load), the new service dialog has its \"טופס דיווח\" section.",
+      "steps": [
+        {
+          "id": "on-open-services",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?reload=features#/services",
+          "description": "Reload the app on the services page"
+        },
+        {
+          "id": "on-open-create-service",
+          "action": "click",
+          "selector": "button:has-text('הוספת שירות')",
+          "description": "Open \"הוספת שירות\""
+        },
+        {
+          "id": "on-wait-service-dialog",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('שירות חדש')",
+          "description": "The dialog opens"
+        },
+        {
+          "id": "on-assert-report-section",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] span:has-text('טופס דיווח')",
+          "description": "The \"טופס דיווח\" section is shown"
+        },
+        {
+          "id": "on-close-service-dialog",
+          "action": "pressKey",
+          "key": "Escape",
+          "description": "Close the dialog"
+        }
+      ]
+    },
+    {
+      "id": "admin-turn-off",
+      "name": "System admin — turn session reports off",
+      "description": "Organizations → the test org → Features: the session reports switch is turned off.",
+      "steps": [
+        {
+          "id": "admin-turn-off-open",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/system-admin/organizations",
+          "description": "Open Organizations in the system admin console"
+        },
+        {
+          "id": "admin-turn-off-search",
+          "action": "fill",
+          "selector": "input[placeholder^='Search by name']",
+          "value": "Reinex Test Org (auto)",
+          "description": "Find the test org"
+        },
+        {
+          "id": "admin-turn-off-row",
+          "action": "click",
+          "selector": "tr:has-text('Reinex Test Org (auto)')",
+          "description": "Open its drawer"
+        },
+        {
+          "id": "admin-turn-off-tab",
+          "action": "click",
+          "selector": "[role='tab']:has-text('Features')",
+          "description": "Open the Features tab"
+        },
+        {
+          "id": "admin-turn-off-wait-row",
+          "action": "waitForSelector",
+          "selector": "[data-feature-key='session_reports_enabled'] [role='switch']",
+          "description": "The session reports row is listed"
+        },
+        {
+          "id": "admin-turn-off-click",
+          "action": "click",
+          "selector": "[data-feature-key='session_reports_enabled'] [role='switch']",
+          "description": "Turn session reports off"
+        },
+        {
+          "id": "admin-turn-off-saved",
+          "action": "waitForSelector",
+          "selector": "[data-feature-key='session_reports_enabled'] [role='switch'][data-state='unchecked']:not([disabled])",
+          "description": "The switch shows the saved value"
+        }
+      ]
+    }
+  ]
+}

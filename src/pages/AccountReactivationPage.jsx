@@ -10,7 +10,7 @@ function resolveDestination(activeOrgId, needsSetup) {
   if (needsSetup) {
     return '/account/setup';
   }
-  return activeOrgId ? '/dashboard' : '/select-org';
+  return activeOrgId ? '/calendar' : '/select-org';
 }
 
 export default function AccountReactivationPage() {

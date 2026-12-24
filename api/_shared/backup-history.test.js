@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   appendBackupHistory,
   findLatestCompletedBackup,
+  isBackupFileExpired,
   isManagedBackupFilename,
   summarizeBackupHistory,
 } from './backup-history.js';
@@ -143,4 +144,23 @@ test('appendBackupHistory appends through organizations.backup_history and trims
   const updateCall = calls.find((call) => call[0] === 'update');
   assert.equal(updateCall[1].backup_history.length, 100);
   assert.deepEqual(updateCall[1].backup_history.at(-1), nextEntry);
+});
+
+test('a live org keeps 14 days of backups; a purged org keeps its last ones 30 days after the purge', () => {
+  const now = Date.parse('2026-12-31T03:00:00Z');
+  const live = new Map();
+  assert.equal(isBackupFileExpired(`backups/${ORG_ID}/2026-12-17.enc`, { now, purgedAtByOrg: live }), false);
+  assert.equal(isBackupFileExpired(`backups/${ORG_ID}/2026-12-16.enc`, { now, purgedAtByOrg: live }), true);
+
+  const purgedRecently = new Map([[ORG_ID, '2026-12-10T08:00:00Z']]);
+  assert.equal(isBackupFileExpired(`backups/${ORG_ID}/2026-11-28.enc`, { now, purgedAtByOrg: purgedRecently }), false,
+    'kept for recovery even though it is older than 14 days');
+  assert.equal(isBackupFileExpired(`backups/${OTHER_ORG_ID}/2026-11-28.enc`, { now, purgedAtByOrg: purgedRecently }), true);
+
+  const purgedLongAgo = new Map([[ORG_ID, '2026-12-01T03:00:00Z']]);
+  assert.equal(isBackupFileExpired(`backups/${ORG_ID}/2026-11-30.enc`, { now, purgedAtByOrg: purgedLongAgo }), true,
+    '30 days after the purge the backups go');
+
+  assert.equal(isBackupFileExpired('backups/notes.txt', { now }), false);
+  assert.equal(isBackupFileExpired(`managed/${ORG_ID}/2020-01-01.enc`, { now }), false);
 });

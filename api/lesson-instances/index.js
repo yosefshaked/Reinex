@@ -3,16 +3,13 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { enrichInstancesWithCorrectionState } from '../_shared/calendar-corrections.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
 import {
   fetchLessonMutationState,
-  isLockedState,
   normalizeEntityVersion,
   normalizeUuid,
   parseExpectedVersion,
   resolveActorInstructorId,
-  respondWithLockedMutation,
   respondWithVersionConflict,
 } from '../_shared/calendar-editing.js';
 import {
@@ -26,8 +23,6 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import BillingLedgerService from '../_shared/BillingLedgerService.js';
-import { syncLessonClosureState } from '../_shared/calendar-workflow.js';
 import { localDateRangeUtc } from '../_shared/local-time.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
 import {
@@ -41,6 +36,8 @@ import { attachErrorTracking, respondTracked, respondTrackedError } from '../_sh
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
 import { buildLessonHistoryEvents, collectLessonHistoryReferenceIds } from '../_shared/lesson-history.js';
 import { checkInstructorRateForLesson } from '../_shared/employee-finance.js';
+import { createActorClient } from '../_shared/history-actor.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 
 function respondLessonInstanceError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -88,9 +85,6 @@ function buildInstanceSelect(options = {}) {
     'service_id',
     'status',
     'documentation_status',
-    'is_closed',
-    'closed_by',
-    'closed_at',
     'created_source',
     'created_at',
     'updated_at',
@@ -159,8 +153,7 @@ async function enrichLessonInstanceRecordsForResponse(client, orgId, records = [
     return [];
   }
 
-  const correctionEnriched = await enrichInstancesWithCorrectionState(client, orgId, normalizedRecords);
-  const coverageEnriched = await enrichLessonInstancesWithHmoCoverage(client, orgId, correctionEnriched);
+  const coverageEnriched = await enrichLessonInstancesWithHmoCoverage(client, orgId, normalizedRecords);
   return coverageEnriched.map((record) => (
     record?.version !== undefined
       ? { ...record, version: normalizeEntityVersion(record.version) }
@@ -198,13 +191,8 @@ async function loadCreatedInstanceResponse(client, orgId, instanceId, fallbackIn
   }
 }
 
-const LESSON_HISTORY_AUDIT_ROW_LIMIT = 500;
-const LESSON_HISTORY_AUDIT_COLUMNS = 'id, event_type, action_category, resource_type, resource_id, actor_user_id, actor_email, actor_role, before_state, after_state, details, created_at';
-const LESSON_HISTORY_CORRECTION_COLUMNS = 'id, status, reason_text, instance_patch, participant_patches, effective_state, created_by, created_at';
-
-function emptyQueryResult() {
-  return Promise.resolve({ data: [], error: null });
-}
+const LESSON_HISTORY_ROW_LIMIT = 500;
+const LESSON_HISTORY_COLUMNS = 'id, entity_table, entity_id, operation, changed_fields, old_values, new_values, changed_by, changed_by_system, request_id, changed_at';
 
 function uniqueUuids(values = []) {
   return [...new Set(values.map((value) => normalizeUuid(value)).filter(Boolean))];
@@ -219,61 +207,47 @@ function buildPersonNameMap(rows) {
   return names;
 }
 
-// Lesson history for the dialog history tab: audit rows of the lesson and its participants plus
-// locked-lesson corrections, mapped to typed Hebrew events by lesson-history.js.
+// Lesson history for the dialog history tab: the lesson's history_log rows and those of the
+// participants whose related_ids name it, mapped to typed Hebrew events by lesson-history.js.
 async function loadLessonHistoryEvents(client, orgId, instance, log) {
-  const participantIds = uniqueUuids((instance.participants || []).map((participant) => participant?.id));
-  const auditQuery = () => withOrgScope(client, 'audit_log', orgId).select(LESSON_HISTORY_AUDIT_COLUMNS);
-
-  const [lessonAudit, participantAudit, correctionsResult] = await Promise.all([
-    auditQuery()
-      .eq('resource_type', 'lesson_instance')
-      .eq('resource_id', instance.id)
-      .order('created_at', { ascending: false })
-      .limit(LESSON_HISTORY_AUDIT_ROW_LIMIT),
-    participantIds.length > 0
-      ? auditQuery()
-        .eq('resource_type', 'lesson_participant')
-        .in('resource_id', participantIds)
-        .order('created_at', { ascending: false })
-        .limit(LESSON_HISTORY_AUDIT_ROW_LIMIT)
-      : emptyQueryResult(),
-    withOrgScope(client, 'calendar_instance_corrections', orgId)
-      .select(LESSON_HISTORY_CORRECTION_COLUMNS)
-      .eq('original_instance_id', instance.id)
-      .order('created_at', { ascending: true }),
+  const historyQuery = () => withOrgScope(client, 'history_log', orgId).select(LESSON_HISTORY_COLUMNS);
+  const [lessonRows, participantRows] = await Promise.all([
+    historyQuery()
+      .eq('entity_table', 'lesson_instances')
+      .eq('entity_id', instance.id)
+      .order('changed_at', { ascending: false })
+      .limit(LESSON_HISTORY_ROW_LIMIT),
+    historyQuery()
+      .eq('entity_table', 'lesson_participants')
+      .contains('related_ids', [instance.id])
+      .order('changed_at', { ascending: false })
+      .limit(LESSON_HISTORY_ROW_LIMIT),
   ]);
-  const failed = [lessonAudit, participantAudit, correctionsResult].find((result) => result?.error);
+  const failed = [lessonRows, participantRows].find((result) => result?.error);
   if (failed) {
     throw failed.error;
   }
 
-  const auditRows = [...(lessonAudit.data || []), ...(participantAudit.data || [])];
-  const corrections = correctionsResult.data || [];
-  const { instructorIds, serviceIds } = collectLessonHistoryReferenceIds({ auditRows, corrections });
-  const employeeIds = uniqueUuids(instructorIds);
-  const serviceUuids = uniqueUuids(serviceIds);
-  const actorIds = uniqueUuids([
-    ...auditRows.map((row) => row?.actor_user_id),
-    ...corrections.map((row) => row?.created_by),
-    instance.created_by,
-  ]);
+  const historyRows = [...(lessonRows.data || []), ...(participantRows.data || [])];
+  const { instructorIds, serviceIds, clientProfileIds, actorIds } = collectLessonHistoryReferenceIds({ historyRows });
 
-  // Display names are best-effort: a failed lookup falls back to generic labels / emails.
-  const [employeesResult, servicesResult, profilesResult] = await Promise.all([
-    employeeIds.length > 0
-      ? withOrgScope(client, 'Employees', orgId).select('id, first_name, last_name').in('id', employeeIds)
-      : emptyQueryResult(),
-    serviceUuids.length > 0
-      ? withOrgScope(client, 'Services', orgId).select('id, name').in('id', serviceUuids)
-      : emptyQueryResult(),
-    actorIds.length > 0
-      ? client.from('profiles').select('id, first_name, last_name').in('id', actorIds)
-      : emptyQueryResult(),
+  // A client cancellation that touched several lessons in one request gets the bulk note.
+  const bulkRequestIds = [...new Set(historyRows
+    .filter((row) => row?.entity_table === 'lesson_participants' && row?.new_values?.participant_status === 'cancelled_student')
+    .map((row) => normalizeString(row?.request_id))
+    .filter(Boolean))];
+
+  // Display names are best-effort: a failed lookup falls back to generic labels.
+  const [employeesResult, servicesResult, profilesResult, clientsResult, requestRowsResult] = await Promise.all([
+    selectInChunks(() => withOrgScope(client, 'Employees', orgId).select('id, first_name, last_name'), 'id', uniqueUuids(instructorIds)),
+    selectInChunks(() => withOrgScope(client, 'Services', orgId).select('id, name'), 'id', uniqueUuids(serviceIds)),
+    selectInChunks(() => client.from('profiles').select('id, first_name, last_name'), 'id', uniqueUuids([...actorIds, instance.created_by])),
+    selectInChunks(() => withOrgScope(client, 'client_profiles', orgId).select('id, first_name, last_name'), 'id', uniqueUuids(clientProfileIds)),
+    selectInChunks(() => withOrgScope(client, 'history_log', orgId).select('request_id, new_values').eq('entity_table', 'lesson_participants'), 'request_id', bulkRequestIds),
   ]);
-  for (const [lookup, result] of [['employees', employeesResult], ['services', servicesResult], ['profiles', profilesResult]]) {
+  for (const [lookup, result] of [['employees', employeesResult], ['services', servicesResult], ['profiles', profilesResult], ['clients', clientsResult], ['requests', requestRowsResult]]) {
     if (result?.error) {
-      log?.warn?.('lesson-instances history name lookup failed', { lookup, message: result.error.message });
+      log?.warn?.('lesson-instances history lookup failed', { lookup, message: result.error.message });
     }
   }
 
@@ -283,23 +257,24 @@ async function loadLessonHistoryEvents(client, orgId, instance, log) {
     if (row?.id && name) serviceNames.set(String(row.id), name);
   }
 
-  // Participant rows carry no email; reuse the one a control row recorded for the same user.
-  const actorEmails = new Map();
-  for (const row of auditRows) {
-    const actorUserId = normalizeUuid(row?.actor_user_id);
-    const actorEmail = normalizeString(row?.actor_email);
-    if (actorUserId && actorEmail && !actorEmails.has(actorUserId)) actorEmails.set(actorUserId, actorEmail);
+  const lessonsOfRequest = new Map();
+  for (const row of requestRowsResult.data || []) {
+    const requestId = normalizeString(row?.request_id);
+    const lessonId = normalizeString(row?.new_values?.lesson_instance_id);
+    if (!requestId || !lessonId) continue;
+    if (!lessonsOfRequest.has(requestId)) lessonsOfRequest.set(requestId, new Set());
+    lessonsOfRequest.get(requestId).add(lessonId);
   }
 
   return buildLessonHistoryEvents({
     instance,
     participants: instance.participants,
-    auditRows,
-    corrections,
+    historyRows,
     actorNamesByUserId: buildPersonNameMap(profilesResult.data),
-    actorEmailsByUserId: actorEmails,
     instructorNamesById: buildPersonNameMap(employeesResult.data),
     serviceNamesById: serviceNames,
+    clientNamesById: buildPersonNameMap(clientsResult.data),
+    lessonsByRequest: new Map([...lessonsOfRequest].map(([requestId, lessons]) => [requestId, lessons.size])),
   });
 }
 
@@ -319,14 +294,13 @@ export default async function lessonInstances(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig, {
+  const authClient = createSupabaseAdminClient(adminConfig, {
     global: { headers: { 'Cache-Control': 'no-store' } },
   });
-  const client = supabase;
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('lesson-instances failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -337,6 +311,11 @@ export default async function lessonInstances(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId }, {
+    global: { headers: { 'Cache-Control': 'no-store' } },
+  });
+  const client = supabase;
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
 
@@ -371,7 +350,6 @@ export default async function lessonInstances(context, req) {
   const isAdmin = isAdminRole(role);
   let actorInstructorId = '';
 
-  const billingService = new BillingLedgerService({ tenantClient: supabase, orgId });
 
   if (!isAdmin) {
     const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
@@ -612,9 +590,6 @@ export default async function lessonInstances(context, req) {
         service_id,
         status,
         documentation_status,
-        is_closed,
-        closed_by,
-        closed_at,
         created_source,
         created_at,
         updated_at,
@@ -834,13 +809,6 @@ export default async function lessonInstances(context, req) {
       return respond(context, 404, { message: 'lesson_instance_not_found' });
     }
 
-    if (isLockedState(mutationState)) {
-      return respondWithLockedMutation(context, {
-        instanceId: lessonInstanceId,
-        instanceLocks: mutationState.instanceLocks,
-        closed: mutationState.instance?.is_closed || false,
-      });
-    }
 
     if (expectedVersion !== null && mutationState.instance.version !== expectedVersion) {
       return respondWithVersionConflict(context, {
@@ -946,27 +914,6 @@ export default async function lessonInstances(context, req) {
             return respond(context, 404, { message: 'lesson_instance_not_found' });
           }
 
-          if (cancellationResult.outcome === 'locked' || cancellationResult.outcome === 'closed') {
-            const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(supabase, orgId, {
-              instanceId: lessonInstanceId,
-            });
-            if (refreshedError) {
-              context.log?.error?.('lesson-instances failed to refresh locked cancellation state', {
-                message: refreshedError.message,
-                lessonInstanceId,
-              });
-              return respondLessonInstanceError(context, 500, 'failed_to_cancel_instance', refreshedError, {
-                action: 'refresh_locked_cancellation_state',
-                lesson_instance_id: lessonInstanceId,
-              });
-            }
-            return respondWithLockedMutation(context, {
-              instanceId: lessonInstanceId,
-              instanceLocks: refreshedState.instanceLocks,
-              closed: refreshedState.instance?.is_closed || cancellationResult.outcome === 'closed',
-            });
-          }
-
           if (cancellationResult.outcome !== 'cancelled') {
             context.log?.error?.('lesson-instances received unexpected cancellation outcome', {
               outcome: cancellationResult.outcome,
@@ -1030,27 +977,6 @@ export default async function lessonInstances(context, req) {
 
           if (completionResult.outcome === 'not_found') {
             return respond(context, 404, { message: 'lesson_instance_not_found' });
-          }
-
-          if (completionResult.outcome === 'locked' || completionResult.outcome === 'closed') {
-            const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(supabase, orgId, {
-              instanceId: lessonInstanceId,
-            });
-            if (refreshedError) {
-              context.log?.error?.('lesson-instances failed to refresh locked completion state', {
-                message: refreshedError.message,
-                lessonInstanceId,
-              });
-              return respondLessonInstanceError(context, 500, 'failed_to_complete_instance', refreshedError, {
-                action: 'refresh_locked_completion_state',
-                lesson_instance_id: lessonInstanceId,
-              });
-            }
-            return respondWithLockedMutation(context, {
-              instanceId: lessonInstanceId,
-              instanceLocks: refreshedState.instanceLocks,
-              closed: refreshedState.instance?.is_closed || completionResult.outcome === 'closed',
-            });
           }
 
           if (completionResult.outcome !== 'completed') {
@@ -1152,24 +1078,6 @@ export default async function lessonInstances(context, req) {
         ...updates,
         version: updatedRows.version,
       };
-    }
-
-    // Sync the charges and the closure state when the status changes
-    if (nextStatus) {
-      try {
-        await billingService.syncLessonInstanceCharges({
-          lessonInstanceId,
-          actorUserId: userId,
-          reasonCode: 'lesson_updated',
-        });
-        await syncLessonClosureState(supabase, lessonInstanceId, userId);
-      } catch (syncError) {
-        context.log?.error?.('lesson-instances failed to sync financial artifacts', {
-          message: syncError?.message,
-          lessonInstanceId,
-        });
-        // Non-fatal: status update succeeded, log but continue
-      }
     }
 
     const { data, error } = await withOrgScope(supabase, 'lesson_instances', orgId)
@@ -1299,13 +1207,6 @@ export default async function lessonInstances(context, req) {
         });
       }
       if (!addMutationState.instance) return respond(context, 404, { message: 'lesson_instance_not_found' });
-      if (isLockedState(addMutationState)) {
-        return respondWithLockedMutation(context, {
-          instanceId,
-          instanceLocks: addMutationState.instanceLocks,
-          closed: addMutationState.instance?.is_closed || false,
-        });
-      }
       if (addMutationState.instance.status !== 'scheduled') {
         return respond(context, 422, { message: 'instance_not_scheduled' });
       }
@@ -1402,15 +1303,6 @@ export default async function lessonInstances(context, req) {
         });
       } catch (auditError) {
         context.log?.warn?.('lesson-instances failed to write audit (add-participant)', { message: auditError?.message });
-      }
-
-      try {
-        await syncLessonClosureState(supabase, instanceId, userId);
-      } catch (closureError) {
-        context.log?.warn?.('lesson-instances failed to sync lesson closure after add-participant', {
-          message: closureError?.message,
-          lessonInstanceId: instanceId,
-        });
       }
 
       const { data: addedRefreshed, error: addedRefreshError } = await withOrgScope(supabase, 'lesson_instances', orgId)
@@ -1595,28 +1487,10 @@ export default async function lessonInstances(context, req) {
           });
         }
 
-        try {
-          await billingService.syncLessonInstanceCharges({
-            lessonInstanceId: instId,
-            actorUserId: userId,
-            reasonCode: 'lesson_updated',
-          });
-          await syncLessonClosureState(client, instId, userId);
-        } catch (syncError) {
-          context.log?.error?.('lesson-instances bulk-cancel failed to sync lesson workflow', {
-            message: syncError?.message,
-            instanceId: instId,
-          });
-          return respondLessonInstanceError(context, 500, 'failed_to_sync_financial_artifacts', syncError, {
-            action: 'bulk_cancel_sync_financial_artifacts',
-            lesson_instance_id: instId,
-          });
-        }
-
         continue;
       }
 
-      if (['locked', 'closed', 'participant_status_conflict', 'no_target_participants', 'not_found'].includes(cancellationResult.outcome)) {
+      if (['participant_status_conflict', 'no_target_participants', 'not_found'].includes(cancellationResult.outcome)) {
         skippedInstances.push({
           instance_id: instId,
           reason: cancellationResult.outcome,

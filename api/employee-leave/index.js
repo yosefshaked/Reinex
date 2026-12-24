@@ -1,6 +1,7 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
+import { createActorClient } from '../_shared/history-actor.js';
 import {
   ensureMembership,
   normalizeString,
@@ -19,14 +20,12 @@ import {
   buildLeaveDayRows,
   canManageEmployeeOps,
   computeLeaveSummary,
-  deleteLeaveArtifacts,
   fetchApprovedLeaveDays,
   isYmdDate,
   LEAVE_PAY_METHOD_KEY,
   employeeLeavePayMethodOnDate,
   loadFinancePolicies,
   resolveEmployeeRecord,
-  upsertLeaveBalanceUsage,
 } from '../_shared/employee-finance.js';
 import { todayKey } from '../_shared/local-time.js';
 import { cancelEmployeeSettingVersion, listEmployeeSettingVersions, saveEmployeeSettingVersion } from '../_shared/dated-settings.js';
@@ -248,11 +247,11 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('employee-leave failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -263,6 +262,7 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET'
     ? {}
     : parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'employee-leave' });
@@ -524,7 +524,7 @@ async function handleUpsert(context, client, orgId, body, userId, method) {
     return respond(context, 409, operationalConflict);
   }
 
-  const payload = {
+  const entry = {
     employee_id: employeeId,
     leave_type: leaveType,
     status,
@@ -535,84 +535,37 @@ async function handleUpsert(context, client, orgId, body, userId, method) {
     reason,
     notes,
     source_type: normalizeString(body?.source_type).toLowerCase() || 'admin_manual',
-    approved_by: userId,
-    updated_by: userId,
-    updated_at: new Date().toISOString(),
     metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
   };
+  // The days and their balance usage exist only for an approved leave; the RPC writes the entry,
+  // its days and its usage in one transaction (and rebuilds them on an edit).
+  const days = status === 'approved'
+    ? buildLeaveDayRows({ employeeId, leaveEntryId: null, leaveType, startDate, endDate, durationMode, halfDayPart })
+      .map(({ leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata }) => ({
+        leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata,
+      }))
+    : [];
 
-  let leaveEntryId = existingEntry?.id || '';
-  try {
-    if (!existingEntry) {
-      payload.created_by = userId;
-      payload.created_at = new Date().toISOString();
-      const { data, error } = await withOrgScope(client, 'employee_leave_entries', orgId)
-        .insert(payload)
-        .select('id')
-        .single();
-
-      if (error) {
-        throw error;
-      }
-      leaveEntryId = data.id;
-    } else {
-      const { error } = await withOrgScope(client, 'employee_leave_entries', orgId)
-        .update(payload)
-        .eq('id', leaveEntryId);
-
-      if (error) {
-        throw error;
-      }
-
-      await deleteLeaveArtifacts(client, orgId, leaveEntryId);
+  const { data: leaveEntryId, error: saveError } = await client.rpc('save_employee_leave_entry', {
+    p_org_id: orgId,
+    p_entry_id: existingEntry?.id || null,
+    p_entry: entry,
+    p_days: days,
+    p_actor_user_id: userId,
+  });
+  if (saveError) {
+    context.log?.error?.('employee-leave failed to persist leave entry', { message: saveError.message, code: saveError.code });
+    if (saveError.code === 'P0002') {
+      return respond(context, 404, { message: 'leave_entry_not_found' });
     }
-
-    if (status === 'approved') {
-      const leaveDaysPayload = buildLeaveDayRows({
-        employeeId,
-        leaveEntryId,
-        leaveType,
-        startDate,
-        endDate,
-        durationMode,
-        halfDayPart,
-      });
-
-      const { data: leaveDays, error: leaveDaysError } = await withOrgScope(client, 'employee_leave_days', orgId)
-        .insert(leaveDaysPayload)
-        .select('id, leave_entry_id, employee_id, leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata');
-
-      if (leaveDaysError) {
-        throw leaveDaysError;
-      }
-
-      await upsertLeaveBalanceUsage(client, leaveDays || [], {
-        orgId,
-        leaveEntryId,
-        employeeId,
-        leaveType,
-        notes,
-        createdBy: userId,
-      });
-    }
-  } catch (error) {
-    context.log?.error?.('employee-leave failed to persist leave entry', {
-      message: error.message,
-      code: error.code,
-    });
-
-    if (!existingEntry && leaveEntryId) {
-      await withOrgScope(client, 'employee_leave_entries', orgId).delete().eq('id', leaveEntryId);
-    }
-    return respondTrackedLeaveError(context, 500, 'failed_to_save_leave_entry', error, {
+    return respondTrackedLeaveError(context, 500, 'failed_to_save_leave_entry', saveError, {
       action: existingEntry ? 'update_leave_entry' : 'create_leave_entry',
       orgId,
       userId,
       employeeId,
-      leaveEntryId: leaveEntryId || null,
+      leaveEntryId: existingEntry?.id || null,
       table: 'employee_leave_entries',
       operation: existingEntry ? 'update' : 'insert',
-      cleanupAttempted: Boolean(!existingEntry && leaveEntryId),
     });
   }
 
@@ -632,21 +585,16 @@ async function handleDelete(context, client, orgId, body, userId) {
   }
 
   try {
-    await deleteLeaveArtifacts(client, orgId, leaveEntryId);
-    const { data, error } = await withOrgScope(client, 'employee_leave_entries', orgId)
-      .update({
-        status: 'cancelled',
-        updated_by: userId,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', leaveEntryId)
-      .select('id, employee_id, leave_type, status, duration_mode, half_day_part, start_date, end_date, reason, notes, source_type, approved_by, created_by, updated_by, created_at, updated_at, metadata')
-      .single();
-
-    if (error) {
-      throw error;
+    // The entry is cancelled and its days and balance usage removed in one transaction.
+    const { error: cancelError } = await client.rpc('cancel_employee_leave_entry', {
+      p_org_id: orgId,
+      p_entry_id: leaveEntryId,
+      p_actor_user_id: userId,
+    });
+    if (cancelError) {
+      throw cancelError;
     }
-
+    const data = await fetchLeaveEntry(client, orgId, leaveEntryId);
     return respond(context, 200, data);
   } catch (error) {
     context.log?.error?.('employee-leave failed to cancel leave entry', { message: error.message });

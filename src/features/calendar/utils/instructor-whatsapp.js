@@ -1,3 +1,4 @@
+import { addDays, localDateKey, localTime } from '../../../lib/local-time.js';
 import { getWeekStartDate, parseLocalDateString, toLocalDateString } from './localDate.js';
 import { getParticipantDisplayNames } from './participantDisplay.js';
 
@@ -13,10 +14,10 @@ function formatWeekdayDateLabel(dateInput) {
   return date.toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric' });
 }
 
+// Times and days are read in the organisation's zone (00-core-rules "Dates and time zones"), so the
+// message is the same whatever the zone of the browser that sends it.
 function formatTimeLabel(dateInput) {
-  const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return localTime(dateInput);
 }
 
 function addMinutes(dateInput, durationMinutes) {
@@ -26,14 +27,19 @@ function addMinutes(dateInput, durationMinutes) {
   return new Date(date.getTime() + duration * 60 * 1000);
 }
 
-function getWeekEndDate(dateString) {
-  const weekEnd = getWeekStartDate(dateString);
-  if (!(weekEnd instanceof Date) || Number.isNaN(weekEnd.getTime())) {
+/** The week of dateString as date keys: { startKey, endKey } (Sunday to Saturday), or null. */
+function getWeekKeys(dateString) {
+  const weekStart = getWeekStartDate(dateString);
+  if (!(weekStart instanceof Date) || Number.isNaN(weekStart.getTime())) {
     return null;
   }
-  weekEnd.setDate(weekEnd.getDate() + 6);
-  weekEnd.setHours(23, 59, 59, 999);
-  return weekEnd;
+  const startKey = toLocalDateString(weekStart);
+  return { startKey, endKey: addDays(startKey, 6) };
+}
+
+function isInWeek(datetimeStart, week) {
+  const key = localDateKey(datetimeStart);
+  return Boolean(key) && key >= week.startKey && key <= week.endKey;
 }
 
 function isSendableStatus(status) {
@@ -128,7 +134,7 @@ export function getInstructorDayLessons(instances, instructorId, dateString) {
     .filter((instance) => (
       instance?.instructor_employee_id === instructorId &&
       isSendableStatus(instance?.status) &&
-      toLocalDateString(new Date(instance?.datetime_start)) === dateString
+      localDateKey(instance?.datetime_start) === dateString
     ))
     .sort((left, right) => new Date(left.datetime_start).getTime() - new Date(right.datetime_start).getTime());
 }
@@ -137,15 +143,14 @@ export function getInstructorDayBreaks(breaks, instructorId, dateString) {
   return (Array.isArray(breaks) ? breaks : [])
     .filter((breakItem) => (
       breakItem?.instructor_employee_id === instructorId &&
-      toLocalDateString(new Date(breakItem?.datetime_start)) === dateString
+      localDateKey(breakItem?.datetime_start) === dateString
     ))
     .sort((left, right) => new Date(left.datetime_start).getTime() - new Date(right.datetime_start).getTime());
 }
 
 export function getInstructorWeekLessons(instances, instructorId, dateString) {
-  const weekStart = getWeekStartDate(dateString);
-  const weekEnd = getWeekEndDate(dateString);
-  if (!(weekStart instanceof Date) || Number.isNaN(weekStart.getTime()) || !(weekEnd instanceof Date) || Number.isNaN(weekEnd.getTime())) {
+  const week = getWeekKeys(dateString);
+  if (!week) {
     return [];
   }
 
@@ -154,24 +159,21 @@ export function getInstructorWeekLessons(instances, instructorId, dateString) {
       if (instance?.instructor_employee_id !== instructorId || !isSendableStatus(instance?.status)) {
         return false;
       }
-      const lessonDate = new Date(instance?.datetime_start);
-      return lessonDate >= weekStart && lessonDate <= weekEnd;
+      return isInWeek(instance?.datetime_start, week);
     })
     .sort((left, right) => new Date(left.datetime_start).getTime() - new Date(right.datetime_start).getTime());
 }
 
 export function getInstructorWeekBreaks(breaks, instructorId, dateString) {
-  const weekStart = getWeekStartDate(dateString);
-  const weekEnd = getWeekEndDate(dateString);
-  if (!(weekStart instanceof Date) || Number.isNaN(weekStart.getTime()) || !(weekEnd instanceof Date) || Number.isNaN(weekEnd.getTime())) {
+  const week = getWeekKeys(dateString);
+  if (!week) {
     return [];
   }
 
   return (Array.isArray(breaks) ? breaks : [])
     .filter((breakItem) => {
       if (breakItem?.instructor_employee_id !== instructorId) return false;
-      const breakDate = new Date(breakItem?.datetime_start);
-      return breakDate >= weekStart && breakDate <= weekEnd;
+      return isInWeek(breakItem?.datetime_start, week);
     })
     .sort((left, right) => new Date(left.datetime_start).getTime() - new Date(right.datetime_start).getTime());
 }
@@ -195,9 +197,8 @@ export function buildInstructorDayMessage({ instructorName, dateString, lessons,
 }
 
 export function buildInstructorWeekMessage({ instructorName, dateString, lessons, breaks = [] }) {
-  const weekStart = getWeekStartDate(dateString);
-  const weekEnd = getWeekEndDate(dateString);
-  if (!(weekStart instanceof Date) || Number.isNaN(weekStart.getTime()) || !(weekEnd instanceof Date) || Number.isNaN(weekEnd.getTime())) {
+  const week = getWeekKeys(dateString);
+  if (!week) {
     return '';
   }
   const groupedByDay = new Map();
@@ -208,7 +209,7 @@ export function buildInstructorWeekMessage({ instructorName, dateString, lessons
   ].sort((left, right) => new Date(left.datetime_start).getTime() - new Date(right.datetime_start).getTime());
 
   allItems.forEach(({ type, datetime_start, item }) => {
-    const dayKey = toLocalDateString(new Date(datetime_start));
+    const dayKey = localDateKey(datetime_start);
     if (!groupedByDay.has(dayKey)) {
       groupedByDay.set(dayKey, []);
     }
@@ -230,7 +231,7 @@ export function buildInstructorWeekMessage({ instructorName, dateString, lessons
 
   const lines = [
     `שלום ${instructorName},`,
-    `המשתתפים שלך לשבוע ${formatDateLabel(weekStart)} - ${formatDateLabel(weekEnd)}:`,
+    `המשתתפים שלך לשבוע ${formatDateLabel(week.startKey)} - ${formatDateLabel(week.endKey)}:`,
     '',
     ...dayBlocks,
     '',

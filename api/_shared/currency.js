@@ -80,6 +80,13 @@ export const FINANCE_LIMITS = Object.freeze({
   MAX_HOURLY_RATE_AGOROT: 500_000,
   /** Maximum charge amount per lesson: 10,000 ₪ = 1,000,000 agorot */
   MAX_CHARGE_AMOUNT_AGOROT: 1_000_000,
+  /**
+   * Maximum single money event in the ledger (a payment, a fund payment, an adjustment): 20,000,000 ₪.
+   * ledger_transactions.amount is a Postgres integer (at most 2,147,483,647 agorot), so a larger
+   * amount cannot be stored. A larger one is refused loudly (amount_too_large, tracked in
+   * error_events), never cut or saved as something else.
+   */
+  MAX_LEDGER_AMOUNT_AGOROT: 2_000_000_000,
 });
 
 /**

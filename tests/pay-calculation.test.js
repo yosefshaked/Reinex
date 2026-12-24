@@ -16,8 +16,8 @@ import {
   validateInstructorRateForLesson,
 } from '../api/_shared/employee-finance.js';
 import {
-  applyCorrectionOverlay,
   computeEmployeePay,
+  computeEmployeesPay,
   loadCountedLessons,
   resolveCountedLesson,
   summarizeLessonsByDate,
@@ -144,9 +144,18 @@ describe('one lesson', () => {
     const result = counted(
       lesson('l1', 'dana', '2026-10-05T08:00:00Z'),
       [participant('p1', 'l1', 'no_show')],
-      { graceParticipantIds: new Set(['p1']) },
+      { waivedParticipantIds: new Set(['p1']) },
     );
     assert.equal(result.counted, false);
+  });
+
+  it('a waived lesson that took place still pays the instructor (stage 7, rule 6)', () => {
+    const result = counted(
+      lesson('l1', 'dana', '2026-10-05T08:00:00Z'),
+      [participant('p1', 'l1', 'attended')],
+      { waivedParticipantIds: new Set(['p1']) },
+    );
+    assert.equal(result.counted, true);
   });
 
   it('the lesson date is the farm\'s date, not the UTC date', () => {
@@ -166,19 +175,6 @@ describe('one lesson', () => {
     // 08:00 UTC is 11:00 in Israel in October (summer time).
     assert.equal(result.start_time, '11:00');
   });
-
-  it('a correction replaces the instructor and the outcome the lesson is paid by', () => {
-    const original = lesson('l1', 'dana', '2026-10-05T08:00:00Z');
-    const { instance, participants } = applyCorrectionOverlay(original, [participant('p1', 'l1', 'attended')], {
-      effective_state: {
-        instance: { instructor_employee_id: 'omer' },
-        participants: [participant('p1', 'l1', 'attended')],
-      },
-    });
-    const result = counted(instance, participants);
-    assert.equal(result.employee_id, 'omer');
-    assert.equal(result.payout_amount, 11000);
-  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -196,6 +192,10 @@ function createFakeClient(tables) {
       gte(column, value) { filters.push((row) => String(row[column]) >= String(value)); return api; },
       lte(column, value) { filters.push((row) => String(row[column]) <= String(value)); return api; },
       lt(column, value) { filters.push((row) => String(row[column]) < String(value)); return api; },
+      not(column, operator, value) {
+        if (operator === 'is' && value === null) filters.push((row) => row[column] !== null && row[column] !== undefined);
+        return api;
+      },
       order() { return api; },
       range(from, to) { window = [from, to]; return api; },
       maybeSingle() {
@@ -219,8 +219,6 @@ function baseTables(extra = {}) {
   return {
     lesson_instances: [],
     lesson_participants: [],
-    calendar_instance_corrections: [],
-    grace_cancellation_requests: [],
     Services: [{ id: 'riding', org_id: ORG, name: 'רכיבה', payment_model: 'fixed_rate' }],
     RateHistory: RATES,
     Settings: [],
@@ -256,29 +254,6 @@ describe('the lessons of a period', () => {
     assert.deepEqual(lessons.map((row) => row.lesson_instance_id), ['october']);
     assert.equal(lessons[0].service_name, 'רכיבה');
     assert.equal(lessons[0].payout_amount, 12000);
-  });
-
-  it('a lesson corrected over to another instructor is paid to that instructor only', async () => {
-    const tables = baseTables({
-      lesson_instances: [lesson('moved', 'dana', '2026-10-05T08:00:00Z')],
-      lesson_participants: [participant('p1', 'moved', 'attended')],
-      calendar_instance_corrections: [{
-        id: 'c1',
-        org_id: ORG,
-        original_instance_id: 'moved',
-        status: 'applied',
-        created_at: '2026-10-06T10:00:00Z',
-        effective_state: { instance: { instructor_employee_id: 'omer' }, participants: [] },
-      }],
-    });
-    const period = { startDate: '2026-10-01', endDate: '2026-10-31', policies: POLICIES, now: NOW };
-
-    const dana = await loadCountedLessons(createFakeClient(tables), ORG, { employeeId: 'dana', ...period });
-    const omer = await loadCountedLessons(createFakeClient(tables), ORG, { employeeId: 'omer', ...period });
-
-    assert.deepEqual(dana, []);
-    assert.equal(omer.length, 1);
-    assert.equal(omer[0].payout_amount, 11000);
   });
 
   it('adds up lesson minutes per day for the days tab', async () => {
@@ -798,5 +773,53 @@ describe('monthly salary coverage per date', () => {
     assert.equal(pay.monthly_salary_amount, 2000000);
     assert.equal(pay.total_amount, 2000000);
     assert.equal(pay.half_leave_without_hours_count, 0);
+  });
+});
+
+describe('the pay of many employees at once (the org-wide payroll)', () => {
+  const office = (employeeId, date, minutes) => ({ id: `att-${employeeId}-${date}`, org_id: ORG, employee_id: employeeId, attendance_date: date, other_minutes: minutes });
+  const tables = () => baseTables({
+    lesson_instances: [
+      lesson('dana-sep', 'dana', '2026-09-28T08:00:00Z'),
+      lesson('dana-oct', 'dana', '2026-10-05T08:00:00Z'),
+      lesson('omer-oct', 'omer', '2026-10-06T08:00:00Z'),
+    ],
+    lesson_participants: [
+      participant('p-sep', 'dana-sep', 'attended'),
+      participant('p-dana', 'dana-oct', 'attended'),
+      participant('p-omer', 'omer-oct', 'attended'),
+    ],
+    employee_attendance_records: [office('dana', '2026-09-10', 120), office('dana', '2026-10-07', 90), office('gal', '2026-08-03', 300)],
+    employee_leave_days: [{
+      id: 'gal-leave', org_id: ORG, leave_entry_id: 'gal-entry', employee_id: 'gal', leave_date: '2026-10-14',
+      day_portion: 'full_day', leave_type: 'employee_paid', balance_days_delta: -1, pay_fraction: 1,
+    }],
+    employee_leave_entries: [{ id: 'gal-entry', org_id: ORG, employee_id: 'gal', status: 'approved' }],
+    finance_corrections: [{ id: 'fix', org_id: ORG, employee_id: 'omer', amount: 2500, effective_date: '2026-10-20' }],
+  });
+  const rates = [...RATES, rateRow('gal-office', 'gal', null, PAY_BASIS.ATTENDANCE_HOURLY, 10000, '2025-01-01')];
+  const options = { startDate: '2026-10-01', endDate: '2026-10-31', policies: POLICIES, rateRows: rates, now: NOW, includeDetails: true };
+  const people = [{ id: 'dana' }, { id: 'omer' }, { id: 'gal', working_days: [0, 1, 2, 3, 4] }];
+  const idle = Array.from({ length: 30 }, (_, index) => ({ id: `idle-${index}` }));
+
+  it('gives each employee the pay it gets alone, with only its own facts and dates', async () => {
+    const together = await computeEmployeesPay(createFakeClient(tables()), ORG, { ...options, employees: people });
+    for (const [index, employee] of people.entries()) {
+      const alone = await computeEmployeePay(createFakeClient(tables()), ORG, { ...options, employee });
+      assert.deepEqual(together[index], alone, employee.id);
+    }
+    assert.deepEqual(together.map((pay) => pay.employee_id), ['dana', 'omer', 'gal']);
+    assert.equal(together[0].details.lessons.length, 1, 'Dana\'s September lesson is outside her period and she has no leave');
+    assert.equal(together[1].correction_amount, 2500);
+    assert.equal(together[2].leave_breakdown.paid_days, 1);
+  });
+
+  it('reads each kind of fact once, however many employees there are', async () => {
+    const few = createFakeClient(tables());
+    await computeEmployeesPay(few, ORG, { ...options, employees: people });
+    const many = createFakeClient(tables());
+    const pays = await computeEmployeesPay(many, ORG, { ...options, employees: [...people, ...idle] });
+    assert.equal(pays.length, 33);
+    assert.equal(many.calls.length, few.calls.length, many.calls.join(', '));
   });
 });

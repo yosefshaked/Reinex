@@ -14,6 +14,7 @@ import {
   withOrgScope,
   withUserMessage,
 } from '../_shared/org-bff.js';
+import { applyStatusToday, takeStatusFromPayload, withEmbeddedStatusToday } from '../_shared/client-status.js';
 import {
   coerceBooleanFlag,
   coerceDayOfWeek,
@@ -336,7 +337,7 @@ export default async function handler(context, req) {
   let existingStudents = [];
   if (validIds.length > 0) {
     const { data, error: fetchError } = await withOrgScope(supabase, 'students', orgId)
-      .select('id, client_profile_id, notes_internal, client_profiles!client_profile_id(identity_number, is_active, tags)')
+      .select('id, client_profile_id, notes_internal, client_profiles!client_profile_id(id, identity_number, tags)')
       .in('id', validIds);
 
     if (fetchError) {
@@ -344,7 +345,12 @@ export default async function handler(context, req) {
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_students', error: fetchError, orgId, userId });
     }
 
-    existingStudents = data || [];
+    // is_active is the status today (client_settings_history), not a column.
+    try {
+      existingStudents = await withEmbeddedStatusToday(supabase, orgId, data || [], { profileKey: 'client_profiles' });
+    } catch (statusError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_students', error: statusError, orgId, userId });
+    }
   }
 
   const existingMap = new Map();
@@ -757,13 +763,30 @@ export default async function handler(context, req) {
       }
     }
 
-    // Update client_profiles table (identity_number, is_active, tags)
+    // Update client_profiles table (identity_number, tags); a status change applies from today
+    // through the status RPC.
+    const { columns: profileColumns, isActive: requestedIsActive } = takeStatusFromPayload(profileUpdates);
     if (Object.keys(profileUpdates).length > 0 && existing.client_profile_id) {
-      const { error: profileUpdateError } = await supabase
-        .from('client_profiles')
-        .update({ ...profileUpdates, updated_at: new Date().toISOString() })
-        .eq('id', existing.client_profile_id)
-        .eq('org_id', orgId);
+      let profileUpdateError = null;
+      try {
+        if (Object.keys(profileColumns).length > 0) {
+          const updated = await withOrgScope(supabase, 'client_profiles', orgId)
+            .update({ ...profileColumns, updated_at: new Date().toISOString() })
+            .eq('id', existing.client_profile_id);
+          profileUpdateError = updated.error;
+        }
+        if (!profileUpdateError && requestedIsActive !== undefined) {
+          await applyStatusToday(supabase, {
+            orgId,
+            clientProfileId: existing.client_profile_id,
+            isActive: requestedIsActive,
+            actorUserId: userId,
+            notes: 'עודכן מקובץ תחזוקת תלמידים',
+          });
+        }
+      } catch (statusError) {
+        profileUpdateError = statusError;
+      }
 
       if (profileUpdateError) {
         failures.push(formatFailure({

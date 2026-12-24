@@ -36,7 +36,7 @@ function formatLessonDateTime(isoString) {
 }
 
 /**
- * Session Reports Phase 5 — instructor's own "pending reports" dashboard card.
+ * Session Reports Phase 5 — instructor's own "pending reports" card on the students page.
  *
  * "Pending" is redefined (see docs/plans/session-reports/session-reports.md,
  * Phase 5) as lesson_participants on past lessons that still have no report —

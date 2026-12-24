@@ -22,6 +22,9 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
+
+import { createActorClient } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 import { addDays, todayKey } from '../../api/_shared/local-time.js';
 
 // ---------------------------------------------------------------------------
@@ -53,6 +56,9 @@ const state = {
   // Created during setup — tracked for teardown
   createdUser: false,
   createdOrg: false,
+  // Orgs and users a flow created after setup
+  extraOrgIds: [],
+  extraUserIds: [],
   // Test artifacts
   createdProfileId: null,
   createdStudentId: null,
@@ -64,10 +70,9 @@ const state = {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
 function adminClient() {
-  return createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  return createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SERVICE_ROLE_KEY }, { system: 'test_seed' });
 }
 
 async function apiFetch(path, { method = 'GET', body, params, token } = {}) {
@@ -117,19 +122,6 @@ before(async () => {
   state.admin = adminClient();
   const admin = state.admin;
 
-  // --- Org ---
-  if (REUSE_ORG) {
-    state.orgId = REUSE_ORG;
-  } else {
-    const org = await insertOrThrow(admin, 'organizations', {
-      name: `Smoke Org (${RUN_ID})`,
-      slug: `smoke-${RUN_ID}`,
-      created_by: '00000000-0000-0000-0000-000000000000',
-    });
-    state.orgId = org.id;
-    state.createdOrg = true;
-  }
-
   // --- Auth user ---
   if (process.env.SMOKE_TEST_EMAIL) {
     // Sign in to existing user
@@ -153,7 +145,22 @@ before(async () => {
     if (uErr) throw new Error(`createUser: ${uErr.message}`);
     state.userId = uData.user.id;
     state.createdUser = true;
+  }
 
+  // --- Org (organizations.created_by references auth.users, so after the user) ---
+  if (REUSE_ORG) {
+    state.orgId = REUSE_ORG;
+  } else {
+    const org = await insertOrThrow(admin, 'organizations', {
+      name: `Smoke Org (${RUN_ID})`,
+      slug: `smoke-${RUN_ID}`,
+      created_by: state.userId,
+    });
+    state.orgId = org.id;
+    state.createdOrg = true;
+  }
+
+  if (state.createdUser) {
     // Membership
     await insertOrThrow(admin, 'org_memberships', {
       org_id: state.orgId,
@@ -189,32 +196,11 @@ before(async () => {
 });
 
 after(async () => {
-  const admin = state.admin;
-  if (!admin || !state.orgId) return;
-
-  // Only tear down if we created the data
-  if (state.createdOrg) {
-    const tables = [
-      'ledger_transactions',
-      'lesson_earnings',
-      'commitments',
-      'lesson_participants',
-      'lesson_instances',
-      'students',
-      'client_profiles',
-      'Employees',
-      'Services',
-      'org_memberships',
-    ];
-    for (const table of tables) {
-      await admin.from(table).delete().eq('org_id', state.orgId);
-    }
-    await admin.from('organizations').delete().eq('id', state.orgId);
-  }
-
-  if (state.createdUser && state.userId) {
-    await admin.auth.admin.deleteUser(state.userId);
-  }
+  // Only what this run created: a reused org or a signed-in existing user stays.
+  await cleanupTestOrgs({
+    orgIds: [state.createdOrg ? state.orgId : null, ...state.extraOrgIds],
+    userIds: [state.createdUser ? state.userId : null, ...state.extraUserIds],
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -339,34 +325,6 @@ describe('Flow 5: Billing endpoint responds for org', () => {
       assert.ok(data != null, 'Response body should not be null');
     }
   });
-
-  it('Commitment inserted via setup has correct org_id', async () => {
-    // Quick insert + verify
-    const cp = await insertOrThrow(state.admin, 'client_profiles', {
-      org_id: state.orgId,
-      first_name: 'Commitment',
-      last_name: `Probe-${RUN_ID}`,
-      identity_number: `${Math.floor(Math.random() * 1000000000)}`.padStart(9, '0'),
-    });
-
-    const student = await insertOrThrow(state.admin, 'students', {
-      org_id: state.orgId,
-      client_profile_id: cp.id,
-    });
-    const commitment = await insertOrThrow(state.admin, 'commitments', {
-      org_id: state.orgId,
-      student_id: student.id,
-      service_id: state.serviceId,
-      commitment_type: 'package',
-      total_amount: 10000,
-    });
-    assert.equal(commitment.org_id, state.orgId, 'commitment.org_id must match');
-
-    // Cleanup
-    await state.admin.from('commitments').delete().eq('id', commitment.id);
-    await state.admin.from('students').delete().eq('id', student.id);
-    await state.admin.from('client_profiles').delete().eq('id', cp.id);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -375,13 +333,6 @@ describe('Flow 5: Billing endpoint responds for org', () => {
 describe('Flow 6: Org isolation — second org sees different data', () => {
   it('Creating a second org + user shows zero data from first org', async () => {
     const admin = state.admin;
-
-    // Create Org B
-    const orgB = await insertOrThrow(admin, 'organizations', {
-      name: `Smoke OrgB (${RUN_ID})`,
-      slug: `smoke-b-${RUN_ID}`,
-      created_by: '00000000-0000-0000-0000-000000000000',
-    });
 
     // Create User B
     const emailB = `${RUN_ID}-b@test.local`;
@@ -392,6 +343,15 @@ describe('Flow 6: Org isolation — second org sees different data', () => {
     });
     if (ubErr) throw new Error(`createUser B: ${ubErr.message}`);
     const userB = ubData.user;
+    state.extraUserIds.push(userB.id);
+
+    // Create Org B
+    const orgB = await insertOrThrow(admin, 'organizations', {
+      name: `Smoke OrgB (${RUN_ID})`,
+      slug: `smoke-b-${RUN_ID}`,
+      created_by: userB.id,
+    });
+    state.extraOrgIds.push(orgB.id);
 
     await insertOrThrow(admin, 'org_memberships', {
       org_id: orgB.id,
@@ -419,10 +379,6 @@ describe('Flow 6: Org isolation — second org sees different data', () => {
     const leakedFromA = arr.some((r) => r.id === state.createdProfileId);
     assert.ok(!leakedFromA, 'Org A data must NOT appear when querying as Org B user');
 
-    // Cleanup Org B
-    await admin.from('org_memberships').delete().eq('org_id', orgB.id);
-    await admin.from('organizations').delete().eq('id', orgB.id);
-    await admin.auth.admin.deleteUser(userB.id);
   });
 });
 
@@ -438,10 +394,6 @@ describe('Flow 7: Index scan verification via EXPLAIN ANALYZE', () => {
     {
       name: 'lesson_instances by org_id + datetime range',
       sql: `EXPLAIN (FORMAT JSON) SELECT * FROM lesson_instances WHERE org_id = $1 AND datetime_start >= now() - interval '1 day' AND datetime_start < now() + interval '1 day'`,
-    },
-    {
-      name: 'commitments by org_id + student_id',
-      sql: `EXPLAIN (FORMAT JSON) SELECT * FROM commitments WHERE org_id = $1 AND is_active = true`,
     },
     {
       name: 'org_memberships by user_id',

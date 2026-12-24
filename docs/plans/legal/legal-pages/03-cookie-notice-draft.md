@@ -25,7 +25,7 @@ Reinex משתמשת בטכנולוגיות אחסון בדפדפן לצורך ה
 | session | `reinex_calendar_date`, `reinex_calendar_view`, `reinex_calendar_last_day` | מצב יומן זמני | לא | session | נמוך |
 | session רגיש | `reinex_calendar_generation_review_v1:<orgId>` | סקירת יצירת שיעורים | לא | session | גבוה: תלמידים, לקוחות, org ID, מידע תפעולי טיפולי |
 | session רגיש | `reinex_sheet_draft_v1:<key>` | טיוטות פיננסיות/גיליונות | לא | session או עד ניקוי יזום | חיוב, לקוחות, תלמידים, הערות |
-| session | `tuttiud:student-filters:<orgId>:<page>` | פילטרים וחיפוש תלמידים | לא | session | ייתכן מידע אישי במונחי חיפוש |
+| session | `reinex_student_filters:<orgId>:<page>` | פילטרים וחיפוש תלמידים | לא | session | ייתכן מידע אישי במונחי חיפוש |
 | אדמין רגיש | `reinex_impersonation_v1` | מצב התחזות אדמין | כן כאשר feature בשימוש | session | גבוה מאוד: access/refresh tokens, email, user ID, org ID |
 | analytics / performance | `ph_*`, `ph_<project_api_key>_posthog` | PostHog product analytics, diagnostics, web vitals, feature flags, session/device identifiers. Session Replay כבוי ו-Web autocapture כבוי ל-MVP | לא | תלוי SDK/config | ייתכן user ID, email/name/role באדמין; אין לטעון לאנונימיות ללא אימות |
 

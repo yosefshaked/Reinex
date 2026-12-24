@@ -18,6 +18,7 @@ import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { decryptStorageProfile } from '../_shared/storage-encryption.js';
 import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
+import { logRecordAccess } from '../_shared/tenant-audit.js';
 
 async function canAccessInstructorDocument(supabase, orgId, employeeId, userId) {
   const { data: employee, error } = await withOrgScope(supabase, 'Employees', orgId)
@@ -302,6 +303,8 @@ export default async function handler(context, req) {
       dispositionType,
       isPreview,
     });
+
+    await logRecordAccess(supabase, { orgId: org_id, userId, resourceType: 'document', resourceId: document_id, action: isPreview ? 'viewed' : 'downloaded' });
 
     return respond(context, 200, { 
       url: downloadUrl,

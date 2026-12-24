@@ -18,6 +18,9 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
+import { createActorClient } from '../../api/_shared/history-actor.js';
+
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
@@ -41,10 +44,9 @@ const PASSWORD = 'TestP@ssw0rd!';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
 function adminClient() {
-  return createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  return createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SERVICE_ROLE_KEY }, { system: 'test_seed' });
 }
 
 function anonClientWithOrg(orgId) {
@@ -96,18 +98,6 @@ before(async () => {
   state.admin = adminClient();
   const admin = state.admin;
 
-  // --- Create organizations ---
-  state.orgA = await insertOrThrow(admin, 'organizations', {
-    name: `Org A (${RUN_ID})`,
-    slug: `org-a-${RUN_ID}`,
-    created_by: '00000000-0000-0000-0000-000000000000',
-  });
-  state.orgB = await insertOrThrow(admin, 'organizations', {
-    name: `Org B (${RUN_ID})`,
-    slug: `org-b-${RUN_ID}`,
-    created_by: '00000000-0000-0000-0000-000000000000',
-  });
-
   // --- Create auth users ---
   const { data: uaData, error: uaErr } = await admin.auth.admin.createUser({
     email: EMAIL_A,
@@ -124,6 +114,18 @@ before(async () => {
   });
   if (ubErr) throw new Error(`createUser B: ${ubErr.message}`);
   state.userB = ubData.user;
+
+  // --- Create organizations (each created by its own admin: organizations.created_by references auth.users) ---
+  state.orgA = await insertOrThrow(admin, 'organizations', {
+    name: `Org A (${RUN_ID})`,
+    slug: `org-a-${RUN_ID}`,
+    created_by: state.userA.id,
+  });
+  state.orgB = await insertOrThrow(admin, 'organizations', {
+    name: `Org B (${RUN_ID})`,
+    slug: `org-b-${RUN_ID}`,
+    created_by: state.userB.id,
+  });
 
   // --- Memberships ---
   await insertOrThrow(admin, 'org_memberships', {
@@ -203,21 +205,9 @@ before(async () => {
     created_source: 'migration',
   });
 
-  // --- Commitments ---
-  state.commitmentA = await insertOrThrow(admin, 'commitments', {
-    org_id: state.orgA.id,
-    student_id: state.studentA.id,
-    service_id: state.serviceA.id,
-    commitment_type: 'package',
-    total_amount: 50000,
-  });
-  state.commitmentB = await insertOrThrow(admin, 'commitments', {
-    org_id: state.orgB.id,
-    student_id: state.studentB.id,
-    service_id: state.serviceB.id,
-    commitment_type: 'package',
-    total_amount: 60000,
-  });
+  // --- HMO providers (a tenant table the browser reads under RLS) ---
+  state.providerA = await insertOrThrow(admin, 'hmo_providers', { org_id: state.orgA.id, name: 'קופה א' });
+  state.providerB = await insertOrThrow(admin, 'hmo_providers', { org_id: state.orgB.id, name: 'קופה ב' });
 
   // --- Sign in and build authenticated clients ---
   state.clientA = anonClientWithOrg(state.orgA.id);
@@ -235,35 +225,10 @@ before(async () => {
   if (signInBErr) throw new Error(`signIn B: ${signInBErr.message}`);
 });
 
-after(async () => {
-  const admin = state.admin;
-  if (!admin) return;
-
-  // Teardown order respects foreign-key dependencies
-  const tables = [
-    'commitments',
-    'lesson_instances',
-    'students',
-    'client_profiles',
-    'Employees',
-    'Services',
-    'org_memberships',
-  ];
-
-  for (const table of tables) {
-    await admin.from(table).delete().in('org_id', [state.orgA?.id, state.orgB?.id].filter(Boolean));
-  }
-
-  // Delete orgs
-  for (const org of [state.orgA, state.orgB]) {
-    if (org?.id) await admin.from('organizations').delete().eq('id', org.id);
-  }
-
-  // Delete auth users
-  for (const user of [state.userA, state.userB]) {
-    if (user?.id) await admin.auth.admin.deleteUser(user.id);
-  }
-});
+after(() => cleanupTestOrgs({
+  orgIds: [state.orgA?.id, state.orgB?.id],
+  userIds: [state.userA?.id, state.userB?.id],
+}));
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -292,8 +257,8 @@ describe('RLS row isolation', () => {
     assert.ok(data.every((r) => r.org_id === state.orgA.id));
   });
 
-  it('User A sees only Org A commitments', async () => {
-    const { data, error } = await state.clientA.from('commitments').select('id, org_id');
+  it('User A sees only Org A HMO providers', async () => {
+    const { data, error } = await state.clientA.from('hmo_providers').select('id, org_id');
     assert.ifError(error);
     assert.ok(data.length >= 1);
     assert.ok(data.every((r) => r.org_id === state.orgA.id));
@@ -309,26 +274,36 @@ describe('RLS row isolation', () => {
   });
 });
 
+// 42501 is Postgres' insufficient_privilege, what a row-level security refusal returns; any other error
+// (a missing column, a foreign key) would not prove the policy refused the row.
+const RLS_REFUSED = '42501';
+
 describe('RLS cross-org INSERT rejection', () => {
+  it('User A can insert a client_profile in Org A (the control for the refusals below)', async () => {
+    const { error } = await state.clientA.from('client_profiles').insert({
+      org_id: state.orgA.id,
+      first_name: 'Own',
+      last_name: 'Org',
+    });
+    assert.ifError(error);
+  });
+
   it('User A cannot insert a client_profile with Org B org_id', async () => {
     const { data, error } = await state.clientA.from('client_profiles').insert({
       org_id: state.orgB.id,
       first_name: 'Evil',
       last_name: 'CrossOrg',
     });
-    assert.ok(error, 'Expected RLS to reject cross-org INSERT');
+    assert.equal(error?.code, RLS_REFUSED, `Expected RLS to reject cross-org INSERT, got: ${error?.code} ${error?.message}`);
     assert.equal(data, null);
   });
 
-  it('User A cannot insert a commitment with Org B org_id', async () => {
-    const { data, error } = await state.clientA.from('commitments').insert({
+  it('User A cannot insert an HMO provider with Org B org_id', async () => {
+    const { data, error } = await state.clientA.from('hmo_providers').insert({
       org_id: state.orgB.id,
-      student_id: state.studentB.id,
-      service_id: state.serviceB.id,
-      commitment_type: 'package',
-      total_amount: 999,
+      name: 'Evil',
     });
-    assert.ok(error, 'Expected RLS to reject cross-org INSERT');
+    assert.equal(error?.code, RLS_REFUSED, `Expected RLS to reject cross-org INSERT, got: ${error?.code} ${error?.message}`);
     assert.equal(data, null);
   });
 });
@@ -439,7 +414,8 @@ describe('Anonymous access is blocked at RLS level', () => {
       first_name: 'Anon',
       last_name: 'Hacker',
     });
-    assert.ok(error || data === null, 'Anonymous INSERT must be rejected');
+    assert.ok(error, 'Anonymous INSERT must be rejected');
+    assert.equal(data, null);
   });
 });
 

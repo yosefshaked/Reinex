@@ -12,6 +12,7 @@ import {
   UUID_PATTERN,
 } from '../_shared/org-bff.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { withStatusToday } from '../_shared/client-status.js';
 
 function respondStudentsCheckIdError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -116,7 +117,7 @@ export default async function (context, req) {
   });
 
   let profileQuery = withOrgScope(supabase, 'client_profiles', orgId)
-    .select('id, first_name, last_name, identity_number, is_active')
+    .select('id, first_name, last_name, identity_number')
     .eq('identity_number', identityNumber)
     .limit(1);
 
@@ -143,7 +144,7 @@ export default async function (context, req) {
     context.log?.info?.('[students-check-id] Excluding student ID from search', { excludeId });
   }
 
-  const { data: profile, error } = await profileQuery.maybeSingle();
+  const { data: foundProfile, error } = await profileQuery.maybeSingle();
 
   if (error) {
     context.log?.error?.('[students-check-id] Database query failed', {
@@ -159,13 +160,24 @@ export default async function (context, req) {
     });
   }
 
-  if (!profile) {
+  if (!foundProfile) {
     context.log?.info?.('[students-check-id] No duplicate found', {
       identityNumber,
       excludeId: excludeId || 'none',
       result: 'exists=false',
     });
     return respond(context, 200, { exists: false });
+  }
+
+  // is_active is the status today (client_settings_history), not a column.
+  let profile;
+  try {
+    [profile] = await withStatusToday(supabase, orgId, [foundProfile]);
+  } catch (statusError) {
+    return respondStudentsCheckIdError(context, 500, 'failed_to_validate_identity_number', statusError, {
+      action: 'load_duplicate_status',
+      client_profile_id: foundProfile.id,
+    });
   }
 
   const { data: student, error: studentError } = await withOrgScope(supabase, 'students', orgId)

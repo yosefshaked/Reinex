@@ -11,7 +11,7 @@
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond } from '../_shared/org-bff.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
-import { AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
+import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logSystemAuditEvent } from '../_shared/audit-log.js';
 import { respondTrackedError } from '../_shared/error-events.js';
 
 export default async function (context, req) {
@@ -103,18 +103,15 @@ export default async function (context, req) {
             grace_ended_at: graceEndsAt 
           });
 
-          // Log audit event for file deletion (system action)
+          // The deletion is a system action: the audit row has no user (logSystemAuditEvent).
           try {
-            await supabase.rpc('log_audit_event', {
-              p_org_id: orgId,
-              p_user_id: '00000000-0000-0000-0000-000000000000', // System user
-              p_user_email: 'system@tuttiud.com',
-              p_user_role: 'system_admin',
-              p_action_type: AUDIT_ACTIONS.STORAGE_FILES_DELETED,
-              p_action_category: AUDIT_CATEGORIES.STORAGE,
-              p_resource_type: 'files',
-              p_resource_id: orgId,
-              p_details: {
+            await logSystemAuditEvent(supabase, {
+              orgId,
+              actionType: AUDIT_ACTIONS.STORAGE_FILES_DELETED,
+              actionCategory: AUDIT_CATEGORIES.STORAGE,
+              resourceType: 'files',
+              resourceId: orgId,
+              details: {
                 grace_ended_at: graceEndsAt,
                 storage_mode: 'managed',
                 deleted_prefix: prefix,

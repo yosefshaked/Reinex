@@ -62,7 +62,7 @@ export async function resolveActorInstructorId(tenantClient, orgId, userId) {
   };
 }
 
-/** A lesson and its locks before a change, read in this organisation only (another org's id is not found). */
+/** A lesson (and a participant) before a change, read in this organisation only (another org's id is not found). */
 export async function fetchLessonMutationState(tenantClient, orgId, options) {
   const scopedOrgId = requireOrgId(orgId, 'fetchLessonMutationState');
   const instanceId = normalizeUuid(options?.instanceId);
@@ -71,13 +71,11 @@ export async function fetchLessonMutationState(tenantClient, orgId, options) {
   const result = {
     instance: null,
     participant: null,
-    instanceLocks: [],
-    participantLocks: [],
   };
 
   if (instanceId) {
     const { data: instance, error } = await withOrgScope(tenantClient, 'lesson_instances', scopedOrgId)
-      .select('id, datetime_start, duration_minutes, instructor_employee_id, service_id, status, documentation_status, is_closed, version, metadata')
+      .select('id, datetime_start, duration_minutes, instructor_employee_id, service_id, status, documentation_status, version, metadata')
       .eq('id', instanceId)
       .maybeSingle();
 
@@ -92,22 +90,11 @@ export async function fetchLessonMutationState(tenantClient, orgId, options) {
           legacy_null_version: usesLegacyNullVersion(instance.version),
         }
       : null;
-
-    const { data: instanceLocks, error: instanceLocksError } = await withOrgScope(tenantClient, 'instance_locks', scopedOrgId)
-      .select('id, lock_source_type, lock_source_id, lock_reason, created_at, metadata')
-      .eq('lesson_instance_id', instanceId)
-      .order('created_at', { ascending: false });
-
-    if (instanceLocksError) {
-      return { error: instanceLocksError, result };
-    }
-
-    result.instanceLocks = Array.isArray(instanceLocks) ? instanceLocks : [];
   }
 
   if (participantId) {
     const { data: participant, error } = await withOrgScope(tenantClient, 'lesson_participants', scopedOrgId)
-      .select('id, lesson_instance_id, client_profile_id, student_id, participant_status, version, locked_at, updated_by, metadata')
+      .select('id, lesson_instance_id, client_profile_id, student_id, participant_status, version, locked_at, updated_by, metadata, charge_waived_at')
       .eq('id', participantId)
       .maybeSingle();
 
@@ -122,39 +109,9 @@ export async function fetchLessonMutationState(tenantClient, orgId, options) {
           legacy_null_version: usesLegacyNullVersion(participant.version),
         }
       : null;
-
-    const { data: participantLocks, error: participantLocksError } = await withOrgScope(tenantClient, 'participant_locks', scopedOrgId)
-      .select('id, lock_source_type, lock_source_id, lock_reason, created_at, metadata')
-      .eq('lesson_participant_id', participantId)
-      .order('created_at', { ascending: false });
-
-    if (participantLocksError) {
-      return { error: participantLocksError, result };
-    }
-
-    result.participantLocks = Array.isArray(participantLocks) ? participantLocks : [];
   }
 
   return { error: null, result };
-}
-
-export function respondWithLockedMutation(context, options) {
-  const locks = [
-    ...(Array.isArray(options?.participantLocks) ? options.participantLocks : []),
-    ...(Array.isArray(options?.instanceLocks) ? options.instanceLocks : []),
-  ];
-  const lockScope = Array.isArray(options?.participantLocks) && options.participantLocks.length > 0
-    ? 'participant'
-    : 'instance';
-
-  return respond(context, 423, {
-    message: lockScope === 'participant' ? 'lesson_participant_locked' : 'lesson_instance_locked',
-    code: lockScope === 'participant' ? 'lesson_participant_locked' : 'lesson_instance_locked',
-    lock_scope: lockScope,
-    lesson_instance_id: options?.instanceId || null,
-    participant_id: options?.participantId || null,
-    locks,
-  });
 }
 
 export function respondWithVersionConflict(context, options) {
@@ -168,12 +125,3 @@ export function respondWithVersionConflict(context, options) {
   });
 }
 
-export function isLockedState(state) {
-  const isFinanceLock = (lock) => normalizeString(lock?.lock_source_type) === 'claim_batch';
-  const hasInstanceFinanceLocks = Array.isArray(state?.instanceLocks) && state.instanceLocks.some(isFinanceLock);
-  const hasParticipantFinanceLocks = Array.isArray(state?.participantLocks) && state.participantLocks.some(isFinanceLock);
-  return Boolean(
-    hasInstanceFinanceLocks
-      || hasParticipantFinanceLocks
-  );
-}

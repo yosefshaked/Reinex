@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowRight, CalendarClock, Clock, Users } from 'lucide-react';
+import { formatDateKey } from '@/lib/date-key-format.js';
 import PageLayout from '@/components/ui/PageLayout.jsx';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -195,7 +196,10 @@ export default function ServiceProfilePage() {
                 </div>
                 <div>משך: {service.duration_minutes ? `${service.duration_minutes} דק׳` : 'לא הוגדר'}</div>
                 <div>מודל תשלום: {getPaymentModelLabel(service.payment_model)}</div>
-                <div>מחיר לקוח חד-פעמי: {service.default_customer_charge_amount == null ? 'לא הוגדר' : formatCurrency(service.default_customer_charge_amount)}</div>
+                <div>
+                  מחיר לשיעור: {service.default_customer_charge_amount == null ? 'לא הוגדר' : formatCurrency(service.default_customer_charge_amount)}
+                  {service.price_next_on ? ` (ישתנה ב-${formatDateKey(service.price_next_on)} ל-${formatCurrency(service.price_next)})` : null}
+                </div>
                 <div className="flex items-center gap-2">
                   <span>צבע:</span>
                   {service.color ? (

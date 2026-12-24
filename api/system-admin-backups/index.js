@@ -18,8 +18,9 @@ import {
   restoreTenantData,
 } from '../_shared/backup-utils.js';
 import { summarizeBackupHistory } from '../_shared/backup-history.js';
+import { setOrgPermission } from '../_shared/org-features.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
-import { logAuditEvent, logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
+import { logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import backupRun from '../backup/index.js';
 
 function toBoolean(value) {
@@ -54,56 +55,22 @@ function buildBackupFilenamePrefix(orgId) {
 }
 
 async function updateBackupPermission(supabase, orgId, enabled, admin) {
+  const written = await setOrgPermission(supabase, {
+    orgId, key: 'backup_local_enabled', value: enabled, admin, source: 'system-admin-backups',
+  });
+  if (!written) {
+    return null;
+  }
+
   const { data: orgRow, error: fetchError } = await supabase
     .from('organizations')
     .select('id, name, slug, permissions, backup_history, updated_at')
     .eq('id', orgId)
     .maybeSingle();
-
   if (fetchError) {
     throw fetchError;
   }
-
-  if (!orgRow) {
-    return null;
-  }
-
-  const updatedPermissions = {
-    ...(orgRow.permissions && typeof orgRow.permissions === 'object' ? orgRow.permissions : {}),
-    backup_local_enabled: enabled,
-  };
-
-  const { error: updateError } = await supabase
-    .from('organizations')
-    .update({
-      permissions: updatedPermissions,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', orgId);
-
-  if (updateError) {
-    throw updateError;
-  }
-
-  await logAuditEvent(supabase, {
-    orgId,
-    userId: admin.userId,
-    userEmail: admin.email,
-    userRole: 'system_admin',
-    actionType: enabled ? AUDIT_ACTIONS.PERMISSION_ENABLED : AUDIT_ACTIONS.PERMISSION_DISABLED,
-    actionCategory: AUDIT_CATEGORIES.ADMIN_CONTROL,
-    resourceType: 'organization',
-    resourceId: orgId,
-    details: {
-      permission_key: 'backup_local_enabled',
-      enabled,
-    },
-    metadata: {
-      source: 'system-admin-backups',
-    },
-  });
-
-  return summarizeOrganization({ ...orgRow, permissions: updatedPermissions });
+  return orgRow ? summarizeOrganization(orgRow) : null;
 }
 
 async function proxyBackupRun(context, env) {

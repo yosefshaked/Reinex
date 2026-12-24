@@ -77,24 +77,6 @@ function getParticipantForStudent(instance, studentId) {
   return (instance?.participants || []).find((p) => p.student_id === studentId) || null;
 }
 
-function getDisplayInstance(instance) {
-  return instance?.latest_correction?.effective_state?.instance
-    ? { ...instance, ...instance.latest_correction.effective_state.instance }
-    : instance;
-}
-
-function getDisplayParticipantForStudent(instance, studentId) {
-  const baseParticipant = getParticipantForStudent(instance, studentId);
-  const effectiveParticipants = Array.isArray(instance?.latest_correction?.effective_state?.participants)
-    ? instance.latest_correction.effective_state.participants
-    : [];
-  const effectiveParticipant = effectiveParticipants.find((participant) => participant.student_id === studentId);
-  if (baseParticipant && effectiveParticipant) {
-    return { ...baseParticipant, ...effectiveParticipant };
-  }
-  return effectiveParticipant || baseParticipant;
-}
-
 function getInstanceStatusConfig(status) {
   switch (status) {
     case 'completed': return { label: 'הושלם', className: 'bg-green-100 text-green-800 border-green-200' };
@@ -115,18 +97,6 @@ function getParticipantStatusConfig(status) {
     case 'scheduled': return { label: 'מתוכנן', className: 'bg-blue-100 text-blue-800 border-blue-200' };
     default: return { label: status || '—', className: 'bg-gray-100 text-gray-700 border-gray-200' };
   }
-}
-
-function getClosedReasonLabel(reason) {
-  const map = {
-    student_request: 'בקשת תלמיד',
-    clinic_closure: 'סגירת מרפאה',
-    instructor_unavailable: 'מדריך לא זמין',
-    doctor_note: 'אישור רופא',
-    no_show: 'אי הגעה',
-    other: 'אחר',
-  };
-  return map[reason] || reason || null;
 }
 
 /**
@@ -352,7 +322,7 @@ export default function StudentScheduleTab({ studentId }) {
                 </TableHeader>
                 <TableBody>
                   {instances.map((inst) => {
-                    const displayInstance = getDisplayInstance(inst);
+                    const displayInstance = inst;
                     return (
                     <TableRow key={inst.id}>
                       <TableCell className="font-medium">{formatDate(displayInstance.datetime_start)}</TableCell>
@@ -360,7 +330,6 @@ export default function StudentScheduleTab({ studentId }) {
                       <TableCell>
                         <div className="flex items-center gap-2">
                           <span>{getServiceName(displayInstance)}</span>
-                          {inst.latest_correction && <Badge className="bg-sky-100 text-sky-800 border-sky-200">מתוקן</Badge>}
                         </div>
                       </TableCell>
                       <TableCell>{getInstructorName(displayInstance)}</TableCell>
@@ -430,15 +399,14 @@ export default function StudentScheduleTab({ studentId }) {
                   </TableHeader>
                   <TableBody>
                     {historyItems.map((inst) => {
-                      const displayInstance = getDisplayInstance(inst);
-                      const participant = getDisplayParticipantForStudent(inst, studentId);
+                      const displayInstance = inst;
+                      const participant = getParticipantForStudent(inst, studentId);
                       const instStatusCfg = getInstanceStatusConfig(displayInstance.status);
                       const partStatusCfg = participant
                         ? getParticipantStatusConfig(participant.participant_status)
                         : null;
-                      const closedReason = getClosedReasonLabel(displayInstance.closed_reason);
                       const participantNote = participant?.metadata?.notes || null;
-                      const reasonOrNote = participantNote || closedReason;
+                      const reasonOrNote = participantNote;
                       return (
                         <TableRow key={inst.id}>
                           <TableCell className="font-medium text-sm">{formatDate(displayInstance.datetime_start)}</TableCell>
@@ -446,7 +414,6 @@ export default function StudentScheduleTab({ studentId }) {
                           <TableCell className="text-sm">
                             <div className="flex items-center gap-2">
                               <span>{getServiceName(displayInstance)}</span>
-                              {inst.latest_correction && <Badge className="bg-sky-100 text-sky-800 border-sky-200">מתוקן</Badge>}
                             </div>
                           </TableCell>
                           <TableCell className="text-sm">{getInstructorName(displayInstance)}</TableCell>

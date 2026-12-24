@@ -48,6 +48,22 @@ import {
   maskIfAnonymized,
 } from '../_shared/client-profiles.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import {
+  applyStatusToday,
+  setClientProfileStatus,
+  takeStatusFromPayload,
+  withStatusToday,
+} from '../_shared/client-status.js';
+import {
+  SINCE_THE_BEGINNING as CLIENT_PRICE_SINCE_THE_BEGINNING,
+  clientPriceChanges,
+  loadClientPriceRows,
+  saveClientPriceVersion,
+  validateClientPriceVersion,
+  withClientPriceToday,
+} from '../_shared/client-price.js';
+import { createActorClient } from '../_shared/history-actor.js';
+import { logRecordAccess } from '../_shared/tenant-audit.js';
 
 const CLIENT_PROFILE_FIELD_NAMES = new Set([
   'first_name',
@@ -89,6 +105,11 @@ function mergeStudentWithClientProfile(studentRow, clientProfileRow, guardian = 
     tags: Array.isArray(profile.tags) ? profile.tags : [],
     onboarding_status: profile.onboarding_status ?? 'not_started',
     is_active: profile.is_active !== false,
+    status_next: profile.status_next || null,
+    status_next_on: profile.status_next_on || null,
+    special_rate: profile.special_rate ?? null,
+    special_rate_next: profile.special_rate_next ?? null,
+    special_rate_next_on: profile.special_rate_next_on || null,
     client_profile: profile.id
       ? {
           id: profile.id,
@@ -238,8 +259,17 @@ async function fetchClientProfilesByIds(client, orgId, clientProfileIds) {
     return { data: new Map(), error };
   }
 
+  // is_active and special_rate are the status and the personal price today
+  // (client_settings_history), not columns.
+  let rows;
+  try {
+    rows = await withStatusToday(client, orgId, data || []);
+    rows = await withClientPriceToday(client, orgId, rows, { profileKey: 'id' });
+  } catch (statusError) {
+    return { data: new Map(), error: statusError };
+  }
   return {
-    data: new Map((data || []).map((row) => [row.id, row])),
+    data: new Map(rows.map((row) => [row.id, row])),
     error: null,
   };
 }
@@ -333,10 +363,11 @@ function extractStudentId(context, req, body) {
 }
 
 async function findStudentByIdentityNumber(client, orgId, identityNumber, { excludeId } = {}) {
-  const { data: clientProfile, error } = await findClientProfileByIdentityNumber(client, identityNumber, { orgId });
-  if (error || !clientProfile?.id) {
+  const { data: foundProfile, error } = await findClientProfileByIdentityNumber(client, identityNumber, { orgId });
+  if (error || !foundProfile?.id) {
     return { data: null, error };
   }
+  const [clientProfile] = await withStatusToday(client, orgId, [foundProfile]);
 
   let query = withOrgScope(client, 'students', orgId)
     .select('id, client_profile_id')
@@ -929,11 +960,11 @@ export default async function handler(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('students-list failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -944,6 +975,8 @@ export default async function handler(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET' ? parseRequestBody(null) : parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
 
@@ -1051,6 +1084,7 @@ export default async function handler(context, req) {
         // Non-fatal: return student without guardian data
       }
 
+      await logRecordAccess(supabase, { orgId, userId, resourceType: 'student', resourceId: singleStudentId, action: 'viewed' });
       return respond(context, 200, mergeStudentWithClientProfile(
         singleStudent,
         clientProfiles.get(singleStudent.client_profile_id) || null,
@@ -1347,6 +1381,7 @@ export default async function handler(context, req) {
       clientProfileResult = await createOrReuseClientProfile(supabase, {
         org_id: orgId,
         ...normalized.payload,
+        actor_user_id: userId,
         metadata: {
           created_by: userId,
           created_at: new Date().toISOString(),
@@ -1364,7 +1399,6 @@ export default async function handler(context, req) {
     const recordToInsert = {
       client_profile_id: clientProfileResult.clientProfileId,
       medical_provider: normalized.payload.medical_provider,
-      special_rate: normalized.payload.special_rate,
       medical_flags: normalized.payload.medical_flags,
       notes_internal: normalized.payload.notes_internal,
       metadata: studentMetadata,
@@ -1381,6 +1415,24 @@ export default async function handler(context, req) {
         action: 'create_student',
         client_profile_id: clientProfileResult.clientProfileId,
       });
+    }
+
+    // A personal price given at creation is in force since the beginning: the student has had no
+    // lessons yet (client-price.js).
+    if (normalized.payload.special_rate !== null && normalized.payload.special_rate !== undefined) {
+      const { error: priceError } = await saveClientPriceVersion(supabase, orgId, {
+        clientProfileId: clientProfileResult.clientProfileId,
+        amount: normalized.payload.special_rate,
+        effectiveDate: CLIENT_PRICE_SINCE_THE_BEGINNING,
+        actorUserId: userId,
+      });
+      if (priceError) {
+        context.log?.error?.('students-list failed to save the personal price', { message: priceError.message, studentId: data.id });
+        return respondStudentsListError(context, 500, 'failed_to_create_student', priceError, {
+          action: 'save_special_rate',
+          student_id: data.id,
+        });
+      }
     }
 
     // If guardian provided, create the relationship in client_guardians table
@@ -1565,7 +1617,34 @@ export default async function handler(context, req) {
     }
   }
 
-  const { studentUpdates, clientProfileUpdates } = partitionStudentAndProfileUpdates(normalizedUpdates.updates);
+  // The personal price is dated (client-price.js): a change applies from special_rate_effective_date
+  // (today when the form sends none), and only when it differs from the price in force on that date.
+  let priceVersion = null;
+  if (Object.prototype.hasOwnProperty.call(normalizedUpdates.updates, 'special_rate')) {
+    const { special_rate: requestedSpecialRate, ...updatesWithoutPrice } = normalizedUpdates.updates;
+    normalizedUpdates.updates = updatesWithoutPrice;
+    const effectiveDate = normalizeString(body?.special_rate_effective_date ?? body?.specialRateEffectiveDate) || todayKey();
+    const checked = validateClientPriceVersion({ amount: requestedSpecialRate, effectiveDate });
+    if (checked.error) {
+      return respond(context, 400, { message: checked.error });
+    }
+    let priceRows;
+    try {
+      priceRows = await loadClientPriceRows(supabase, orgId, [existingStudent.client_profile_id]);
+    } catch (priceError) {
+      return respondStudentsListError(context, 500, 'failed_to_update_student', priceError, {
+        action: 'load_special_rate',
+        student_id: studentId,
+      });
+    }
+    if (clientPriceChanges(priceRows, existingStudent.client_profile_id, checked.value)) {
+      priceVersion = checked.value;
+    }
+  }
+
+  const { studentUpdates, clientProfileUpdates: profileUpdatesWithStatus } = partitionStudentAndProfileUpdates(normalizedUpdates.updates);
+  // The status is dated: a change from the edit form applies from today, through the atomic RPC.
+  const { columns: clientProfileUpdates, isActive: requestedIsActive } = takeStatusFromPayload(profileUpdatesWithStatus);
 
   // Determine which fields actually changed
   const changedFields = [];
@@ -1646,6 +1725,42 @@ export default async function handler(context, req) {
     }
 
     clientProfileAfterUpdate = updatedClientProfile;
+  }
+
+  if (requestedIsActive !== undefined) {
+    try {
+      await applyStatusToday(supabase, {
+        orgId,
+        clientProfileId: existingStudent.client_profile_id,
+        isActive: requestedIsActive,
+        actorUserId: userId,
+      });
+    } catch (statusError) {
+      return respondStudentsListError(context, 500, 'failed_to_update_student_status', statusError, {
+        action: 'update_student_status',
+        student_id: studentId,
+        client_profile_id: existingStudent.client_profile_id,
+      });
+    }
+    clientProfileAfterUpdate = null;
+  }
+
+  if (priceVersion) {
+    const { error: priceError } = await saveClientPriceVersion(supabase, orgId, {
+      clientProfileId: existingStudent.client_profile_id,
+      amount: priceVersion.amount,
+      effectiveDate: priceVersion.effectiveDate,
+      actorUserId: userId,
+    });
+    if (priceError) {
+      return respondStudentsListError(context, 500, 'failed_to_update_student', priceError, {
+        action: 'save_special_rate',
+        student_id: studentId,
+        client_profile_id: existingStudent.client_profile_id,
+      });
+    }
+    changedFields.push('special_rate');
+    clientProfileAfterUpdate = null;
   }
 
   let data = existingStudent;
@@ -1807,7 +1922,7 @@ export default async function handler(context, req) {
 
   const mergedResponse = mergeStudentWithClientProfile(
     data,
-    clientProfileAfterUpdate || clientProfilesAfterUpdate.get(existingStudent.client_profile_id) || null,
+    clientProfilesAfterUpdate.get(existingStudent.client_profile_id) || clientProfileAfterUpdate || null,
     (await fetchPrimaryGuardianForClientProfile(supabase, orgId, existingStudent.client_profile_id)).guardian || null,
   );
 
@@ -1879,10 +1994,10 @@ export default async function handler(context, req) {
     return respond(context, 404, { message: 'student_not_found' });
   }
 
-  const { data: existingClientProfile, error: existingClientProfileError } = await withOrgScope(supabase, 'client_profiles', orgId)
-    .select('id, first_name, last_name, is_active, metadata')
-    .eq('id', existingStudent.client_profile_id)
-    .maybeSingle();
+  const { data: profileRows, error: existingClientProfileError } = await fetchClientProfilesByIds(
+    supabase, orgId, [existingStudent.client_profile_id],
+  );
+  const existingClientProfile = profileRows.get(existingStudent.client_profile_id) || null;
 
   if (existingClientProfileError || !existingClientProfile) {
     context.log?.error?.('students-list failed to fetch client profile for PATCH', {
@@ -1897,7 +2012,8 @@ export default async function handler(context, req) {
     });
   }
 
-  // Extract status change
+  // The change: active or inactive from a date (today by default), and for a suspension an
+  // optional return date. One RPC writes the versions and updates the lessons together.
   const isActiveSource = body?.is_active ?? body?.isActive;
   if (isActiveSource === null || isActiveSource === undefined) {
     return respond(context, 400, { message: 'missing_status_field' });
@@ -1912,92 +2028,53 @@ export default async function handler(context, req) {
     return respond(context, 400, { message: 'invalid_is_active' });
   }
 
+  const effectiveDate = normalizeString(body?.effective_date ?? body?.effectiveDate) || todayKey();
+  const returnDate = normalizeString(body?.return_date ?? body?.returnDate) || null;
   const oldIsActive = existingClientProfile.is_active !== false;
-  context.log?.info?.('students-list PATCH status requested', {
-    studentId,
-    clientProfileId: existingStudent.client_profile_id,
-    oldIsActive,
-    requestedIsActive: newIsActive,
-    bodyKeys: Object.keys(body || {}),
-  });
 
-  // No change needed
-  if (oldIsActive === newIsActive) {
-    const unchanged = mergeStudentWithClientProfile(existingStudent, existingClientProfile);
-    context.log?.info?.('students-list PATCH status unchanged', {
-      studentId,
-      clientProfileId: existingStudent.client_profile_id,
-      returnedIsActive: unchanged.is_active,
-    });
-    return respond(context, 200, unchanged);
+  // Nothing to do: the same status from today, with no return date and no change scheduled.
+  if (oldIsActive === newIsActive && effectiveDate === todayKey() && !returnDate && !existingClientProfile.status_next) {
+    return respond(context, 200, mergeStudentWithClientProfile(existingStudent, existingClientProfile));
   }
 
-  // Update is_active
-  const { data: updatedProfile, error: updateError } = await withOrgScope(supabase, 'client_profiles', orgId)
-    .update({
-      is_active: newIsActive,
-      metadata: {
-        ...existingClientProfile.metadata,
-        status_updated_by: userId,
-        status_updated_at: new Date().toISOString(),
-      },
-    })
-    .eq('id', existingStudent.client_profile_id)
-    .select('*')
-    .maybeSingle();
-
-  if (updateError) {
-    context.log?.error?.('students-list failed to update student status', {
-      message: updateError.message,
-      studentId,
+  let statusChange;
+  try {
+    statusChange = await setClientProfileStatus(supabase, {
+      orgId,
+      clientProfileId: existingStudent.client_profile_id,
+      status: newIsActive ? 'active' : 'inactive',
+      effectiveDate,
+      returnDate,
+      notes: normalizeString(body?.notes) || null,
+      actorUserId: userId,
     });
-    return respondStudentsListError(context, 500, 'failed_to_update_student', updateError, {
+  } catch (statusError) {
+    if (statusError?.code === 'invalid_status_change' || statusError?.code === '22023') {
+      return respond(context, 400, { message: statusError.message });
+    }
+    return respondStudentsListError(context, 500, 'failed_to_update_student_status', statusError, {
       action: 'update_student_status',
       student_id: studentId,
       client_profile_id: existingStudent.client_profile_id,
       requested_is_active: newIsActive,
+      effective_date: effectiveDate,
+      return_date: returnDate,
     });
   }
 
-  if (!updatedProfile) {
-    context.log?.error?.('students-list status update returned no profile row', {
-      studentId,
-      clientProfileId: existingStudent.client_profile_id,
-      statusBefore: oldIsActive,
-      statusAfter: newIsActive,
-    });
-    return respondStudentsListError(context, 500, 'failed_to_update_student_status', new Error('status update returned no profile row'), {
-      action: 'update_student_status',
+  const { data: profilesAfter, error: reloadError } = await fetchClientProfilesByIds(
+    supabase, orgId, [existingStudent.client_profile_id],
+  );
+  if (reloadError) {
+    return respondStudentsListError(context, 500, 'failed_to_fetch_student', reloadError, {
+      action: 'reload_client_profile_after_status_update',
       student_id: studentId,
-      client_profile_id: existingStudent.client_profile_id,
-      status_before: oldIsActive,
-      status_after: newIsActive,
     });
   }
-
-  const updated = mergeStudentWithClientProfile(existingStudent, updatedProfile);
-  context.log?.info?.('students-list PATCH status updated', {
-    studentId,
-    clientProfileId: existingStudent.client_profile_id,
-    requestedIsActive: newIsActive,
-    updatedProfileIsActive: updatedProfile.is_active,
-    returnedIsActive: updated.is_active,
-  });
-  if (updated.is_active !== newIsActive) {
-    context.log?.error?.('students-list status update verification failed', {
-      studentId,
-      clientProfileId: existingStudent.client_profile_id,
-      expected: newIsActive,
-      actual: updated.is_active,
-    });
-    return respondStudentsListError(context, 500, 'failed_to_update_student_status', new Error('PATCH status update verification failed'), {
-      action: 'verify_patch_status_update',
-      student_id: studentId,
-      client_profile_id: existingStudent.client_profile_id,
-      expected: newIsActive,
-      actual: updated.is_active,
-    });
-  }
+  const updated = {
+    ...mergeStudentWithClientProfile(existingStudent, profilesAfter.get(existingStudent.client_profile_id) || null),
+    status_change: statusChange || null,
+  };
 
   // Audit: status changed
   await logAuditEvent(supabase, {
@@ -2012,9 +2089,11 @@ export default async function handler(context, req) {
     details: {
       student_name: `${updated.first_name} ${updated.last_name}`.trim(),
       client_profile_id: existingStudent.client_profile_id,
-      status_change: oldIsActive ? 'suspended' : 'reactivated',
+      status_change: newIsActive ? 'reactivated' : 'suspended',
       status_before: oldIsActive,
       status_after: newIsActive,
+      effective_date: effectiveDate,
+      return_date: returnDate,
     },
   });
 

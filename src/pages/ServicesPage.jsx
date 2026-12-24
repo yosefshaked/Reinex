@@ -14,7 +14,9 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
-import { toShekel, toAgorot } from '@/lib/currency.js';
+import { formatCurrency, toShekel, toAgorot } from '@/lib/currency.js';
+import { todayKey } from '@/lib/local-time.js';
+import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
 import { toast } from '@/lib/toast.jsx';
 import {
   buildSharedBlockMap,
@@ -26,6 +28,8 @@ import {
   DEFAULT_REPORT_FORM_DESCRIPTION,
   DEFAULT_REPORT_FORM_NAME,
 } from '@/features/sessions/config/default-report-form.js';
+
+import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 
 const NO_REPORT_FORM_VALUE = '__none__';
 const PREANSWERABLE_TYPES = new Set(['short_text', 'long_text']);
@@ -69,6 +73,10 @@ function buildInitialForm(service) {
     durationMinutes: service?.duration_minutes ?? '',
     paymentModel: normalizePaymentModel(service?.payment_model || ''),
     defaultCustomerChargeAmount: service?.default_customer_charge_amount != null ? toShekel(service.default_customer_charge_amount) : '',
+    // The price is dated (service_price_history): a change applies from priceEffectiveDate.
+    currentPrice: service?.default_customer_charge_amount ?? null,
+    priceVersions: Array.isArray(service?.price_versions) ? service.price_versions : [],
+    priceEffectiveDate: todayKey(),
     color: service?.color || '#3b82f6',
     isActive: service?.is_active ?? true,
     requiredForms: Array.isArray(service?.required_forms) ? service.required_forms : [],
@@ -112,6 +120,9 @@ export default function ServicesPage() {
   // session_reports_enabled) — see Phase 4 in docs/plans/session-reports/
   // session-reports.md.
   const preanswersFeatureEnabled = orgSettings?.permissions?.session_form_preanswers_enabled === true;
+  // The report form section shows only where the org can document lessons; with the feature off a
+  // saved service keeps the report form it has.
+  const sessionReportsEnabled = useSessionReportsEnabled();
   const preanswersCap = Number.isFinite(Number(orgSettings?.permissions?.session_form_preanswers_cap))
     && Number(orgSettings.permissions.session_form_preanswers_cap) > 0
     ? Number(orgSettings.permissions.session_form_preanswers_cap)
@@ -296,6 +307,7 @@ export default function ServicesPage() {
       duration_minutes: durationNumber,
       payment_model: formValues.paymentModel || null,
       default_customer_charge_amount: defaultCustomerChargeAmount,
+      ...(formValues.id ? { price_effective_date: formValues.priceEffectiveDate || todayKey() } : {}),
       color: formValues.color || null,
       is_active: formValues.isActive,
       required_forms: formValues.requiredForms,
@@ -399,6 +411,17 @@ export default function ServicesPage() {
   const durationError = touched.durationMinutes && formValues.durationMinutes !== '' && (!Number.isFinite(Number(formValues.durationMinutes)) || Number(formValues.durationMinutes) <= 0)
     ? 'יש להזין משך תקין.'
     : '';
+  const editedPrice = formValues.defaultCustomerChargeAmount === '' ? null : toAgorot(formValues.defaultCustomerChargeAmount);
+  const priceChanged = Boolean(formValues.id) && editedPrice !== formValues.currentPrice;
+  const servicePriceVersions = useMemo(
+    () => formValues.priceVersions.map((version) => ({
+      effective_date: version.effective_date,
+      settings_value: version.amount,
+      notes: version.notes,
+      created_at: version.created_at,
+    })),
+    [formValues.priceVersions],
+  );
   const defaultCustomerChargeAmountError = touched.defaultCustomerChargeAmount
     && formValues.defaultCustomerChargeAmount !== ''
     && (!Number.isFinite(Number(formValues.defaultCustomerChargeAmount)) || Number(formValues.defaultCustomerChargeAmount) < 0)
@@ -600,7 +623,7 @@ export default function ServicesPage() {
             <TextField
               id="service-default-customer-charge"
               name="defaultCustomerChargeAmount"
-              label="מחיר לקוח חד-פעמי"
+              label="מחיר לשיעור"
               type="number"
               min="0"
               step="0.01"
@@ -609,8 +632,21 @@ export default function ServicesPage() {
               onBlur={handleBlur}
               disabled={isSubmitting}
               error={defaultCustomerChargeAmountError}
-              description="משמש לחיוב אוטומטי של לקוח חד-פעמי אחרי הגעה."
+              description="המחיר של שיעור פרטי, כשללקוח אין מחיר אישי."
             />
+            {formValues.id && (priceChanged || formValues.priceVersions.length > 1) ? (
+              <DatedSettingFields
+                idPrefix="service-price"
+                effectiveDate={formValues.priceEffectiveDate}
+                onEffectiveDateChange={(value) => setFormValues((prev) => ({ ...prev, priceEffectiveDate: value }))}
+                versions={servicePriceVersions}
+                describeVersion={(version) => formatCurrency(version.settings_value)}
+                changed={priceChanged}
+                pastDateWarning="המחיר יחול על שיעורים שכבר היו מהתאריך הזה, והחיוב שלהם יחושב לפיו."
+                historyLabel="היסטוריית מחירים"
+                disabled={isSubmitting}
+              />
+            ) : null}
 
             <TextField
               id="service-color"
@@ -845,82 +881,84 @@ export default function ServicesPage() {
             </div>
 
             {/* Report Form Section */}
-            <div className="space-y-2 rounded-lg border border-border p-3">
-              <div className="flex items-center gap-2">
-                <FileText className="h-4 w-4 text-neutral-500" />
-                <span className="text-sm font-medium text-foreground">טופס דיווח</span>
-              </div>
-
-              {availableReportForms.length > 0 ? (
-                <SelectField
-                  id="service-report-form"
-                  label="טופס דיווח"
-                  value={formValues.reportFormId || NO_REPORT_FORM_VALUE}
-                  onChange={(value) => setFormValues((prev) => ({
-                    ...prev,
-                    reportFormId: value === NO_REPORT_FORM_VALUE ? '' : value,
-                  }))}
-                  options={[
-                    { value: NO_REPORT_FORM_VALUE, label: 'ללא טופס דיווח' },
-                    ...availableReportForms.map((form) => ({ value: form.id, label: form.name })),
-                  ]}
-                  disabled={isSubmitting || loadingReportForms}
-                />
-              ) : (
-                <div className="space-y-2">
-                  <p className="text-xs text-neutral-500">
-                    {loadingReportForms
-                      ? 'טוען טפסי דיווח...'
-                      : 'אין טפסי דיווח מפורסמים בארגון. אפשר ליצור טופס דיווח ברירת מחדל (זהה לשאלון המקורי) כדי להתחיל.'}
-                  </p>
-                  {!loadingReportForms && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="gap-2"
-                      onClick={handleCreateDefaultReportForm}
-                      disabled={isSubmitting || creatingDefaultReportForm}
-                    >
-                      {creatingDefaultReportForm ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-4 w-4" />
-                      )}
-                      צור טופס דיווח ברירת מחדל
-                    </Button>
-                  )}
+            {sessionReportsEnabled ? (
+              <div className="space-y-2 rounded-lg border border-border p-3">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-neutral-500" />
+                  <span className="text-sm font-medium text-foreground">טופס דיווח</span>
                 </div>
-              )}
 
-              <p className="text-xs text-neutral-500">
-                ניתן לתעד מפגשים של שירות זה רק אם יוגדר לו טופס דיווח.
-              </p>
+                {availableReportForms.length > 0 ? (
+                  <SelectField
+                    id="service-report-form"
+                    label="טופס דיווח"
+                    value={formValues.reportFormId || NO_REPORT_FORM_VALUE}
+                    onChange={(value) => setFormValues((prev) => ({
+                      ...prev,
+                      reportFormId: value === NO_REPORT_FORM_VALUE ? '' : value,
+                    }))}
+                    options={[
+                      { value: NO_REPORT_FORM_VALUE, label: 'ללא טופס דיווח' },
+                      ...availableReportForms.map((form) => ({ value: form.id, label: form.name })),
+                    ]}
+                    disabled={isSubmitting || loadingReportForms}
+                  />
+                ) : (
+                  <div className="space-y-2">
+                    <p className="text-xs text-neutral-500">
+                      {loadingReportForms
+                        ? 'טוען טפסי דיווח...'
+                        : 'אין טפסי דיווח מפורסמים בארגון. אפשר ליצור טופס דיווח ברירת מחדל (זהה לשאלון המקורי) כדי להתחיל.'}
+                    </p>
+                    {!loadingReportForms && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="gap-2"
+                        onClick={handleCreateDefaultReportForm}
+                        disabled={isSubmitting || creatingDefaultReportForm}
+                      >
+                        {creatingDefaultReportForm ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-4 w-4" />
+                        )}
+                        צור טופס דיווח ברירת מחדל
+                      </Button>
+                    )}
+                  </div>
+                )}
 
-              {preanswersFeatureEnabled && formValues.reportFormId ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-full justify-between gap-2"
-                  onClick={() => setPreanswersDialogOpen(true)}
-                  disabled={isSubmitting}
-                >
-                  <span className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4" />
-                    תשובות מוכנות ארגוניות
-                  </span>
-                  {preanswersCount > 0 ? (
-                    <Badge variant="secondary">{preanswersCount}</Badge>
-                  ) : null}
-                </Button>
-              ) : null}
-            </div>
+                <p className="text-xs text-neutral-500">
+                  ניתן לתעד מפגשים של שירות זה רק אם יוגדר לו טופס דיווח.
+                </p>
+
+                {preanswersFeatureEnabled && formValues.reportFormId ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full justify-between gap-2"
+                    onClick={() => setPreanswersDialogOpen(true)}
+                    disabled={isSubmitting}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Sparkles className="h-4 w-4" />
+                      תשובות מוכנות ארגוניות
+                    </span>
+                    {preanswersCount > 0 ? (
+                      <Badge variant="secondary">{preanswersCount}</Badge>
+                    ) : null}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
 
             {/* Preanswers editor — its own modal (opened from the report-form section)
                 to keep the service form uncluttered (Phase 4 — service-universal bank). */}
             <Dialog
-              open={preanswersDialogOpen && preanswersFeatureEnabled && Boolean(formValues.reportFormId)}
+              open={preanswersDialogOpen && sessionReportsEnabled && preanswersFeatureEnabled && Boolean(formValues.reportFormId)}
               onOpenChange={setPreanswersDialogOpen}
             >
               <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">

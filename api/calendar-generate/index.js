@@ -21,8 +21,12 @@ import {
   describeLessonStartClockChange,
   GENERATION_SKIPPED_BY_CLOCK_CHANGE_TYPE,
 } from '../_shared/clock-change-rules.js';
-import { resolveLessonCoverageDecision } from '../_shared/hmo.js';
+import { loadHmoAuthorizations } from '../_shared/hmo.js';
+import { decideAuthorizationCoverage, loadAuthorizationCommittedLessons } from '../_shared/calendar-hmo-coverage.js';
+import { buildCoverageWarningFromDecision } from './hmo-warning.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { clientStatusOnDate, loadClientStatusRows } from '../_shared/client-status.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 
 const MAX_BODY_BYTES = 128 * 1024;
@@ -65,11 +69,7 @@ function normalizeTimeHms(timeValue) {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
 }
 
-// The lesson's local date and 'HH:MM:SS' start in the org's zone (datetime_start is a UTC instant).
-function extractDatePart(dateTimeValue) {
-  return localDateKey(dateTimeValue);
-}
-
+// The lesson's local 'HH:MM:SS' start in the org's zone (datetime_start is a UTC instant).
 function extractTimePart(dateTimeValue) {
   const time = localTime(dateTimeValue);
   return time ? `${time}:00` : '';
@@ -77,6 +77,18 @@ function extractTimePart(dateTimeValue) {
 
 function overlaps(startA, endA, startB, endB) {
   return startA < endB && endA > startB;
+}
+
+/** Client status rows grouped by client profile id, for clientStatusOnDate on each date. */
+function groupStatusRowsByProfile(rows) {
+  const byProfile = new Map();
+  for (const row of rows || []) {
+    const id = normalizeString(row?.client_profile_id);
+    if (!id) continue;
+    if (!byProfile.has(id)) byProfile.set(id, []);
+    byProfile.get(id).push(row);
+  }
+  return byProfile;
 }
 
 function isCancelledStatus(statusValue) {
@@ -324,67 +336,6 @@ function buildActionableIssues({ conflicts, applied }) {
   return [...conflictIssues, ...applyIssues];
 }
 
-function buildCoverageWarningFromDecision(candidate, coverageDecision) {
-  if (!coverageDecision || coverageDecision.status === 'covered') {
-    return null;
-  }
-
-  const targetDate = normalizeString(candidate?.target_date) || extractDatePart(candidate?.datetime_start);
-  const reason = normalizeString(coverageDecision.reason) || 'coverage_warning';
-  if (reason === 'no_authorization_found') {
-    return null;
-  }
-
-  let message = 'קיים סיכון שהחיוב האוטומטי לא יתבצע לפי כיסוי גורם מממן.';
-  if (reason === 'no_active_authorization') {
-    message = 'קיימת הרשאה לשירות אך היא אינה פעילה. החיוב יתבצע כחיוב רגיל.';
-  } else if (reason === 'no_active_authorization_for_date') {
-    message = 'קיימת הרשאה פעילה לשירות אך טווח התאריכים שלה אינו מכסה את המועד שנוצר.';
-  } else if (reason === 'authorization_conflict') {
-    message = 'נמצאו שתי הרשאות חופפות לאותו שיעור. החיוב ייחסם עד לסידור ההתנגשות.';
-  } else if (reason === 'authorization_exhausted') {
-    message = coverageDecision.post_coverage_policy === 'manual_block'
-      ? 'מכסת ההרשאה נוצלה במלואה והמסלול מוגדר לחסימה ידנית אחרי מיצוי הזכאות.'
-      : 'מכסת ההרשאה נוצלה במלואה, והשיעור הבא יעבור אוטומטית למדיניות המשך.';
-  } else if (reason === 'missing_authorization_pricing') {
-    message = 'האישור חסר מחירי כיסוי מפורשים ולכן החיוב ייחסם.';
-  } else if (reason === 'missing_post_coverage_policy') {
-    message = 'האישור חסר מדיניות המשך מלאה לאחר מיצוי הזכאות.';
-  }
-
-  return {
-    type: 'hmo_authorization_gap',
-    severity: coverageDecision.status === 'blocked' ? 'error' : 'warning',
-    reason,
-    student_id: candidate.student_id,
-    student_name: candidate.student_name || '',
-    client_profile_id: candidate.client_profile_id || null,
-    service_id: candidate.service_id,
-    service_name: candidate.service_name || '',
-    template_id: candidate.template_id || null,
-    target_date: targetDate,
-    time_of_day: normalizeString(candidate.time_of_day) || extractTimePart(candidate.datetime_start) || null,
-    datetime_start: candidate.datetime_start,
-    authorization_id: coverageDecision.authorization_id || null,
-    message,
-    retry_item: candidate.retry_item || null,
-    repair_targets: [
-      ...(candidate.student_id ? [{
-        type: 'student_profile',
-        label: 'student_finance',
-        student_id: candidate.student_id,
-        path: `/students/${candidate.student_id}/financial`,
-      }] : []),
-      ...(candidate.template_id ? [{
-        type: 'template_edit',
-        label: 'template_edit',
-        template_id: candidate.template_id,
-        path: `/calendar/templates?edit_template_id=${candidate.template_id}`,
-      }] : []),
-    ],
-  };
-}
-
 function collectCandidateConflicts(candidate, candidateIntervalValue, intervals, maxStudents) {
   const found = [];
 
@@ -457,6 +408,7 @@ function buildDiffResponse({
   warningsNotice,
   skippedExisting,
   skippedOverrides,
+  skippedInactiveStudents = [],
   applied,
 }) {
   const actionableIssues = buildActionableIssues({ conflicts, applied });
@@ -472,6 +424,7 @@ function buildDiffResponse({
       to_insert_instances: proposals.length,
       skipped_existing: skippedExisting.length,
       skipped_overrides: skippedOverrides.length,
+      skipped_inactive_students: skippedInactiveStudents.length,
       conflicts: conflicts.length,
       hmo_coverage_warnings: Array.isArray(warnings) ? warnings.length : 0,
       applied_instances: applied ? applied.createdInstances.length : 0,
@@ -484,6 +437,7 @@ function buildDiffResponse({
     warnings_notice: warningsNotice || null,
     skipped_existing: skippedExisting,
     skipped_overrides: skippedOverrides,
+    skipped_inactive_students: skippedInactiveStudents,
     applied: applied || null,
     actionable_issues: actionableIssues,
     retryable_failures: applied
@@ -526,13 +480,13 @@ export default async function calendarGenerate(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig, {
+  const authClient = createSupabaseAdminClient(adminConfig, {
     global: { headers: { 'Cache-Control': 'no-store' } },
   });
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('calendar/generate failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -543,6 +497,10 @@ export default async function calendarGenerate(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId }, {
+    global: { headers: { 'Cache-Control': 'no-store' } },
+  });
   const userEmail = normalizeString(authResult.data.user.email) || `missing-email-${userId}`;
 
   const body = parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'calendar/generate' });
@@ -635,6 +593,7 @@ export default async function calendarGenerate(context, req) {
       warningsNotice: null,
       skippedExisting: [],
       skippedOverrides: [],
+      skippedInactiveStudents: [],
       applied: dryRun ? null : { createdInstances: [], createdParticipants: [], errors: [] },
     }));
   }
@@ -698,6 +657,16 @@ export default async function calendarGenerate(context, req) {
   const clientProfileById = new Map(
     (templateClientProfiles || []).map((row) => [row.id, row]),
   );
+
+  // The dated client status (client_settings_history): a lesson is generated only for students
+  // whose client is active on that date. All status rows of the org, paged (no id list).
+  let statusRowsByProfileId;
+  try {
+    statusRowsByProfileId = groupStatusRowsByProfile(await loadClientStatusRows(supabase, orgId));
+  } catch (statusError) {
+    context.log?.error?.('calendar/generate failed to load client status', { message: statusError.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_students' }, undefined, { error: statusError });
+  }
   const studentNameByStudentId = new Map(
     (templateStudentRows || []).map((row) => [
       row.id,
@@ -803,9 +772,20 @@ export default async function calendarGenerate(context, req) {
   const proposals = [];
   const conflicts = [];
   const warnings = [];
-  const projectedCoveredUsageOffsets = new Map();
+  // The HMO warnings start from the live engine: each authorization's consumed and reserved
+  // lessons; every lesson this run proposes inside it is added as it is planned.
+  let hmoAuthorizations = [];
+  let hmoCommittedLessons = new Map();
+  try {
+    hmoAuthorizations = await loadHmoAuthorizations(supabase, { orgId, studentIds: templateStudentIds });
+    hmoCommittedLessons = await loadAuthorizationCommittedLessons(supabase, orgId, hmoAuthorizations, clientProfileIdByStudentId);
+  } catch (hmoError) {
+    context.log?.error?.('calendar/generate failed to load HMO usage', { message: hmoError?.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_hmo_coverage' }, undefined, { error: hmoError });
+  }
   const skippedExisting = [];
   const skippedOverrides = [];
+  const skippedInactiveStudents = [];
   let candidateSlots = 0;
 
   for (const template of templateRows) {
@@ -852,11 +832,31 @@ export default async function calendarGenerate(context, req) {
 
       // Resolve all participants for this template.
       const templateStudentList = participantsByTemplateId.get(template.id) || [];
-      const resolvedParticipants = templateStudentList.map((sid) => ({
+      const templateParticipants = templateStudentList.map((sid) => ({
         student_id: sid,
         client_profile_id: clientProfileIdByStudentId.get(sid) || null,
         student_name: studentNameByStudentId.get(sid) || '',
       }));
+      // A student suspended or inactive on this date stays in the template but gets no lesson.
+      const resolvedParticipants = [];
+      for (const participant of templateParticipants) {
+        const statusRows = statusRowsByProfileId.get(participant.client_profile_id) || [];
+        if (participant.client_profile_id && clientStatusOnDate(statusRows, date) === 'inactive') {
+          skippedInactiveStudents.push({
+            template_id: template.id,
+            student_id: participant.student_id,
+            student_name: participant.student_name,
+            client_profile_id: participant.client_profile_id,
+            target_date: date,
+            reason: 'client_inactive_on_date',
+          });
+          continue;
+        }
+        resolvedParticipants.push(participant);
+      }
+      if (templateParticipants.length > 0 && resolvedParticipants.length === 0) {
+        continue;
+      }
 
       // For backward-compat display fields on errors, use the first participant.
       const primaryStudentId = resolvedParticipants[0]?.student_id || template.student_id || null;
@@ -1011,12 +1011,12 @@ export default async function calendarGenerate(context, req) {
         : (candidate.student_id ? [{ student_id: candidate.student_id }] : []);
       for (const participant of participantsForCoverage) {
         if (!participant.student_id) continue;
-        const coverageDecision = await resolveLessonCoverageDecision(supabase, {
-          orgId,
+        const coverageDecision = decideAuthorizationCoverage({
+          authorizations: hmoAuthorizations,
+          usedById: hmoCommittedLessons,
           studentId: participant.student_id,
           serviceId: candidate.service_id,
           lessonDate: candidate.datetime_start,
-          usageOffsetsByAuthorizationId: projectedCoveredUsageOffsets,
         });
         const hmoWarning = buildCoverageWarningFromDecision(
           { ...candidate, student_id: participant.student_id },
@@ -1026,9 +1026,9 @@ export default async function calendarGenerate(context, req) {
           warnings.push(hmoWarning);
         }
         if (coverageDecision?.status === 'covered' && coverageDecision.authorization_id) {
-          projectedCoveredUsageOffsets.set(
+          hmoCommittedLessons.set(
             coverageDecision.authorization_id,
-            Number(projectedCoveredUsageOffsets.get(coverageDecision.authorization_id) || 0) + 1,
+            Number(hmoCommittedLessons.get(coverageDecision.authorization_id) || 0) + 1,
           );
         }
       }
@@ -1217,6 +1217,7 @@ export default async function calendarGenerate(context, req) {
     warningsNotice: hmoWarningsNotice,
     skippedExisting,
     skippedOverrides,
+    skippedInactiveStudents,
     applied: dryRun ? null : applied,
   });
 

@@ -40,6 +40,22 @@ RLS protects requests made with a user's token. The API uses the service-role cl
 
 **Why:** one missing filter reads or changes another org's rows, and nothing below the API catches it. Guard test: [`../../tests/org-scope-reads.test.js`](../../tests/org-scope-reads.test.js).
 
+## Who changed: history_log
+`history_log` is the detailed history of entities, for the system itself (owner decisions 2026-12-22): every tracked change of a lesson, a participant, an HMO authorization, a client's dated settings, a recurring template, a session report, the pay facts and the fields of an HMO submission line that change in place (the list and what is left out: [`80-finance-billing-payroll.md`](80-finance-billing-payroll.md) "history_log"). Only the trigger function `record_history` writes it (see [`80-finance-billing-payroll.md`](80-finance-billing-payroll.md) "history_log"), and "who changed" is mandatory: a tracked change with no actor fails.
+
+- A request that may change a tracked table writes through a client from `createActorClient(adminConfig, { userId, requestId: context.invocationId })` in [`../../api/_shared/history-actor.js`](../../api/_shared/history-actor.js), created after the user is authenticated. Keep the plain client for `auth.getUser` only. The client sends `x-reinex-actor` and `x-reinex-request-id`; the trigger accepts the actor header only from the service role.
+- A change the system makes by itself (a restore that is not a user's, a job, a seed) passes `{ system: '<code>' }`, a short lowercase code. SQL run directly sets `set_config('reinex.actor', 'system:<code>', true)`; `database/setup-sql.js` sets `system:setup_sql` at its top, and a migration that changes a tracked table sets its own code.
+- Database tests seed through `createActorClient(config, { system: 'test_seed' })`.
+- A new tracked table or column goes into the trigger's arguments and is classified in [`../../tests/history-log.test.js`](../../tests/history-log.test.js). A dotted argument (`'metadata.notes'`) tracks one key of a jsonb column. Do not track a table that already keeps a row per change, or rows rebuilt from another tracked row: the history would repeat them.
+- `history_log` and `audit_log` are append-only (`protect_log_rows`): an update or a delete fails with `log_append_only`. The only deletes are an org purge and a restore replacing an org's data, whose clients pass `historyLogDeleteOptions('org_purge' | 'restore')` from `history-actor.js`, and the expiry of `audit_log` rows ([`90-settings-documents-storage.md`](90-settings-documents-storage.md) "The audit log").
+
+**Why:** the service role hides the user from the database, so without the header nobody would know who changed a lesson or deleted a participant, and a path that forgot would write silently without a name.
+
+## Rows that must agree: one transaction
+An action that writes several rows which must agree with each other (an entry and the rows built from it, a status and the rows it removes) writes them in one database function (RPC), so it succeeds or fails as a whole (owner decision 2026-12-22). The API validates and authorizes first, then makes one `client.rpc(...)` call with `p_org_id` and `p_actor_user_id`. The function is `SECURITY INVOKER`, granted only to `service_role`, and has an entry in [`../../database/function-privileges.js`](../../database/function-privileges.js). Examples: `save_employee_leave_entry` and `cancel_employee_leave_entry` (a leave with its days and balance usage), `complete_lesson_instance_with_participants`, `mark_insurance_submissions`. Independent writes, where a partial result is still correct or is cleaned up on failure, may stay separate calls.
+
+**Why:** separate calls through the REST API are separate transactions. A failure in the middle of a leave edit left an approved leave with no days, and pay was silently wrong.
+
 ## 5xx responses and the support code
 - **Responses** go through `respond(context, ...)` or a helper built on it.
 - **A 5xx is tracked.** Its detail is stored in `error_events`, and the user gets an `error_id` that support can find by that code. **Why:** a code shown to the user that support cannot find is worse than no code, and an untracked 5xx loses the detail.

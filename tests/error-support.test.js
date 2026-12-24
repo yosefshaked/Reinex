@@ -222,7 +222,7 @@ describe('an unmarked 4xx message is never shown, whatever its language', () => 
     assert.ok(!resolveUserErrorMessage(error).includes('DB detail'));
   });
 
-  it('a forwarded exception in a 400 (as consumption-entries does) is not shown either', () => {
+  it('a forwarded exception in a 400 (as an endpoint may do) is not shown either', () => {
     const error = createSupportAwareApiError({ message: 'invalid input syntax for type uuid: "x" ערך לא תקין' }, 400);
     assert.ok(!describeError(error).message.includes('invalid input'));
   });

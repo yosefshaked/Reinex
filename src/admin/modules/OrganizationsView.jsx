@@ -10,6 +10,8 @@ import Drawer from '../ui/Drawer.jsx';
 import MetricCard from '../ui/MetricCard.jsx';
 import ConfirmActionDialog from '../ui/ConfirmActionDialog.jsx';
 import ImpersonateUserDialog from '../impersonation/ImpersonateUserDialog.jsx';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import OrgFeaturesTab from './OrgFeaturesTab.jsx';
 import { useAdminModuleView, captureAdminEvent } from '../lib/admin-analytics.js';
 
 function useOrgDetail(orgId) {
@@ -102,6 +104,7 @@ export default function OrganizationsView() {
   const [cleanupOpen, setCleanupOpen] = React.useState(null); // null | 'selected' | 'all'
   const [selectedCandidateIds, setSelectedCandidateIds] = React.useState(() => new Set());
 
+  const [drawerTab, setDrawerTab] = React.useState('overview');
   const [flash, setFlash] = React.useState(null);
   const { detail: orgDetail, loading: detailLoading } = useOrgDetail(selected?.id ?? null);
   const {
@@ -117,6 +120,7 @@ export default function OrganizationsView() {
   React.useEffect(() => {
     setSelectedCandidateIds(new Set());
     setCleanupOpen(null);
+    setDrawerTab('overview');
   }, [selected?.id]);
 
   const load = React.useCallback(async (search = '') => {
@@ -359,194 +363,205 @@ export default function OrganizationsView() {
         }
       >
         {selected ? (
-          <div className="space-y-4">
-            <section className="grid grid-cols-2 gap-3">
-              <InfoCell label="Name" value={selected.name} />
-              <InfoCell label="Slug" value={selected.slug} mono />
-              <InfoCell label="Members" value={String(selected.membership_count ?? 0)} />
-              <InfoCell
-                label="Created"
-                value={selected.created_at ? new Date(selected.created_at).toLocaleString() : '—'}
-              />
-              <InfoCell
-                label="Updated"
-                value={selected.updated_at ? new Date(selected.updated_at).toLocaleString() : '—'}
-              />
-              <InfoCell label="ID" value={selected.id} mono small />
-            </section>
+          <Tabs dir="ltr" value={drawerTab} onValueChange={setDrawerTab}>
+            <TabsList className="mb-4">
+              <TabsTrigger value="overview">Overview</TabsTrigger>
+              <TabsTrigger value="features">Features</TabsTrigger>
+            </TabsList>
+            <TabsContent value="features">
+              <OrgFeaturesTab orgId={selected.id} />
+            </TabsContent>
+            <TabsContent value="overview">
+              <div className="space-y-4">
+                <section className="grid grid-cols-2 gap-3">
+                  <InfoCell label="Name" value={selected.name} />
+                  <InfoCell label="Slug" value={selected.slug} mono />
+                  <InfoCell label="Members" value={String(selected.membership_count ?? 0)} />
+                  <InfoCell
+                    label="Created"
+                    value={selected.created_at ? new Date(selected.created_at).toLocaleString() : '—'}
+                  />
+                  <InfoCell
+                    label="Updated"
+                    value={selected.updated_at ? new Date(selected.updated_at).toLocaleString() : '—'}
+                  />
+                  <InfoCell label="ID" value={selected.id} mono small />
+                </section>
 
-            {/* Members roster */}
-            <section>
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Members {orgDetail && !detailLoading ? `(${orgDetail.members?.length ?? 0})` : ''}
-              </div>
-              {detailLoading ? (
-                <div className="space-y-1.5">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="h-8 animate-pulse rounded-md bg-slate-100" />
-                  ))}
-                </div>
-              ) : orgDetail?.members?.length ? (
-                <div className="divide-y divide-slate-100 rounded-md border border-slate-200">
-                  {orgDetail.members.map((m) => (
-                    <div key={m.user_id} className="flex items-center justify-between px-3 py-2">
-                      <div className="flex flex-col min-w-0">
-                        <span className="truncate text-sm font-medium text-slate-900">
-                          {m.full_name || m.email || m.user_id}
-                        </span>
-                        {m.full_name && m.email ? (
-                          <span className="truncate text-xs text-slate-500">{m.email}</span>
-                        ) : null}
-                      </div>
-                      <StatusBadge
-                        tone={m.role === 'owner' ? 'accent' : m.role === 'admin' ? 'warning' : 'neutral'}
-                        size="sm"
-                      >
-                        {m.role || 'member'}
-                      </StatusBadge>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-400 italic">No members found.</p>
-              )}
-            </section>
-
-            {/* Recent audit events */}
-            <section>
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Recent activity
-              </div>
-              {detailLoading ? (
-                <div className="space-y-1.5">
-                  {[1, 2].map((i) => (
-                    <div key={i} className="h-6 animate-pulse rounded bg-slate-100" />
-                  ))}
-                </div>
-              ) : orgDetail?.recent_audit?.length ? (
-                <div className="space-y-1">
-                  {orgDetail.recent_audit.map((ev) => (
-                    <div key={ev.id} className="flex items-start gap-2 rounded-md bg-slate-50 px-2 py-1.5">
-                      <span className="mt-0.5 shrink-0 font-mono text-[10px] text-slate-400 whitespace-nowrap">
-                        {ev.created_at ? new Date(ev.created_at).toLocaleString() : '—'}
-                      </span>
-                      <div className="min-w-0">
-                        <span className="font-mono text-[11px] text-slate-800">{ev.event_type}</span>
-                        {ev.actor_email ? (
-                          <span className="ml-1 text-[10px] text-slate-500">by {ev.actor_email}</span>
-                        ) : null}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-400 italic">No recent activity for this org.</p>
-              )}
-            </section>
-
-            {/* Import candidate cleanup */}
-            <section className="rounded-lg border border-rose-200 bg-rose-50/50 p-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-rose-700">
-                    Import candidates cleanup
+                {/* Members roster */}
+                <section>
+                  <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Members {orgDetail && !detailLoading ? `(${orgDetail.members?.length ?? 0})` : ''}
                   </div>
-                  <p className="mt-1 text-xs leading-5 text-rose-900/75">
-                    Removes staged import candidates for this organization only. Live students, guardians, rows, and workspaces are not deleted.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={selectVisibleCandidates}
-                    disabled={importCandidates.length === 0}
-                  >
-                    Select visible
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setCleanupOpen('selected')}
-                    disabled={selectedCandidateIds.size === 0}
-                    className="border-rose-300 text-rose-800 hover:bg-rose-100"
-                  >
-                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                    Remove selected ({selectedCandidateIds.size})
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => setCleanupOpen('all')}
-                    disabled={(importCandidatePayload?.total ?? 0) === 0}
-                    className="bg-rose-600 text-white hover:bg-rose-700"
-                  >
-                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                    Remove all ({importCandidatePayload?.total ?? 0})
-                  </Button>
-                </div>
-              </div>
-
-              {importCandidatesLoading ? (
-                <div className="mt-3 space-y-1.5">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="h-8 animate-pulse rounded-md bg-white/70" />
-                  ))}
-                </div>
-              ) : importCandidatesError ? (
-                <div className="mt-3 rounded-md bg-white px-3 py-2 text-xs text-rose-800 ring-1 ring-rose-200">
-                  Failed to load import candidates.
-                  <button type="button" className="ml-2 underline" onClick={reloadImportCandidates}>
-                    Retry
-                  </button>
-                </div>
-              ) : importCandidates.length === 0 ? (
-                <p className="mt-3 text-xs text-slate-500">No import candidates found for this organization.</p>
-              ) : (
-                <div className="mt-3 max-h-72 overflow-auto rounded-md border border-rose-100 bg-white">
-                  {importCandidatePayload?.total > importCandidates.length ? (
-                    <div className="border-b border-rose-100 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                      Showing latest {importCandidates.length} of {importCandidatePayload.total}. “Remove all” deletes every candidate in the organization.
+                  {detailLoading ? (
+                    <div className="space-y-1.5">
+                      {[1, 2, 3].map((i) => (
+                        <div key={i} className="h-8 animate-pulse rounded-md bg-slate-100" />
+                      ))}
                     </div>
-                  ) : null}
-                  <div className="divide-y divide-slate-100">
-                    {importCandidates.map((candidate) => (
-                      <label
-                        key={candidate.id}
-                        className="flex cursor-pointer items-start gap-3 px-3 py-2 hover:bg-slate-50"
-                      >
-                        <input
-                          type="checkbox"
-                          className="mt-1 h-4 w-4 rounded border-slate-300"
-                          checked={selectedCandidateIds.has(candidate.id)}
-                          onChange={() => toggleCandidateSelection(candidate.id)}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
+                  ) : orgDetail?.members?.length ? (
+                    <div className="divide-y divide-slate-100 rounded-md border border-slate-200">
+                      {orgDetail.members.map((m) => (
+                        <div key={m.user_id} className="flex items-center justify-between px-3 py-2">
+                          <div className="flex flex-col min-w-0">
                             <span className="truncate text-sm font-medium text-slate-900">
-                              {candidate.display_name}
+                              {m.full_name || m.email || m.user_id}
                             </span>
-                            <StatusBadge tone={candidate.status === 'blocked' ? 'danger' : 'neutral'} size="sm">
-                              {candidate.status}
-                            </StatusBadge>
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                            <span>{IMPORT_ENTITY_LABELS[candidate.entity_type] || candidate.entity_type}</span>
-                            <span>{candidate.workspace_name}</span>
-                            {candidate.source_reference ? (
-                              <span className="font-mono">{candidate.source_reference}:{candidate.row_index ?? '—'}</span>
+                            {m.full_name && m.email ? (
+                              <span className="truncate text-xs text-slate-500">{m.email}</span>
                             ) : null}
-                            {candidate.blocking_issues_count > 0 ? (
-                              <span className="text-rose-700">{candidate.blocking_issues_count} blockers</span>
+                          </div>
+                          <StatusBadge
+                            tone={m.role === 'owner' ? 'accent' : m.role === 'admin' ? 'warning' : 'neutral'}
+                            size="sm"
+                          >
+                            {m.role || 'member'}
+                          </StatusBadge>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400 italic">No members found.</p>
+                  )}
+                </section>
+
+                {/* Recent audit events */}
+                <section>
+                  <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Recent activity
+                  </div>
+                  {detailLoading ? (
+                    <div className="space-y-1.5">
+                      {[1, 2].map((i) => (
+                        <div key={i} className="h-6 animate-pulse rounded bg-slate-100" />
+                      ))}
+                    </div>
+                  ) : orgDetail?.recent_audit?.length ? (
+                    <div className="space-y-1">
+                      {orgDetail.recent_audit.map((ev) => (
+                        <div key={ev.id} className="flex items-start gap-2 rounded-md bg-slate-50 px-2 py-1.5">
+                          <span className="mt-0.5 shrink-0 font-mono text-[10px] text-slate-400 whitespace-nowrap">
+                            {ev.created_at ? new Date(ev.created_at).toLocaleString() : '—'}
+                          </span>
+                          <div className="min-w-0">
+                            <span className="font-mono text-[11px] text-slate-800">{ev.event_type}</span>
+                            {ev.actor_email ? (
+                              <span className="ml-1 text-[10px] text-slate-500">by {ev.actor_email}</span>
                             ) : null}
                           </div>
                         </div>
-                      </label>
-                    ))}
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400 italic">No recent activity for this org.</p>
+                  )}
+                </section>
+
+                {/* Import candidate cleanup */}
+                <section className="rounded-lg border border-rose-200 bg-rose-50/50 p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold uppercase tracking-wider text-rose-700">
+                        Import candidates cleanup
+                      </div>
+                      <p className="mt-1 text-xs leading-5 text-rose-900/75">
+                        Removes staged import candidates for this organization only. Live students, guardians, rows, and workspaces are not deleted.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={selectVisibleCandidates}
+                        disabled={importCandidates.length === 0}
+                      >
+                        Select visible
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setCleanupOpen('selected')}
+                        disabled={selectedCandidateIds.size === 0}
+                        className="border-rose-300 text-rose-800 hover:bg-rose-100"
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        Remove selected ({selectedCandidateIds.size})
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => setCleanupOpen('all')}
+                        disabled={(importCandidatePayload?.total ?? 0) === 0}
+                        className="bg-rose-600 text-white hover:bg-rose-700"
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        Remove all ({importCandidatePayload?.total ?? 0})
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </section>
-          </div>
+
+                  {importCandidatesLoading ? (
+                    <div className="mt-3 space-y-1.5">
+                      {[1, 2, 3].map((i) => (
+                        <div key={i} className="h-8 animate-pulse rounded-md bg-white/70" />
+                      ))}
+                    </div>
+                  ) : importCandidatesError ? (
+                    <div className="mt-3 rounded-md bg-white px-3 py-2 text-xs text-rose-800 ring-1 ring-rose-200">
+                      Failed to load import candidates.
+                      <button type="button" className="ml-2 underline" onClick={reloadImportCandidates}>
+                        Retry
+                      </button>
+                    </div>
+                  ) : importCandidates.length === 0 ? (
+                    <p className="mt-3 text-xs text-slate-500">No import candidates found for this organization.</p>
+                  ) : (
+                    <div className="mt-3 max-h-72 overflow-auto rounded-md border border-rose-100 bg-white">
+                      {importCandidatePayload?.total > importCandidates.length ? (
+                        <div className="border-b border-rose-100 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                          Showing latest {importCandidates.length} of {importCandidatePayload.total}. “Remove all” deletes every candidate in the organization.
+                        </div>
+                      ) : null}
+                      <div className="divide-y divide-slate-100">
+                        {importCandidates.map((candidate) => (
+                          <label
+                            key={candidate.id}
+                            className="flex cursor-pointer items-start gap-3 px-3 py-2 hover:bg-slate-50"
+                          >
+                            <input
+                              type="checkbox"
+                              className="mt-1 h-4 w-4 rounded border-slate-300"
+                              checked={selectedCandidateIds.has(candidate.id)}
+                              onChange={() => toggleCandidateSelection(candidate.id)}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate text-sm font-medium text-slate-900">
+                                  {candidate.display_name}
+                                </span>
+                                <StatusBadge tone={candidate.status === 'blocked' ? 'danger' : 'neutral'} size="sm">
+                                  {candidate.status}
+                                </StatusBadge>
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                                <span>{IMPORT_ENTITY_LABELS[candidate.entity_type] || candidate.entity_type}</span>
+                                <span>{candidate.workspace_name}</span>
+                                {candidate.source_reference ? (
+                                  <span className="font-mono">{candidate.source_reference}:{candidate.row_index ?? '—'}</span>
+                                ) : null}
+                                {candidate.blocking_issues_count > 0 ? (
+                                  <span className="text-rose-700">{candidate.blocking_issues_count} blockers</span>
+                                ) : null}
+                              </div>
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
+            </TabsContent>
+          </Tabs>
         ) : null}
       </Drawer>
 

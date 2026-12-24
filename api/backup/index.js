@@ -8,15 +8,13 @@ import {
   encryptBackup,
   exportTenantData,
 } from '../_shared/backup-utils.js';
-import { appendBackupHistory } from '../_shared/backup-history.js';
+import { appendBackupHistory, isBackupFileExpired } from '../_shared/backup-history.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 
 const SERVICE_KEY_HEADER = 'x-backup-service-key';
-const RETENTION_DAYS = 14;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function getHeaderValue(req, name) {
   const headers = req?.headers || {};
@@ -25,11 +23,6 @@ function getHeaderValue(req, name) {
 
 function buildBackupFilename(orgId, date = new Date()) {
   return `backups/${orgId}/${utcDateKey(date)}.enc`;
-}
-
-function extractBackupDate(key) {
-  const match = /^backups\/[^/]+\/(\d{4}-\d{2}-\d{2})\.enc$/i.exec(key || '');
-  return match ? match[1] : null;
 }
 
 export default async function backupRun(context, req) {
@@ -57,7 +50,7 @@ export default async function backupRun(context, req) {
 
     const { data: orgs, error: orgError } = await supabase
       .from('organizations')
-      .select('id')
+      .select('id, purged_at')
       .order('created_at', { ascending: true });
 
     if (orgError) {
@@ -71,9 +64,14 @@ export default async function backupRun(context, req) {
       errors: [],
     };
 
+    // A purged org gets no new backups; its last ones stay until the retention below removes them.
+    const purgedAtByOrg = new Map(
+      (orgs || []).filter((org) => org?.id && org.purged_at).map((org) => [org.id, org.purged_at]),
+    );
+
     for (const org of orgs || []) {
       const orgId = org?.id;
-      if (!orgId) {
+      if (!orgId || purgedAtByOrg.has(orgId)) {
         continue;
       }
 
@@ -152,12 +150,9 @@ export default async function backupRun(context, req) {
     }
 
     try {
-      const cutoffDate = utcDateKey(new Date(Date.now() - RETENTION_DAYS * DAY_MS));
+      const now = Date.now();
       const files = await storageDriver.listByPrefix('backups/');
-      const staleFiles = files.filter((file) => {
-        const fileDate = extractBackupDate(file.key);
-        return fileDate && fileDate < cutoffDate;
-      });
+      const staleFiles = files.filter((file) => isBackupFileExpired(file.key, { now, purgedAtByOrg }));
 
       for (const file of staleFiles) {
         try {
@@ -179,6 +174,16 @@ export default async function backupRun(context, req) {
 
       results.failed += 1;
       results.errors.push({ stage: 'retention', message: cleanupError?.message || 'retention_cleanup_failed' });
+    }
+
+    // audit_log retention: each row's expiry (at least 24 months, set_audit_log_expiry) has passed.
+    const { data: purgedAuditRows, error: auditPurgeError } = await supabase.rpc('purge_expired_audit_log');
+    if (auditPurgeError) {
+      context.log?.error?.('backup-run audit_log retention failed', { message: auditPurgeError.message });
+      results.failed += 1;
+      results.errors.push({ stage: 'audit_log_retention', message: auditPurgeError.message });
+    } else {
+      results.audit_log_purged = Number(purgedAuditRows) || 0;
     }
 
     if (results.failed > 0) {

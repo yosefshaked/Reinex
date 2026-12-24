@@ -43,10 +43,10 @@ Intended as the skeleton for the user guide page post-shadow deployment.
 ├── Google SSO (if configured)
 └── On success →
     ├── First-time user → /account-setup → org selection
-    └── Returning user → /dashboard
+    └── Returning user → /calendar (the home page)
 
 /accept-invite
-└── Accept org invitation → complete registration → /dashboard
+└── Accept org invitation → complete registration → /calendar
 
 /complete-registration
 └── Set name + password after invite
@@ -75,7 +75,6 @@ Top Bar
 
 ```
 Sidebar
-├── לוח בקרה (Dashboard) → /dashboard
 ├── לוח שנה (Calendar) → /calendar
 ├── תלמידים (Students) → /students-list
 ├── רשימת המתנה (Waiting List) → /waiting-list
@@ -90,19 +89,9 @@ Sidebar
 
 ---
 
-## 1. Dashboard `/dashboard`
+## 1. Home: the calendar
 
-```
-Dashboard
-├── Welcome greeting (user name + time of day)
-├── Action Tasks panel [admin/office only]
-│   ├── Grouped by task type and priority
-│   └── Click task → navigates to relevant page/action
-├── Waiting List Matches panel [admin/office only]
-│   ├── Capacity matches (join existing group)
-│   └── Clear-space matches (new slot needed)
-└── Billing Overview panel [admin/office only]
-```
+There is no dashboard (owner decision 2026-12-20): after login, and after choosing an org or accepting an invitation, everyone lands on the calendar (section 2). The waiting-list matches are in the template manager ("הצג ממתינים (N)"); reminders will come as notifications later.
 
 ---
 
@@ -121,9 +110,7 @@ Calendar
 │   ├── Tab: משתתפים (Participants)
 │   │   ├── Per-student attendance toggle
 │   │   └── [WhatsApp icon] per student → message student/guardian
-│   ├── Tab: מצב שיעור (Lesson Status)
-│   │   └── Closure progress chain:
-│   │       attendance ✓ → billing ✓ → earnings ✓ → HMO claim ✓
+│   ├── Footer: what is still missing (unmarked participants, session reports); a lesson is never "closed" and stays editable
 │   └── Tab: ניהול (Management)
 │       ├── Source template info
 │       └── Audit trail
@@ -131,7 +118,9 @@ Calendar
 │   ├── Select instructor, service, time, students
 │   └── Save → lesson appears on calendar
 ├── [יצירה ידנית] → Manual Generation Dialog
-│   └── Bulk-generate lessons from template for a date range
+│   ├── Bulk-generate lessons from template for a date range
+│   ├── Warning when the range starts in the past
+│   └── Students inactive on a date are skipped (count shown in the result)
 └── Workspace dock (bottom)
     └── Queued / in-progress lesson actions
 
@@ -139,7 +128,8 @@ Template Manager `/calendar/templates`
 ├── Weekly grid (days × instructor)
 ├── Template slot (click) → Edit Template Dialog
 │   ├── Service, time, capacity, instructor
-│   ├── Participants list (multi-student)
+│   ├── Participants list (multi-student): a suspended student muted with the return date;
+│   │   inactive students hidden behind "הצג N תלמידים לא פעילים"
 │   └── Waiting list candidates toggle (capacity / clear-space)
 ├── [+ הוסף תבנית] → Add Template Dialog
 ├── [הסתר/הצג ממתינים] toggle (visible when candidates exist)
@@ -164,6 +154,10 @@ Students List
 └── Student row (click) → Student Detail Page `/students/:id`
 
 Student Detail `/students/:id/:tab?`
+├── Header status badge: פעיל / פעיל · השהיה מ-… / מושהה, חוזר ב-… / לא פעיל
+├── ⋮ → השהיה → Suspend Dialog: from date (today by default), optional return date; scheduled
+│   lessons in the range that were not documented are removed; the student stays in templates
+├── ⋮ → ביטול השהיה: active from today (also cancels a suspension scheduled ahead)
 ├── Tab: סקירה (Overview)
 │   ├── Personal info, contact, guardians
 │   └── Quick-edit fields
@@ -174,7 +168,7 @@ Student Detail `/students/:id/:tab?`
 ├── Tab: מסמכים (Documents)
 │   └── Uploaded files per student
 ├── Tab: כספים (Financial)
-│   └── Charges, payments, balance
+│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "התאמה ידנית" (admins), and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason) or "פתיחה ביומן"; a payment or adjustment line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
 └── Tab: טפסים (Forms)
     └── Submitted intake forms for this student
 ```
@@ -205,6 +199,7 @@ Waiting List  (3-column workspace)
 
 ```
 One-Time Customers
+├── "צור לקוח" → the new-client dialog (the same dialog opens from the calendar's add-lesson dialog and edits a customer): first name, last name, and a phone or an email (one of them is required, also by the API)
 ├── Card grid (one card per customer)
 └── Customer card (click) → Customer Detail `/one-time-customers/:id`
     ├── Tab: סקירה (Overview)
@@ -212,7 +207,7 @@ One-Time Customers
     ├── Tab: היסטוריה (History)
     │   └── Past sessions / interactions
     └── Tab: כספים (Financial)
-        └── Charges and payment history
+        └── The client wallet, the same component as the student page's כספים tab
 ```
 
 ---
@@ -253,19 +248,31 @@ Services
 ## 8. Financials `/financials`
 
 ```
-Financials
+Financials (no page title: the tabs, and beside them the page's month [הקודם] month [הבא] and [הגדרות חיוב])
 ├── Tab: שכר (Salary)  ← first tab
 │   ├── Per-instructor payroll summary
 │   ├── Month selector
 │   └── Export payroll report
-├── Tab: חיובי תלמידים (Student Billing)
-│   ├── Per-student charges table
-│   ├── Manual charge / credit entry
-│   └── Payment status tracking
-└── Tab: תביעות גורם ממן (HMO Claims)
-    ├── HMO-eligible sessions awaiting claim
-    ├── Claim submission status
-    └── Approved / rejected breakdown
+├── Tab: חיובי לקוחות (Client charges)
+│   ├── Totals for the month: "יתרות לגבייה" (with "כולל ₪X מ-N שיעורים שלא סומנו", a button that filters to them), charged and paid in the month
+│   ├── Search, and the filters all / with a balance due / with unmarked lessons
+│   └── Client row (click) → the student's or one-time customer's כספים tab
+└── Tab: גורמים מממנים (the HMO pipeline; the page's month is the service month)
+    ├── Funds rail (side): each fund with lessons in the month, its lesson count, a four-step progress bar and its next action ("הבא: N מוכנות להגשה", "שולם חלקית · N נדחו, לא טופלו", "הוגש · ממתין לתשלום", "שולם במלואו ✓"); what needs the office first, then what waits for the fund, then done (greyed); "ללא שיעורים החודש: ..." below
+    │   └── "פתוחים מחודשים קודמים" (bottom of the rail; loads on its own, with "נבדקו N מתוך M חודשים" and a placeholder per fund until its months are in): per fund the money missing, its open months and the oldest's age (red from 60 days) → click → popover of the fund's open months, oldest first (status · age · missing) → choosing one opens the fund in that month
+    └── The chosen fund's month
+        ├── Four steps: הכנה › הגשה › תשלום › סגור, the current one highlighted, each with what is left
+        ├── "הצעד הבא": one sentence and one button (סימון N כהוגשו / הצגת השורות שנדחו / הצגת השיעורים; when the payment is next, the sentence only, and the header's [רישום תשלום] turns primary); [סגירת החודש עם הפרש] beside it when the month can close, [פתיחת החודש מחדש] when it is closed
+        ├── Filters: דורש טיפול (the default when anything needs it) / הוגש / הכול, with counts; [קיבוץ: ... ▾] orders the one list by תלמיד / תאריך / יום בשבוע
+        ├── [רישום תשלום] (header, always; primary when the payment is the next step) → payment dialog (amount, date, reference; preview of the month after it); [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
+        ├── [סגירת החודש עם הפרש] → submitted, received, gap and a required reason (only when no rejected line is open; until then "סגירת החודש עם הפרש: אחרי טיפול ב-N השורות שנדחו" beside the button, disabled)
+        └── Line (one flat list, each row with its lesson date): date, student · service, identity number, instructor (wide screens only), authorization (#number · slot), amount, stage; a click on the identity number or the authorization number copies it (a check mark confirms), for typing the submission into the fund's website; under the lines, while filtered on דורש טיפול, where the submitted lines are
+            ├── לא סומן → link to the lesson in the calendar
+            ├── חריג → the reasons under the line · [פתיחת הכרטיס] → the student's page
+            ├── הוגש · השתנה → what changed after the submission, with the day and who changed it (from history_log)
+            ├── הוגש → ⋯ → נדחה ע"י הקופה… (optional reason; the client pays the copay or the full price) / ביטול סימון (סומן בטעות)
+            ├── נדחה → when and by whom, the reason and what the client pays (· שינוי); [הוגש מחדש] when it can be submitted now, else why not; [סגירה ללא הגשה…] (optional note)
+            └── נסגר ללא הגשה → the reason, when and by whom it was closed, and what the client pays (· שינוי)
 ```
 
 ---
@@ -338,6 +345,7 @@ System Admin
 │   └── Encryption Keys → /system-admin/encryption-keys  [coming soon]
 ├── Customers
 │   ├── Organizations → /system-admin/organizations
+│   │   └── Org drawer — tabs: Overview (details, members, activity, import cleanup) | Features (turn the org's features on and off)
 │   ├── Users → /system-admin/users
 │   └── Impersonation Queue → /system-admin/impersonation-queue
 ├── Operations
@@ -356,7 +364,6 @@ System Admin
 │   ├── Integration Health → /system-admin/integration-health
 │   └── Data Quality → /system-admin/data-quality
 └── Settings
-    ├── Admin Tools → /system-admin/admin-tools
     ├── Compliance → /system-admin/compliance
     ├── Future Ideas → /system-admin/future-ideas
     └── Billing → /system-admin/billing  [coming soon]
@@ -378,8 +385,8 @@ Lesson Cycle (per session)
   Calendar → lesson slot
   → mark attendance (משתתפים tab)
   → mark complete (סקירה tab)
-  → billing triggered automatically
-  → HMO claim queued if eligible (Financials → תביעות)
+  → the client's charge follows live (no billing row is written)
+  → an HMO lesson appears in its fund's month (Financials → גורמים מממנים) to be marked submitted
 
 Monthly Payroll
   Financials → שכר tab

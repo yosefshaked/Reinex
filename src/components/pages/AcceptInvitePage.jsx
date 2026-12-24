@@ -185,8 +185,8 @@ export default function AcceptInvitePage() {
     }
   };
 
-  const handleGoToDashboard = () => {
-    navigate('/dashboard', { replace: true });
+  const handleGoToCalendar = () => {
+    navigate('/calendar', { replace: true });
   };
 
   const renderLoading = () => (
@@ -284,17 +284,17 @@ export default function AcceptInvitePage() {
         <div>
           <p className="text-lg font-bold text-slate-900">את/ה כבר חבר/ה בארגון</p>
           <p className="text-sm text-slate-600 leading-relaxed">
-            סיימנו לעדכן את החברות שלך. תוכל להמשיך ללוח הבקרה כדי להתחיל לעבוד.
+            סיימנו לעדכן את החברות שלך. אפשר להמשיך ליומן ולהתחיל לעבוד.
           </p>
         </div>
       </div>
       <button
         type="button"
-        onClick={handleGoToDashboard}
+        onClick={handleGoToCalendar}
         className="w-full bg-gradient-to-l from-blue-600 to-indigo-500 text-white py-3 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2"
       >
         <Home className="w-5 h-5" />
-        <span>מעבר ללוח הבקרה</span>
+        <span>מעבר ליומן</span>
       </button>
     </div>
   );

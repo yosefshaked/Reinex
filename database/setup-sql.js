@@ -35,10 +35,10 @@ export const SETUP_SQL_SCRIPT = String.raw`-- ==================================
 -- Patch Notes (2026-04-09):
 -- - [AGOROT MIGRATION] Converted ALL currency/money columns from numeric to integer (agorot).
 --   1 shekel = 100 agorot. Financial values stored as integers (e.g. ₪10.50 = 1050 agorot).
---   Affected: Services (default_customer_charge_amount), RateHistory (rate),
+--   Affected: Services (default_customer_charge_amount; now service_price_history), RateHistory (rate),
 --   finance_corrections (amount),
 --   lesson_templates (price_override), lesson_participants (price_charged),
---   hmo_provider_tracks (default_customer_charge_amount, default_insurer_claim_amount, default_post_coverage_policy),
+--   hmo_provider_tracks (the amounts; now hmo_track_price_history),
 --   hmo_authorizations (covered_customer_charge_amount, covered_insurer_claim_amount, post_coverage_policy),
 --   commitments (total_amount, default_charge_amount),
 --   ledger_transactions (amount).
@@ -83,6 +83,10 @@ export const SETUP_SQL_SCRIPT = String.raw`-- ==================================
 -- - Do NOT “simplify” by moving SSOT data into metadata JSON.
 -- - Destructive changes are forbidden unless the user explicitly types: "ALLOW DESTRUCTIVE CHANGES".
 -- =================================================================
+
+-- Every tracked change this script makes (its data normalisations) is recorded in history_log as
+-- the system's: see public.history_log.
+SELECT set_config('reinex.actor', 'system:setup_sql', false);
 
 CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -898,7 +902,6 @@ CREATE TABLE IF NOT EXISTS public.students (
   client_profile_id uuid,
   notes_internal text NULL,
   medical_provider text NULL,
-  special_rate integer NULL,
   medical_flags jsonb NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -974,7 +977,6 @@ CREATE TABLE IF NOT EXISTS public.client_profiles (
   default_notification_method text NOT NULL DEFAULT 'whatsapp',
   tags uuid[] NULL,
   onboarding_status text NOT NULL DEFAULT 'not_started',
-  is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   metadata jsonb NULL,
@@ -984,8 +986,52 @@ CREATE TABLE IF NOT EXISTS public.client_profiles (
 
 
 
-CREATE INDEX IF NOT EXISTS client_profiles_is_active_idx ON public.client_profiles (org_id, is_active);
 CREATE INDEX IF NOT EXISTS client_profiles_name_idx ON public.client_profiles (org_id, first_name, last_name);
+
+-- -----------------------------------------------------------------
+-- public.client_settings_history (a client's dated settings)
+-- -----------------------------------------------------------------
+-- A setting of one client in force from an effective date, as "SettingsHistory" is for the
+-- organisation. The key 'status' holds "active" or "inactive"; with no version the client is
+-- active, and a temporary suspension is an "inactive" version followed by an "active" one
+-- (api/_shared/client-status.js). The key 'price' holds {"amount": <agorot>} the customer's own
+-- lesson price, or {"amount": null} for "no personal price from this date" (api/_shared/client-price.js; migrations/0010
+-- replaced students.special_rate with it). "Active today" is the view client_status_today. The status is
+-- written only by set_client_profile_status, which also updates the lessons in the same
+-- transaction (migrations/0008 replaced client_profiles.is_active with this table).
+CREATE TABLE IF NOT EXISTS public.client_settings_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  client_profile_id uuid NOT NULL REFERENCES public.client_profiles(id) ON DELETE CASCADE,
+  setting_key text NOT NULL,
+  effective_date date NOT NULL,
+  settings_value jsonb NOT NULL,
+  notes text NULL,
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT client_settings_history_key_check CHECK (setting_key IN ('status', 'price')),
+  CONSTRAINT client_settings_history_status_check CHECK (
+    setting_key <> 'status' OR settings_value IN ('"active"'::jsonb, '"inactive"'::jsonb)
+  ),
+  CONSTRAINT client_settings_history_price_check CHECK (
+    setting_key <> 'price'
+    OR (
+      jsonb_typeof(settings_value) = 'object'
+      AND settings_value ? 'amount'
+      AND (
+        settings_value->'amount' = 'null'::jsonb
+        OR (
+          jsonb_typeof(settings_value->'amount') = 'number'
+          AND (settings_value->>'amount')::numeric >= 0
+          AND (settings_value->>'amount')::numeric = trunc((settings_value->>'amount')::numeric)
+        )
+      )
+    )
+  )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS client_settings_history_version_uidx
+  ON public.client_settings_history (org_id, client_profile_id, setting_key, effective_date);
 
 DO $$
 BEGIN
@@ -1094,15 +1140,35 @@ CREATE TABLE IF NOT EXISTS public."Services" (
   "name" text NOT NULL,
   "duration_minutes" bigint,
   "payment_model" text,
-  "default_customer_charge_amount" integer,
   "color" text,
   "is_active" boolean NOT NULL DEFAULT true,
   "metadata" jsonb,
   "required_forms" jsonb NOT NULL DEFAULT '[]'::jsonb,
   CONSTRAINT "Services_pkey" PRIMARY KEY ("id"),
-  CONSTRAINT Services_payment_model_check CHECK ("payment_model" IS NULL OR "payment_model" IN ('fixed_rate', 'per_student')),
-  CONSTRAINT Services_default_customer_charge_amount_non_negative_check CHECK ("default_customer_charge_amount" IS NULL OR "default_customer_charge_amount" >= 0)
+  CONSTRAINT Services_payment_model_check CHECK ("payment_model" IS NULL OR "payment_model" IN ('fixed_rate', 'per_student'))
 );
+
+-- -----------------------------------------------------------------
+-- public.service_price_history (a service's price from an effective date)
+-- -----------------------------------------------------------------
+-- The price of a lesson is read as of the lesson's date: the customer's own price on that date
+-- (client_settings_history, key 'price') when there is one, otherwise this one
+-- (api/_shared/service-prices.js). Amounts are agorot. A service with no version has no price.
+-- migrations/0010 replaced "Services".default_customer_charge_amount with this table.
+CREATE TABLE IF NOT EXISTS public.service_price_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  service_id uuid NOT NULL REFERENCES public."Services"(id) ON DELETE CASCADE,
+  effective_date date NOT NULL,
+  amount integer NOT NULL,
+  notes text NULL,
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT service_price_history_amount_check CHECK (amount >= 0)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS service_price_history_version_uidx
+  ON public.service_price_history (org_id, service_id, effective_date);
 
 -- Migration: add required_forms config column to Services
 ALTER TABLE public."Services"
@@ -1388,14 +1454,12 @@ CREATE TABLE IF NOT EXISTS public.lesson_templates (
   flags jsonb NULL,
   is_active boolean NOT NULL DEFAULT true,
   version int NOT NULL DEFAULT 1,
-  supersedes_template_id uuid NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   metadata jsonb NULL,
   CONSTRAINT lesson_templates_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
   CONSTRAINT lesson_templates_instructor_employee_id_fkey FOREIGN KEY (instructor_employee_id) REFERENCES public."Employees"(id),
   CONSTRAINT lesson_templates_service_id_fkey FOREIGN KEY (service_id) REFERENCES public."Services"(id),
-  CONSTRAINT lesson_templates_supersedes_template_id_fkey FOREIGN KEY (supersedes_template_id) REFERENCES public.lesson_templates(id),
   CONSTRAINT lesson_templates_day_of_week_check CHECK (day_of_week IN ('sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'))
 );
 
@@ -1504,11 +1568,6 @@ CREATE INDEX IF NOT EXISTS lesson_template_overrides_target_date_idx
 -- -----------------------------------------------------------------
 -- public.lesson_instances
 -- -----------------------------------------------------------------
--- is_closed is the workflow closure flag for a lesson instance.
--- It must reflect downstream settlement completion, not only attendance
--- resolution. A lesson may be attendance-resolved and still remain open until
--- billing, payroll, and required HMO claim workflow are resolved.
-
 CREATE TABLE IF NOT EXISTS public.lesson_instances (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id uuid NOT NULL REFERENCES public.organizations(id),
@@ -1520,10 +1579,6 @@ CREATE TABLE IF NOT EXISTS public.lesson_instances (
   service_id uuid NOT NULL,
   status text NOT NULL,
   documentation_status text NOT NULL DEFAULT 'undocumented',
-  is_closed boolean NOT NULL DEFAULT false,
-  closed_reason text NULL,
-  closed_by uuid NULL,
-  closed_at timestamptz NULL,
   created_source text NOT NULL,
   version int NOT NULL DEFAULT 1,
   created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
@@ -1606,9 +1661,6 @@ CREATE TABLE IF NOT EXISTS public.lesson_participants (
   client_profile_id uuid NOT NULL,
   student_id uuid NULL,
   participant_status text NOT NULL,
-  price_charged integer NULL,
-  pricing_breakdown jsonb NULL,
-  commitment_id uuid NULL,
   documentation_ref jsonb NULL,
   reminder_sent boolean NOT NULL DEFAULT false,
   reminder_seen boolean NOT NULL DEFAULT false,
@@ -1620,6 +1672,12 @@ CREATE TABLE IF NOT EXISTS public.lesson_participants (
   version int NOT NULL DEFAULT 1,
   updated_by uuid NULL,
   metadata jsonb NULL,
+  -- The waiver ("ביטול גבייה", stage 7): the one fact that frees the student from this lesson's
+  -- charge, read by billing and pay. Pay skips a waived non-attendance (an excused absence, PD4);
+  -- a waived lesson that took place still pays the instructor. It does not change the fund side.
+  charge_waived_at timestamptz NULL,
+  charge_waiver_reason text NULL,
+  charge_waived_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
   CONSTRAINT lesson_participants_lesson_instance_id_fkey FOREIGN KEY (lesson_instance_id) REFERENCES public.lesson_instances(id),
   CONSTRAINT lesson_participants_client_profile_id_fkey FOREIGN KEY (client_profile_id) REFERENCES public.client_profiles(id),
   CONSTRAINT lesson_participants_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
@@ -1635,6 +1693,11 @@ BEGIN
 EXCEPTION
   WHEN others THEN NULL;
 END $$;
+
+ALTER TABLE public.lesson_participants
+  ADD COLUMN IF NOT EXISTS charge_waived_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS charge_waiver_reason text NULL,
+  ADD COLUMN IF NOT EXISTS charge_waived_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS lesson_participants_instance_client_profile_uidx
   ON public.lesson_participants (org_id, lesson_instance_id, client_profile_id);
@@ -1772,185 +1835,7 @@ EXCEPTION
   WHEN insufficient_privilege THEN NULL;
 END $$;
 
--- -----------------------------------------------------------------
--- public.grace_cancellation_requests
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.grace_cancellation_requests (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  lesson_participant_id uuid NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  reason text NULL,
-  status text NOT NULL DEFAULT 'manually_excused',
-  CONSTRAINT grace_cancellation_requests_lesson_participant_id_fkey FOREIGN KEY (lesson_participant_id) REFERENCES public.lesson_participants(id),
-  CONSTRAINT grace_cancellation_requests_status_check CHECK (status IN ('manually_excused'))
-);
-
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'grace_cancellation_requests_created_by_fkey'
-  ) THEN
-    ALTER TABLE public.grace_cancellation_requests
-      ADD CONSTRAINT grace_cancellation_requests_created_by_fkey
-      FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL NOT VALID;
-  END IF;
-EXCEPTION
-  WHEN undefined_table THEN NULL;
-  WHEN insufficient_privilege THEN NULL;
-END $$;
-
-CREATE UNIQUE INDEX IF NOT EXISTS grace_cancellation_requests_participant_uidx
-  ON public.grace_cancellation_requests (org_id, lesson_participant_id);
-
-CREATE INDEX IF NOT EXISTS grace_cancellation_requests_created_at_idx
-  ON public.grace_cancellation_requests (org_id, created_at DESC);
-
--- -----------------------------------------------------------------
--- public.claim_batches
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.claim_batches (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  batch_type text NOT NULL DEFAULT 'hmo',
-  period_start date NOT NULL,
-  period_end date NOT NULL,
-  status text NOT NULL DEFAULT 'draft',
-  submitted_at timestamptz NULL,
-  submitted_by uuid NULL,
-  paid_at timestamptz NULL,
-  paid_by uuid NULL,
-  version int NOT NULL DEFAULT 1,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL,
-  CONSTRAINT claim_batches_batch_type_check CHECK (batch_type IN ('hmo', 'manual')),
-  CONSTRAINT claim_batches_status_check CHECK (status IN ('draft', 'submitted', 'rejected', 'paid', 'cancelled'))
-);
-
-
-CREATE INDEX IF NOT EXISTS claim_batches_period_idx
-  ON public.claim_batches (org_id, period_start, period_end, status);
-
--- -----------------------------------------------------------------
--- public.instance_locks
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.instance_locks (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  lesson_instance_id uuid NOT NULL,
-  lock_source_type text NOT NULL,
-  lock_source_id uuid NOT NULL,
-  lock_reason text NOT NULL,
-  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL,
-  CONSTRAINT instance_locks_lesson_instance_id_fkey FOREIGN KEY (lesson_instance_id) REFERENCES public.lesson_instances(id) ON DELETE CASCADE,
-  CONSTRAINT instance_locks_source_type_check CHECK (lock_source_type IN ('claim_batch', 'manual_compliance_lock'))
-);
-
-
-CREATE UNIQUE INDEX IF NOT EXISTS instance_locks_instance_source_uidx
-  ON public.instance_locks (org_id, lesson_instance_id, lock_source_type, lock_source_id);
-
-CREATE INDEX IF NOT EXISTS instance_locks_instance_idx
-  ON public.instance_locks (org_id, lesson_instance_id, created_at DESC);
-
--- -----------------------------------------------------------------
--- public.participant_locks
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.participant_locks (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  lesson_participant_id uuid NOT NULL,
-  lock_source_type text NOT NULL,
-  lock_source_id uuid NOT NULL,
-  lock_reason text NOT NULL,
-  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL,
-  CONSTRAINT participant_locks_lesson_participant_id_fkey FOREIGN KEY (lesson_participant_id) REFERENCES public.lesson_participants(id) ON DELETE CASCADE,
-  CONSTRAINT participant_locks_source_type_check CHECK (lock_source_type IN ('claim_batch', 'manual_compliance_lock'))
-);
-
-
-CREATE UNIQUE INDEX IF NOT EXISTS participant_locks_participant_source_uidx
-  ON public.participant_locks (org_id, lesson_participant_id, lock_source_type, lock_source_id);
-
-CREATE INDEX IF NOT EXISTS participant_locks_participant_idx
-  ON public.participant_locks (org_id, lesson_participant_id, created_at DESC);
-
--- -----------------------------------------------------------------
--- public.calendar_instance_corrections
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.calendar_instance_corrections (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  original_instance_id uuid NOT NULL,
-  correction_mode text NOT NULL DEFAULT 'value_only',
-  reason_code text NOT NULL,
-  reason_text text NOT NULL,
-  status text NOT NULL DEFAULT 'applied',
-  instance_patch jsonb NOT NULL DEFAULT '{}'::jsonb,
-  participant_patches jsonb NOT NULL DEFAULT '[]'::jsonb,
-  effective_state jsonb NOT NULL DEFAULT '{}'::jsonb,
-  impact_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
-  blocked_by_paid_claim boolean NOT NULL DEFAULT false,
-  version int NOT NULL DEFAULT 1,
-  created_by uuid NULL,
-  updated_by uuid NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL,
-  CONSTRAINT calendar_instance_corrections_instance_fkey FOREIGN KEY (original_instance_id) REFERENCES public.lesson_instances(id) ON DELETE CASCADE,
-  CONSTRAINT calendar_instance_corrections_mode_check CHECK (correction_mode IN ('value_only', 'replacement_instance', 'participant_adjustment')),
-  CONSTRAINT calendar_instance_corrections_status_check CHECK (status IN ('previewed', 'applied', 'blocked'))
-);
-
-
-CREATE INDEX IF NOT EXISTS calendar_instance_corrections_instance_idx
-  ON public.calendar_instance_corrections (org_id, original_instance_id, created_at DESC);
-
 -- (tenant_audit_log removed — replaced by unified public.audit_log in Control Tables section above)
-
--- -----------------------------------------------------------------
--- public.dashboard_tasks
--- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.dashboard_tasks (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  task_type text NOT NULL,
-  title text NOT NULL,
-  description text NOT NULL,
-  priority text NOT NULL DEFAULT 'medium',
-  status text NOT NULL DEFAULT 'open',
-  resource_type text NULL,
-  resource_id text NULL,
-  action_path text NULL,
-  version int NOT NULL DEFAULT 1,
-  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  resolved_by uuid NULL,
-  resolved_at timestamptz NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  expires_at timestamptz NULL,
-  metadata jsonb NULL,
-  CONSTRAINT dashboard_tasks_priority_check CHECK (priority IN ('low', 'medium', 'high', 'critical')),
-  CONSTRAINT dashboard_tasks_status_check CHECK (status IN ('open', 'resolved', 'dismissed'))
-);
-
-
-CREATE INDEX IF NOT EXISTS dashboard_tasks_open_idx
-  ON public.dashboard_tasks (org_id, status, priority, created_at DESC)
-  WHERE status = 'open';
 
 -- -----------------------------------------------------------------
 -- public.hmo_providers
@@ -1974,6 +1859,11 @@ CREATE TABLE IF NOT EXISTS public.hmo_providers (
   CONSTRAINT hmo_providers_claim_period_granularity_check CHECK (claim_period_granularity IN ('monthly', 'quarterly', 'custom')),
   CONSTRAINT hmo_providers_claim_payment_matching_mode_check CHECK (claim_payment_matching_mode IN ('batch_amount', 'line_amount', 'unit_count', 'manual_reconciliation'))
 );
+
+-- A fund that needs the authorization number on every submitted line (Meuhedet): a covered line
+-- without one is an exception in the HMO pipeline (stage 7 S7).
+ALTER TABLE public.hmo_providers
+  ADD COLUMN IF NOT EXISTS requires_authorization_reference boolean NOT NULL DEFAULT false;
 
 ALTER TABLE public.hmo_providers
   ADD COLUMN IF NOT EXISTS claim_submission_mode text NOT NULL DEFAULT 'amount',
@@ -2021,10 +1911,8 @@ CREATE TABLE IF NOT EXISTS public.hmo_provider_tracks (
   service_id uuid NULL,
   name text NOT NULL,
   payment_mode text NOT NULL DEFAULT 'partially_paid_by_hmo',
-  default_customer_charge_amount integer NOT NULL DEFAULT 0,
-  default_insurer_claim_amount integer NOT NULL DEFAULT 0,
+  -- The amounts are dated: hmo_track_price_history (migrations/0013 moved them there).
   default_post_coverage_policy text NOT NULL DEFAULT 'service_default',
-  default_post_coverage_customer_charge_amount integer NULL,
   default_workflow_notes text NULL,
   is_active boolean NOT NULL DEFAULT true,
   metadata jsonb NULL,
@@ -2033,15 +1921,11 @@ CREATE TABLE IF NOT EXISTS public.hmo_provider_tracks (
   CONSTRAINT hmo_provider_tracks_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES public.hmo_providers(id) ON DELETE RESTRICT,
   CONSTRAINT hmo_provider_tracks_service_id_fkey FOREIGN KEY (service_id) REFERENCES public."Services"(id),
   CONSTRAINT hmo_provider_tracks_payment_mode_check CHECK (payment_mode IN ('fully_paid_by_hmo', 'partially_paid_by_hmo', 'fully_paid_by_customer')),
-  CONSTRAINT hmo_provider_tracks_customer_charge_non_negative_check CHECK (default_customer_charge_amount >= 0),
-  CONSTRAINT hmo_provider_tracks_insurer_claim_non_negative_check CHECK (default_insurer_claim_amount >= 0),
-  CONSTRAINT hmo_provider_tracks_post_coverage_policy_check CHECK (default_post_coverage_policy IN ('service_default', 'explicit_customer_charge', 'manual_block')),
-  CONSTRAINT hmo_provider_tracks_post_coverage_customer_charge_non_negative_check CHECK (default_post_coverage_customer_charge_amount IS NULL OR default_post_coverage_customer_charge_amount >= 0)
+  CONSTRAINT hmo_provider_tracks_post_coverage_policy_check CHECK (default_post_coverage_policy IN ('service_default', 'explicit_customer_charge', 'manual_block'))
 );
 
 ALTER TABLE public.hmo_provider_tracks
-  ADD COLUMN IF NOT EXISTS default_post_coverage_policy text NOT NULL DEFAULT 'service_default',
-  ADD COLUMN IF NOT EXISTS default_post_coverage_customer_charge_amount integer NULL;
+  ADD COLUMN IF NOT EXISTS default_post_coverage_policy text NOT NULL DEFAULT 'service_default';
 
 DO $$
 BEGIN
@@ -2051,13 +1935,6 @@ BEGIN
     ALTER TABLE public.hmo_provider_tracks
       ADD CONSTRAINT hmo_provider_tracks_post_coverage_policy_check
       CHECK (default_post_coverage_policy IN ('service_default', 'explicit_customer_charge', 'manual_block'));
-  END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'hmo_provider_tracks_post_coverage_customer_charge_non_negative_check'
-  ) THEN
-    ALTER TABLE public.hmo_provider_tracks
-      ADD CONSTRAINT hmo_provider_tracks_post_coverage_customer_charge_non_negative_check
-      CHECK (default_post_coverage_customer_charge_amount IS NULL OR default_post_coverage_customer_charge_amount >= 0);
   END IF;
 END $$;
 
@@ -2075,6 +1952,35 @@ CREATE INDEX IF NOT EXISTS hmo_provider_tracks_service_id_idx
   ON public.hmo_provider_tracks (org_id, service_id);
 
 -- -----------------------------------------------------------------
+-- public.hmo_track_price_history (a track's amounts from an effective date)
+-- -----------------------------------------------------------------
+-- The copay, the claim from the fund and the student's amount after the quota, in agorot, each
+-- version in force from its date until the next (api/_shared/hmo-track-prices.js). An authorization
+-- amount left empty is its track's amount on the lesson date. migrations/0013 replaced the track's
+-- default_customer_charge_amount, default_insurer_claim_amount and
+-- default_post_coverage_customer_charge_amount with this table.
+CREATE TABLE IF NOT EXISTS public.hmo_track_price_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  track_id uuid NOT NULL REFERENCES public.hmo_provider_tracks(id) ON DELETE CASCADE,
+  effective_date date NOT NULL,
+  customer_charge_amount integer NOT NULL,
+  insurer_claim_amount integer NOT NULL,
+  post_coverage_customer_charge_amount integer NULL,
+  notes text NULL,
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT hmo_track_price_history_amounts_check CHECK (
+    customer_charge_amount >= 0
+    AND insurer_claim_amount >= 0
+    AND (post_coverage_customer_charge_amount IS NULL OR post_coverage_customer_charge_amount >= 0)
+  )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS hmo_track_price_history_version_uidx
+  ON public.hmo_track_price_history (org_id, track_id, effective_date);
+
+-- -----------------------------------------------------------------
 -- public.hmo_authorizations
 -- -----------------------------------------------------------------
 
@@ -2087,11 +1993,15 @@ CREATE TABLE IF NOT EXISTS public.hmo_authorizations (
   provider_track_id uuid NOT NULL,
   authorization_reference text NULL,
   authorized_lessons int NOT NULL DEFAULT 0,
-  valid_from date NULL,
+  -- Required (migrations/0019): without a start date every earlier lesson of the student in the
+  -- service would take the authorization's slots.
+  valid_from date NOT NULL,
   expires_at date NULL,
   reminder_date date NULL,
-  covered_customer_charge_amount integer NOT NULL DEFAULT 0,
-  covered_insurer_claim_amount integer NOT NULL DEFAULT 0,
+  -- An empty amount follows the track's amount on the lesson date (hmo_track_price_history); a set
+  -- amount is the authorization's own (migrations/0013).
+  covered_customer_charge_amount integer NULL,
+  covered_insurer_claim_amount integer NULL,
   post_coverage_policy text NOT NULL DEFAULT 'manual_block',
   post_coverage_customer_charge_amount integer NULL,
   customer_charge_amount_override integer NULL,
@@ -2118,10 +2028,15 @@ CREATE TABLE IF NOT EXISTS public.hmo_authorizations (
 );
 
 ALTER TABLE public.hmo_authorizations
-  ADD COLUMN IF NOT EXISTS covered_customer_charge_amount integer NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS covered_insurer_claim_amount integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS covered_customer_charge_amount integer NULL,
+  ADD COLUMN IF NOT EXISTS covered_insurer_claim_amount integer NULL,
   ADD COLUMN IF NOT EXISTS post_coverage_policy text NOT NULL DEFAULT 'manual_block',
   ADD COLUMN IF NOT EXISTS post_coverage_customer_charge_amount integer NULL;
+ALTER TABLE public.hmo_authorizations
+  ALTER COLUMN covered_customer_charge_amount DROP NOT NULL,
+  ALTER COLUMN covered_customer_charge_amount DROP DEFAULT,
+  ALTER COLUMN covered_insurer_claim_amount DROP NOT NULL,
+  ALTER COLUMN covered_insurer_claim_amount DROP DEFAULT;
 
 DO $$
 BEGIN
@@ -2175,67 +2090,69 @@ CREATE INDEX IF NOT EXISTS hmo_authorizations_student_service_status_idx
   ON public.hmo_authorizations (org_id, student_id, service_id, status);
 
 -- -----------------------------------------------------------------
--- public.commitments
+-- public.insurance_submissions (a line submitted to an HMO; stage 7 S7)
 -- -----------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.commitments (
+-- The fact that a lesson participant was submitted to the fund: against which authorization, when
+-- and by whom. Everything else (amount, instructor, stage) is read live from the lesson
+-- (api/_shared/hmo-pipeline.js). A mark made by mistake is voided (voided_at), never deleted. A line
+-- the fund rejected keeps its row with rejected_at (migrations/0016): it is no longer active, leaves
+-- the expected amount and frees its slot; client_charge is what the client pays for it ('copay' by
+-- default, or 'full'); resolution is 'resubmitted' (a new active row is the new submission) or
+-- 'closed'. One participant has at most one active row (not voided, not rejected). migrations/0014
+-- copied the submitted claim batch items here.
+CREATE TABLE IF NOT EXISTS public.insurance_submissions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id uuid NOT NULL REFERENCES public.organizations(id),
-  student_id uuid NOT NULL,
-  service_id uuid NOT NULL,
-  commitment_type text NOT NULL DEFAULT 'package',
-  total_amount integer NOT NULL,
-  default_charge_amount integer NULL,
-  transfer_ref uuid NULL,
-  notes text NULL,
-  is_active boolean NOT NULL DEFAULT true,
+  lesson_participant_id uuid NOT NULL REFERENCES public.lesson_participants(id) ON DELETE RESTRICT,
+  hmo_authorization_id uuid NOT NULL REFERENCES public.hmo_authorizations(id) ON DELETE RESTRICT,
+  submitted_at timestamptz NOT NULL DEFAULT now(),
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  voided_at timestamptz NULL,
+  voided_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  expires_at timestamptz NULL,
-  metadata jsonb NULL,
-  hmo_provider_id uuid NULL,
-  hmo_provider_track_id uuid NULL,
-  hmo_authorization_id uuid NULL,
-  CONSTRAINT commitments_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
-  CONSTRAINT commitments_service_id_fkey FOREIGN KEY (service_id) REFERENCES public."Services"(id),
-  CONSTRAINT commitments_hmo_provider_id_fkey FOREIGN KEY (hmo_provider_id) REFERENCES public.hmo_providers(id) ON DELETE RESTRICT,
-  CONSTRAINT commitments_hmo_provider_track_id_fkey FOREIGN KEY (hmo_provider_track_id) REFERENCES public.hmo_provider_tracks(id) ON DELETE RESTRICT,
-  CONSTRAINT commitments_hmo_authorization_id_fkey FOREIGN KEY (hmo_authorization_id) REFERENCES public.hmo_authorizations(id),
-  CONSTRAINT commitments_commitment_type_check CHECK (commitment_type IN ('package', 'subscription', 'hmo', 'manual_credit')),
-  CONSTRAINT commitments_total_amount_non_negative_check CHECK (total_amount >= 0),
-  CONSTRAINT commitments_default_charge_amount_non_negative_check CHECK (default_charge_amount IS NULL OR default_charge_amount >= 0)
+  rejected_at timestamptz NULL,
+  rejected_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  rejection_reason text NULL,
+  client_charge text NOT NULL DEFAULT 'copay',
+  resolution text NULL,
+  resolved_at timestamptz NULL,
+  resolved_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  resolution_note text NULL,
+  CONSTRAINT insurance_submissions_client_charge_check CHECK (client_charge IN ('copay', 'full')),
+  CONSTRAINT insurance_submissions_resolution_check CHECK (
+    resolution IS NULL OR (resolution IN ('resubmitted', 'closed') AND rejected_at IS NOT NULL)
+  )
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS insurance_submissions_active_uidx
+  ON public.insurance_submissions (org_id, lesson_participant_id)
+  WHERE voided_at IS NULL AND rejected_at IS NULL;
+CREATE INDEX IF NOT EXISTS insurance_submissions_authorization_idx
+  ON public.insurance_submissions (org_id, hmo_authorization_id);
 
+-- -----------------------------------------------------------------
+-- public.hmo_month_closures (a fund's month closed with a gap; stage 7 S7)
+-- -----------------------------------------------------------------
+-- The office closes a fund's service month that was paid less than submitted: the gap and the
+-- reason. Allowed only when no rejected line of the month is open (api/_shared/hmo-pipeline.js). A
+-- closure is reopened by voiding it; one active closure per fund and month.
+CREATE TABLE IF NOT EXISTS public.hmo_month_closures (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  hmo_provider_id uuid NOT NULL REFERENCES public.hmo_providers(id) ON DELETE RESTRICT,
+  service_month date NOT NULL,
+  gap_amount integer NOT NULL CHECK (gap_amount >= 0),
+  reason text NOT NULL,
+  closed_at timestamptz NOT NULL DEFAULT now(),
+  closed_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  voided_at timestamptz NULL,
+  voided_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  CONSTRAINT hmo_month_closures_month_check CHECK (extract(day FROM service_month) = 1)
+);
 
-CREATE INDEX IF NOT EXISTS commitments_student_id_idx ON public.commitments (org_id, student_id);
-CREATE INDEX IF NOT EXISTS commitments_transfer_ref_idx ON public.commitments (org_id, transfer_ref) WHERE transfer_ref IS NOT NULL;
-CREATE INDEX IF NOT EXISTS commitments_hmo_provider_id_idx ON public.commitments (org_id, hmo_provider_id) WHERE hmo_provider_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS commitments_hmo_provider_track_id_idx ON public.commitments (org_id, hmo_provider_track_id) WHERE hmo_provider_track_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS commitments_hmo_authorization_id_uidx ON public.commitments (org_id, hmo_authorization_id) WHERE hmo_authorization_id IS NOT NULL;
-
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1
-    FROM information_schema.tables
-    WHERE table_schema = 'public'
-      AND table_name = 'lesson_participants'
-  ) AND EXISTS (
-    SELECT 1
-    FROM information_schema.tables
-    WHERE table_schema = 'public'
-      AND table_name = 'commitments'
-  ) THEN
-    ALTER TABLE public.lesson_participants
-      ADD CONSTRAINT lesson_participants_commitment_id_fkey
-      FOREIGN KEY (commitment_id)
-      REFERENCES public.commitments(id);
-  END IF;
-EXCEPTION
-  WHEN duplicate_object THEN NULL;
-  WHEN others THEN NULL;
-END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS hmo_month_closures_active_uidx
+  ON public.hmo_month_closures (org_id, hmo_provider_id, service_month)
+  WHERE voided_at IS NULL;
 
 -- -----------------------------------------------------------------
 -- public.ledger_transactions (replaces consumption_entries)
@@ -2247,21 +2164,15 @@ CREATE TABLE IF NOT EXISTS public.ledger_transactions (
   org_id uuid NOT NULL REFERENCES public.organizations(id),
   client_profile_id uuid NULL,
   student_id uuid NULL,
-  commitment_id uuid NULL,
-  transaction_type text NOT NULL,
-  usage_type text NOT NULL,
   amount integer NOT NULL,
-  source_ref uuid NULL,
   invoice_id text NULL,
   invoice_link text NULL,
   notes text NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  -- v2 ledger compatibility columns kept in base schema for greenfield stability
   ledger_account_id uuid NULL,
-  direction text NULL,
-  effective_at timestamptz NULL,
-  posted_at timestamptz NULL,
+  direction text NOT NULL,
+  effective_at timestamptz NOT NULL,
   source_type text NULL,
   source_id uuid NULL,
   lesson_instance_id uuid NULL,
@@ -2272,127 +2183,58 @@ CREATE TABLE IF NOT EXISTS public.ledger_transactions (
   rate_source text NULL,
   reverses_transaction_id uuid NULL,
   external_reference text NULL,
-  posted_at_migrated boolean NULL,
   metadata jsonb NULL,
   CONSTRAINT ledger_transactions_client_profile_id_fkey FOREIGN KEY (client_profile_id) REFERENCES public.client_profiles(id) ON DELETE CASCADE,
   CONSTRAINT ledger_transactions_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id) ON DELETE CASCADE,
-  CONSTRAINT ledger_transactions_commitment_id_fkey FOREIGN KEY (commitment_id) REFERENCES public.commitments(id) ON DELETE CASCADE,
-  CONSTRAINT ledger_transactions_transaction_type_check CHECK (transaction_type IN ('CREDIT', 'DEBIT')),
-  CONSTRAINT ledger_transactions_usage_type_check CHECK (
-    (transaction_type = 'CREDIT' AND usage_type IN ('manual_topup', 'commitment_creation', 'transfer_received', 'hmo_authorization_added'))
-    OR (transaction_type = 'DEBIT' AND usage_type IN ('standard', 'double', 'cross_service', 'manual_adjustment', 'transfer_debit', 'refund'))
-  ),
+  CONSTRAINT ledger_transactions_direction_check CHECK (direction IN ('CREDIT', 'DEBIT')),
   CONSTRAINT ledger_transactions_amount_non_negative_check CHECK (amount >= 0)
 );
 
 ALTER TABLE public.ledger_transactions
   ALTER COLUMN client_profile_id DROP NOT NULL;
 
-
-
-
-
-
-
-
-
-
--- Drop and recreate usage_type constraint to include transfer_debit and refund DEBIT types.
-
-CREATE INDEX IF NOT EXISTS ledger_transactions_commitment_id_idx
-  ON public.ledger_transactions (org_id, commitment_id);
 CREATE INDEX IF NOT EXISTS ledger_transactions_client_profile_id_idx
   ON public.ledger_transactions (org_id, client_profile_id);
 CREATE INDEX IF NOT EXISTS ledger_transactions_student_id_idx
   ON public.ledger_transactions (org_id, student_id);
-CREATE INDEX IF NOT EXISTS ledger_transactions_transaction_type_idx
-  ON public.ledger_transactions (org_id, transaction_type);
-CREATE INDEX IF NOT EXISTS ledger_transactions_usage_type_idx
-  ON public.ledger_transactions (org_id, usage_type);
 CREATE INDEX IF NOT EXISTS ledger_transactions_created_at_idx
   ON public.ledger_transactions (org_id, created_at);
+-- A payment, refund or manual adjustment is saved once per idempotency key the form sends
+-- (BillingLedgerService appendManualTransactionOnce): a second request with the same key is refused
+-- here and the API returns the row already saved. Rows without a key are not in the index.
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_transactions_idempotency_uidx
+  ON public.ledger_transactions (org_id, (metadata->>'idempotency_key'))
+  WHERE metadata->>'idempotency_key' IS NOT NULL;
+-- The month of lessons an HMO payment pays for (stage 7 S7), as the first day of that month; the user
+-- picks a month and a year. Required by the API for a payment from a fund, empty on every other row.
+-- effective_at keeps the date the money arrived.
+ALTER TABLE public.ledger_transactions
+  ADD COLUMN IF NOT EXISTS service_month date NULL;
+ALTER TABLE public.ledger_transactions
+  DROP CONSTRAINT IF EXISTS ledger_transactions_service_month_first_day_check;
+ALTER TABLE public.ledger_transactions
+  ADD CONSTRAINT ledger_transactions_service_month_first_day_check
+  CHECK (service_month IS NULL OR service_month = date_trunc('month', service_month)::date);
 
--- Trigger: validate that ledger transaction commitment belongs to the same student
-CREATE OR REPLACE FUNCTION public.validate_ledger_commitment_ownership()
+-- Every ledger row belongs to a client or to a fund.
+CREATE OR REPLACE FUNCTION public.ledger_transactions_require_owner()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
-DECLARE
-  v_commitment_student_id uuid;
-  v_commitment_client_profile_id uuid;
 BEGIN
   IF NEW.client_profile_id IS NULL AND NEW.hmo_provider_id IS NULL THEN
     RAISE EXCEPTION 'ledger_transactions requires client_profile_id or hmo_provider_id';
   END IF;
-
-  IF NEW.commitment_id IS NULL THEN
-    RETURN NEW;
-  END IF;
-
-  SELECT c.student_id, s.client_profile_id
-    INTO v_commitment_student_id, v_commitment_client_profile_id
-  FROM public.commitments c
-  LEFT JOIN public.students s ON s.id = c.student_id AND s.org_id = NEW.org_id
-  WHERE c.id = NEW.commitment_id
-    AND c.org_id = NEW.org_id;
-
-  IF v_commitment_student_id IS NULL THEN
-    RAISE EXCEPTION 'Invalid commitment_id for ledger transaction';
-  END IF;
-
-  IF NEW.student_id IS NULL OR v_commitment_student_id <> NEW.student_id THEN
-    RAISE EXCEPTION 'ledger_transactions.commitment_id must belong to the same student';
-  END IF;
-
-  IF v_commitment_client_profile_id IS NULL OR v_commitment_client_profile_id <> NEW.client_profile_id THEN
-    RAISE EXCEPTION 'ledger_transactions.commitment_id must belong to the same client profile';
-  END IF;
-
   RETURN NEW;
 END;
 $$;
 
-DROP TRIGGER IF EXISTS ledger_transactions_validate_commitment_ownership_trg ON public.ledger_transactions;
-CREATE TRIGGER ledger_transactions_validate_commitment_ownership_trg
-BEFORE INSERT OR UPDATE OF commitment_id, student_id
+DROP TRIGGER IF EXISTS ledger_transactions_require_owner_trg ON public.ledger_transactions;
+CREATE TRIGGER ledger_transactions_require_owner_trg
+BEFORE INSERT OR UPDATE OF client_profile_id, hmo_provider_id
 ON public.ledger_transactions
 FOR EACH ROW
-EXECUTE FUNCTION public.validate_ledger_commitment_ownership();
-
--- -----------------------------------------------------------------
--- Query-time balance computation helpers (ledger-based)
--- -----------------------------------------------------------------
-
--- Returns balance in agorot (integer). amount column is integer since agorot migration.
-CREATE OR REPLACE FUNCTION public.get_student_remaining_balance(p_org_id uuid, p_student_id uuid)
-RETURNS bigint
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  v_credits bigint := 0;
-  v_debits bigint := 0;
-BEGIN
-  IF p_student_id IS NULL THEN
-    RETURN 0;
-  END IF;
-
-  SELECT COALESCE(SUM(lt.amount), 0)
-    INTO v_credits
-  FROM public.ledger_transactions lt
-  WHERE lt.org_id = p_org_id
-    AND lt.student_id = p_student_id
-    AND lt.transaction_type = 'CREDIT';
-
-  SELECT COALESCE(SUM(lt.amount), 0)
-    INTO v_debits
-  FROM public.ledger_transactions lt
-  WHERE lt.org_id = p_org_id
-    AND lt.student_id = p_student_id
-    AND lt.transaction_type = 'DEBIT';
-
-  RETURN v_credits - v_debits;
-END;
-$$;
+EXECUTE FUNCTION public.ledger_transactions_require_owner();
 
 -- -----------------------------------------------------------------
 -- public.forms
@@ -2807,8 +2649,7 @@ SELECT
 FROM public.organizations org
 CROSS JOIN (
   VALUES
-    ('leave_policy', '{"holiday_rules":[]}'::jsonb),
-    ('billing_consumption_policy', '{"attended":true,"no_show":false,"cancelled_student":false,"cancelled_clinic":false}'::jsonb)
+    ('leave_policy', '{"holiday_rules":[]}'::jsonb)
 ) AS seed(key, settings_value)
 ON CONFLICT ("org_id", "key") DO NOTHING;
 
@@ -2821,26 +2662,25 @@ ON CONFLICT ("org_id", "key") DO NOTHING;
 -- "Settings". Written only by api/settings; one version per org, key and date.
 -- An employee's own dated setting (the key leave_pay_method: how that employee's leave day is
 -- valued, written by api/employee-leave) is a version with "employee_id" set; a version of the whole
--- organisation has the all-zero employee_id, so one unique index covers both and an upsert can
--- name its conflict columns.
+-- organisation has employee_id NULL. The unique index is NULLS NOT DISTINCT, so one index covers
+-- both and an upsert can name its conflict columns (migrations/0007).
 
 CREATE TABLE IF NOT EXISTS public."SettingsHistory" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "org_id" uuid NOT NULL REFERENCES public.organizations(id),
   "key" text NOT NULL,
   "effective_date" date NOT NULL,
-  "employee_id" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+  "employee_id" uuid NULL,
   "settings_value" jsonb NOT NULL,
   "notes" text,
   "created_by" uuid NULL,
-  "created_at" timestamptz NOT NULL DEFAULT now()
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "SettingsHistory_employee_id_fkey" FOREIGN KEY ("employee_id") REFERENCES public."Employees"("id"),
+  CONSTRAINT "SettingsHistory_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES auth.users("id") ON DELETE SET NULL
 );
 
-ALTER TABLE public."SettingsHistory"
-  ADD COLUMN IF NOT EXISTS "employee_id" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
-
-CREATE UNIQUE INDEX IF NOT EXISTS settings_history_org_key_employee_effective_date_uidx
-  ON public."SettingsHistory" ("org_id", "key", "employee_id", "effective_date");
+CREATE UNIQUE INDEX IF NOT EXISTS settings_history_version_uidx
+  ON public."SettingsHistory" ("org_id", "key", "employee_id", "effective_date") NULLS NOT DISTINCT;
 
 -- A first version "since the beginning" (2000-01-01, as rates carried over from before rate
 -- history) for each organisation that has no version of the key yet.
@@ -2860,7 +2700,9 @@ FROM public.organizations org
 CROSS JOIN (
   VALUES
     ('leave_pay_policy', '{"default_method":"legal","lookback_months":3,"fixed_rate_default":0}'::jsonb),
-    ('instructor_earnings_policy', '{"attended":true,"no_show":true,"cancelled_student":false,"cancelled_clinic":false}'::jsonb)
+    ('instructor_earnings_policy', '{"attended":true,"no_show":true,"cancelled_student":false,"cancelled_clinic":false}'::jsonb),
+    ('billing_consumption_policy', '{"attended":true,"no_show":false,"cancelled_student":false,"cancelled_clinic":false}'::jsonb),
+    ('hmo_non_attendance_billing_policy', '"student_private_rate"'::jsonb)
 ) AS seed(key, settings_value)
 WHERE NOT EXISTS (
   SELECT 1 FROM public."SettingsHistory" existing
@@ -2961,82 +2803,15 @@ BEGIN
   NEW.created_at := base_timestamp;
 
   IF NEW.expires_at IS NULL THEN
+    -- The Privacy Protection (Data Security) Regulations, reg. 10: the access record is kept for at
+    -- least 24 months. Critical events are kept 7 years. purge_expired_audit_log deletes the rest.
     NEW.expires_at := CASE COALESCE(NEW.retention_category, 'standard')
       WHEN 'critical' THEN base_timestamp + interval '7 years'
-      WHEN 'diagnostic' THEN base_timestamp + interval '90 days'
-      ELSE base_timestamp + interval '1 year'
+      ELSE base_timestamp + interval '24 months'
     END;
   END IF;
 
   RETURN NEW;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.guard_lesson_instance_locked()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  target_instance_id uuid;
-BEGIN
-  target_instance_id := COALESCE(NEW.id, OLD.id);
-
-  IF target_instance_id IS NULL THEN
-    RETURN COALESCE(NEW, OLD);
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.instance_locks locked
-    WHERE locked.lesson_instance_id = target_instance_id
-      AND locked.org_id = COALESCE(NEW.org_id, OLD.org_id)
-  ) THEN
-    RAISE EXCEPTION 'lesson_instance_locked'
-      USING ERRCODE = 'P0001',
-            DETAIL = target_instance_id::text,
-            HINT = 'Use the correction workflow for locked lesson instances.';
-  END IF;
-
-  RETURN COALESCE(NEW, OLD);
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.guard_lesson_participant_locked()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  target_participant_id uuid;
-  target_instance_id uuid;
-BEGIN
-  target_participant_id := COALESCE(NEW.id, OLD.id);
-  target_instance_id := COALESCE(NEW.lesson_instance_id, OLD.lesson_instance_id);
-
-  IF target_participant_id IS NOT NULL AND EXISTS (
-    SELECT 1
-    FROM public.participant_locks locked
-    WHERE locked.lesson_participant_id = target_participant_id
-      AND locked.org_id = COALESCE(NEW.org_id, OLD.org_id)
-  ) THEN
-    RAISE EXCEPTION 'lesson_participant_locked'
-      USING ERRCODE = 'P0001',
-            DETAIL = target_participant_id::text,
-            HINT = 'Use the correction workflow for locked lesson participants.';
-  END IF;
-
-  IF target_instance_id IS NOT NULL AND EXISTS (
-    SELECT 1
-    FROM public.instance_locks locked
-    WHERE locked.lesson_instance_id = target_instance_id
-      AND locked.org_id = COALESCE(NEW.org_id, OLD.org_id)
-  ) THEN
-    RAISE EXCEPTION 'lesson_instance_locked'
-      USING ERRCODE = 'P0001',
-            DETAIL = target_instance_id::text,
-            HINT = 'Use the correction workflow for locked lesson participants.';
-  END IF;
-
-  RETURN COALESCE(NEW, OLD);
 END;
 $$;
 
@@ -3109,34 +2884,6 @@ BEGIN
     RETURN;
   END IF;
 
-  IF EXISTS (
-    SELECT 1
-    FROM public.instance_locks
-    WHERE lesson_instance_id = p_instance_id
-      AND org_id = p_org_id
-      AND lock_source_type = 'claim_batch'
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.participant_locks lock_row
-    JOIN public.lesson_participants participant
-      ON participant.id = lock_row.lesson_participant_id
-    WHERE participant.lesson_instance_id = p_instance_id
-      AND participant.org_id = p_org_id
-      AND lock_row.lock_source_type = 'claim_batch'
-  ) THEN
-    RETURN QUERY
-    SELECT
-      'locked'::text,
-      COALESCE(v_instance.version, 1)::integer,
-      COALESCE(v_instance.metadata, '{}'::jsonb),
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      '[]'::jsonb,
-      v_instance_before_state,
-      v_instance_before_state;
-    RETURN;
-  END IF;
-
   PERFORM 1
   FROM public.lesson_participants
   WHERE lesson_instance_id = p_instance_id
@@ -3192,11 +2939,15 @@ BEGIN
 
   v_base_metadata := COALESCE(v_instance.metadata, '{}'::jsonb);
 
+  -- The policy version in force on the lesson's local date (dated setting, api/_shared/dated-settings.js).
   SELECT settings_value
   INTO v_billing_policy
-  FROM public."Settings"
+  FROM public."SettingsHistory"
   WHERE "org_id" = p_org_id
     AND key = 'billing_consumption_policy'
+    AND employee_id IS NULL
+    AND effective_date <= (v_instance.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY effective_date DESC, created_at DESC
   LIMIT 1;
 
   IF v_billing_policy IS NULL THEN
@@ -3374,33 +3125,6 @@ BEGIN
     RETURN;
   END IF;
 
-  IF EXISTS (
-    SELECT 1
-    FROM public.instance_locks
-    WHERE lesson_instance_id = p_instance_id
-      AND org_id = p_org_id
-      AND lock_source_type = 'claim_batch'
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.participant_locks lock_row
-    JOIN public.lesson_participants participant
-      ON participant.id = lock_row.lesson_participant_id
-    WHERE participant.lesson_instance_id = p_instance_id
-      AND participant.org_id = p_org_id
-      AND lock_row.lock_source_type = 'claim_batch'
-  ) THEN
-    RETURN QUERY
-    SELECT
-      'locked'::text,
-      COALESCE(v_instance.version, 1)::integer,
-      COALESCE(v_instance.metadata, '{}'::jsonb),
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      v_instance_before_state,
-      v_instance_before_state;
-    RETURN;
-  END IF;
-
   PERFORM 1
   FROM public.lesson_participants
   WHERE lesson_instance_id = p_instance_id
@@ -3409,10 +3133,15 @@ BEGIN
 
   v_base_metadata := COALESCE(v_instance.metadata, '{}'::jsonb);
 
+  -- The policy version in force on the lesson's local date (dated setting, api/_shared/dated-settings.js).
   SELECT settings_value
   INTO v_billing_policy
-  FROM public."Settings"
-  WHERE "org_id" = p_org_id AND key = 'billing_consumption_policy'
+  FROM public."SettingsHistory"
+  WHERE "org_id" = p_org_id
+    AND key = 'billing_consumption_policy'
+    AND employee_id IS NULL
+    AND effective_date <= (v_instance.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY effective_date DESC, created_at DESC
   LIMIT 1;
 
   IF v_billing_policy IS NULL THEN
@@ -3582,35 +3311,6 @@ BEGIN
 
   v_instance_before_state := to_jsonb(v_instance);
 
-  IF EXISTS (
-    SELECT 1
-    FROM public.instance_locks
-    WHERE lesson_instance_id = p_instance_id
-      AND org_id = p_org_id
-      AND lock_source_type = 'claim_batch'
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.participant_locks lock_row
-    JOIN public.lesson_participants participant
-      ON participant.id = lock_row.lesson_participant_id
-    WHERE participant.lesson_instance_id = p_instance_id
-      AND participant.org_id = p_org_id
-      AND lock_row.lock_source_type = 'claim_batch'
-  ) THEN
-    RETURN QUERY
-    SELECT
-      'locked'::text,
-      COALESCE(v_instance.version, 1)::integer,
-      normalize_lesson_instance_status(v_instance.status)::text,
-      COALESCE(v_instance.metadata, '{}'::jsonb),
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      '[]'::jsonb,
-      v_instance_before_state,
-      v_instance_before_state;
-    RETURN;
-  END IF;
-
   PERFORM 1
   FROM public.lesson_participants
   WHERE lesson_instance_id = p_instance_id
@@ -3669,10 +3369,15 @@ BEGIN
 
   v_base_metadata := COALESCE(v_instance.metadata, '{}'::jsonb);
 
+  -- The policy version in force on the lesson's local date (dated setting, api/_shared/dated-settings.js).
   SELECT settings_value
   INTO v_billing_policy
-  FROM public."Settings"
-  WHERE "org_id" = p_org_id AND key = 'billing_consumption_policy'
+  FROM public."SettingsHistory"
+  WHERE "org_id" = p_org_id
+    AND key = 'billing_consumption_policy'
+    AND employee_id IS NULL
+    AND effective_date <= (v_instance.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY effective_date DESC, created_at DESC
   LIMIT 1;
 
   IF v_billing_policy IS NULL THEN
@@ -3852,17 +3557,6 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_lesson_instances_guard_locked'
-      AND tgrelid = 'public.lesson_instances'::regclass
-  ) THEN
-    CREATE TRIGGER trg_lesson_instances_guard_locked
-      BEFORE UPDATE OR DELETE ON public.lesson_instances
-      FOR EACH ROW
-      EXECUTE FUNCTION public.guard_lesson_instance_locked();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
     WHERE tgname = 'trg_lesson_instances_set_updated_at_version'
       AND tgrelid = 'public.lesson_instances'::regclass
   ) THEN
@@ -3874,55 +3568,11 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_lesson_participants_guard_locked'
-      AND tgrelid = 'public.lesson_participants'::regclass
-  ) THEN
-    CREATE TRIGGER trg_lesson_participants_guard_locked
-      BEFORE UPDATE OR DELETE ON public.lesson_participants
-      FOR EACH ROW
-      EXECUTE FUNCTION public.guard_lesson_participant_locked();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
     WHERE tgname = 'trg_lesson_participants_set_updated_at_version'
       AND tgrelid = 'public.lesson_participants'::regclass
   ) THEN
     CREATE TRIGGER trg_lesson_participants_set_updated_at_version
       BEFORE UPDATE ON public.lesson_participants
-      FOR EACH ROW
-      EXECUTE FUNCTION public.set_entity_updated_at_and_version();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_claim_batches_set_updated_at_version'
-      AND tgrelid = 'public.claim_batches'::regclass
-  ) THEN
-    CREATE TRIGGER trg_claim_batches_set_updated_at_version
-      BEFORE UPDATE ON public.claim_batches
-      FOR EACH ROW
-      EXECUTE FUNCTION public.set_entity_updated_at_and_version();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_calendar_instance_corrections_set_updated_at_version'
-      AND tgrelid = 'public.calendar_instance_corrections'::regclass
-  ) THEN
-    CREATE TRIGGER trg_calendar_instance_corrections_set_updated_at_version
-      BEFORE UPDATE ON public.calendar_instance_corrections
-      FOR EACH ROW
-      EXECUTE FUNCTION public.set_entity_updated_at_and_version();
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_trigger
-    WHERE tgname = 'trg_dashboard_tasks_set_updated_at_version'
-      AND tgrelid = 'public.dashboard_tasks'::regclass
-  ) THEN
-    CREATE TRIGGER trg_dashboard_tasks_set_updated_at_version
-      BEFORE UPDATE ON public.dashboard_tasks
       FOR EACH ROW
       EXECUTE FUNCTION public.set_entity_updated_at_and_version();
   END IF;
@@ -3940,6 +3590,338 @@ BEGIN
 END $$;
 
 -- =================================================================
+-- public.history_log (owner decisions 13 and 2026-12-22)
+-- =================================================================
+-- The detailed history of entities, for the system itself: every tracked change of a lesson, a
+-- participant, an HMO authorization, a client's dated settings, a recurring template, a session
+-- report, the pay facts (non-lesson hours, bonuses and deductions, leave requests, manual leave
+-- balance adjustments) and the fields of an HMO submission line that change in place (the client's
+-- charge after a rejection, the closing). Tables that already keep a row per change (prices,
+-- rates, settings, the ledger, HMO month closures) are not tracked. Only record_history writes it,
+-- from triggers in the same transaction as the change, so no write path can skip it, and nothing
+-- expires it. audit_log is a different record: who did what, for usage and terms-of-use review,
+-- with no student data.
+--   * entity_table / entity_id: the changed row; entity_id stays when that row is deleted.
+--   * related_ids: the lessons, participants, students, client profiles and employees of the change,
+--     before and after it, so a lesson's history also finds a participant that moved in or out of it.
+--   * old_values / new_values hold only the tracked fields (the trigger's arguments). A dotted
+--     argument names a key inside a jsonb column: 'metadata.notes'.
+--   * Append-only: protect_log_rows refuses an update and a delete, except deleting an org's rows
+--     in an org purge or a restore (the x-reinex-log-delete header).
+--   * "who changed" is mandatory: changed_by (a user id) or changed_by_system (a code for a change
+--     the system made by itself, such as 'restore' or 'migration:0017_history_log'). record_history
+--     reads it from, in order: the signed-in user (auth.uid()); the x-reinex-actor request header,
+--     accepted only from the service role, which api/_shared/history-actor.js sends; the
+--     reinex.actor setting (set_config) for SQL run directly. A tracked change with none of them
+--     fails. 'unrecorded' marks rows from before the rule.
+--   * request_id: the x-reinex-request-id header (the API invocation) or the reinex.request_id
+--     setting, so the rows one action wrote group together.
+-- changed_by has no foreign key: checking it would need auth.users.
+
+CREATE TABLE IF NOT EXISTS public.history_log (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  entity_table text NOT NULL,
+  entity_id uuid NOT NULL,
+  operation text NOT NULL,
+  related_ids uuid[] NOT NULL DEFAULT '{}',
+  changed_fields text[] NOT NULL DEFAULT '{}',
+  old_values jsonb NULL,
+  new_values jsonb NULL,
+  changed_by uuid NULL,
+  changed_by_system text NULL,
+  request_id text NULL,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT history_log_actor_check CHECK (num_nonnulls(changed_by, changed_by_system) = 1)
+);
+
+DO $$
+BEGIN
+  ALTER TABLE public.history_log DROP CONSTRAINT IF EXISTS history_log_entity_table_check;
+  ALTER TABLE public.history_log ADD CONSTRAINT history_log_entity_table_check
+    CHECK (entity_table IN (
+      'lesson_instances', 'lesson_participants', 'hmo_authorizations', 'client_settings_history',
+      'lesson_templates', 'form_submissions', 'insurance_submissions', 'employee_attendance_records',
+      'finance_corrections', 'employee_leave_entries', 'employee_leave_balance_events'
+    ));
+  ALTER TABLE public.history_log DROP CONSTRAINT IF EXISTS history_log_operation_check;
+  ALTER TABLE public.history_log ADD CONSTRAINT history_log_operation_check
+    CHECK (operation IN ('insert', 'update', 'delete'));
+END $$;
+
+CREATE INDEX IF NOT EXISTS history_log_entity_idx
+  ON public.history_log (org_id, entity_table, entity_id, changed_at);
+CREATE INDEX IF NOT EXISTS history_log_related_idx
+  ON public.history_log USING gin (related_ids);
+CREATE INDEX IF NOT EXISTS history_log_request_idx
+  ON public.history_log (org_id, request_id) WHERE request_id IS NOT NULL;
+
+-- Reads an actor value: 'user:<uuid>' or 'system:<code>'. NULL when it is neither.
+CREATE OR REPLACE FUNCTION public.parse_history_actor(p_value text, OUT user_id uuid, OUT system_code text)
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+BEGIN
+  IF p_value ~* '^user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+    user_id := substr(p_value, 6)::uuid;
+  ELSIF p_value ~ '^system:[a-z0-9_.:-]{1,80}$' THEN
+    system_code := substr(p_value, 8);
+  END IF;
+END;
+$$;
+
+-- The tracked fields are the trigger's arguments. Runs as the writer, as the other triggers here.
+-- It reads nothing outside the changed row and the request, so recording a change fails only when
+-- no actor is known.
+CREATE OR REPLACE FUNCTION public.record_history()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_old jsonb := CASE WHEN TG_OP IN ('UPDATE', 'DELETE') THEN to_jsonb(OLD) ELSE NULL END;
+  v_new jsonb := CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN to_jsonb(NEW) ELSE NULL END;
+  v_row jsonb := COALESCE(v_new, v_old);
+  v_fields text[] := TG_ARGV;
+  v_changed text[] := '{}';
+  v_old_values jsonb := NULL;
+  v_new_values jsonb := NULL;
+  v_related uuid[];
+  v_related_keys text[] := ARRAY['lesson_instance_id', 'lesson_participant_id', 'student_id', 'client_profile_id', 'employee_id', 'instructor_employee_id'];
+  v_field text;
+  v_headers json;
+  v_user uuid := auth.uid();
+  v_system text;
+  v_request text;
+BEGIN
+  FOREACH v_field IN ARRAY v_fields LOOP
+    IF TG_OP <> 'UPDATE'
+      OR (v_old #> string_to_array(v_field, '.')) IS DISTINCT FROM (v_new #> string_to_array(v_field, '.')) THEN
+      v_changed := v_changed || v_field;
+    END IF;
+  END LOOP;
+  IF TG_OP = 'UPDATE' AND cardinality(v_changed) = 0 THEN
+    RETURN NULL;
+  END IF;
+
+  BEGIN
+    v_headers := NULLIF(current_setting('request.headers', true), '')::json;
+  EXCEPTION WHEN others THEN
+    v_headers := NULL;
+  END;
+
+  IF v_user IS NULL AND auth.role() = 'service_role' THEN
+    SELECT a.user_id, a.system_code INTO v_user, v_system
+    FROM public.parse_history_actor(v_headers ->> 'x-reinex-actor') AS a;
+  END IF;
+  IF v_user IS NULL AND v_system IS NULL THEN
+    SELECT a.user_id, a.system_code INTO v_user, v_system
+    FROM public.parse_history_actor(NULLIF(current_setting('reinex.actor', true), '')) AS a;
+  END IF;
+  IF v_user IS NULL AND v_system IS NULL THEN
+    RAISE EXCEPTION 'history_actor_missing: % on % has no actor', TG_OP, TG_TABLE_NAME
+      USING HINT = 'Write through api/_shared/history-actor.js, or set_config(''reinex.actor'', ''system:<code>'', true).';
+  END IF;
+
+  v_request := left(COALESCE(
+    NULLIF(v_headers ->> 'x-reinex-request-id', ''),
+    NULLIF(current_setting('reinex.request_id', true), '')
+  ), 120);
+
+  IF v_old IS NOT NULL THEN
+    SELECT jsonb_object_agg(f, v_old #> string_to_array(f, '.')) INTO v_old_values FROM unnest(v_fields) AS f;
+  END IF;
+  IF v_new IS NOT NULL THEN
+    SELECT jsonb_object_agg(f, v_new #> string_to_array(f, '.')) INTO v_new_values FROM unnest(v_fields) AS f;
+  END IF;
+
+  SELECT COALESCE(array_agg(DISTINCT v::uuid), '{}') INTO v_related
+  FROM (
+    SELECT v_old ->> k AS v FROM unnest(v_related_keys) AS k
+    UNION ALL
+    SELECT v_new ->> k FROM unnest(v_related_keys) AS k
+  ) AS ids
+  WHERE v IS NOT NULL AND v <> '';
+
+  INSERT INTO public.history_log (
+    org_id, entity_table, entity_id, operation, related_ids,
+    changed_fields, old_values, new_values, changed_by, changed_by_system, request_id
+  ) VALUES (
+    (v_row ->> 'org_id')::uuid,
+    TG_TABLE_NAME,
+    (v_row ->> 'id')::uuid,
+    lower(TG_OP),
+    v_related,
+    v_changed,
+    v_old_values,
+    v_new_values,
+    v_user,
+    CASE WHEN v_user IS NULL THEN v_system END,
+    v_request
+  );
+  RETURN NULL;
+END;
+$$;
+
+-- CREATE OR REPLACE: a change to the tracked fields reaches a database that has the trigger.
+CREATE OR REPLACE TRIGGER trg_lesson_instances_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.lesson_instances
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history(
+    'datetime_start', 'duration_minutes', 'instructor_employee_id', 'service_id', 'status',
+    'template_id', 'created_source', 'metadata'
+  );
+
+CREATE OR REPLACE TRIGGER trg_lesson_participants_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.lesson_participants
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history(
+    'participant_status', 'lesson_instance_id', 'student_id', 'client_profile_id',
+    'charge_waived_at', 'charge_waiver_reason', 'reminder_sent', 'reminder_seen'
+  );
+
+CREATE OR REPLACE TRIGGER trg_hmo_authorizations_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.hmo_authorizations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history(
+    'student_id', 'service_id', 'provider_track_id', 'authorized_lessons', 'valid_from', 'expires_at',
+    'covered_customer_charge_amount', 'covered_insurer_claim_amount', 'post_coverage_policy',
+    'post_coverage_customer_charge_amount', 'customer_charge_amount_override',
+    'insurer_claim_amount_override', 'contracted_rate_amount', 'status'
+  );
+
+CREATE OR REPLACE TRIGGER trg_client_settings_history_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.client_settings_history
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history('setting_key', 'effective_date', 'settings_value');
+
+-- A recurring template is edited in place; its history says who moved it and when.
+CREATE OR REPLACE TRIGGER trg_lesson_templates_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.lesson_templates
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history(
+    'student_id', 'instructor_employee_id', 'service_id', 'day_of_week', 'time_of_day',
+    'duration_minutes', 'valid_from', 'valid_until', 'price_override', 'is_active'
+  );
+
+-- A session report (a submission of a lesson participant) can be edited after it was submitted.
+-- The submission itself is its row (submitted_at); the edits and a deletion are recorded, and the
+-- first edit's old_values hold the answers as submitted.
+CREATE OR REPLACE TRIGGER trg_session_reports_history
+  AFTER UPDATE OR DELETE ON public.form_submissions
+  FOR EACH ROW
+  WHEN (OLD.lesson_participant_id IS NOT NULL)
+  EXECUTE FUNCTION public.record_history('answers', 'metadata.notes', 'reviewed_by', 'reviewed_at', 'locked_at');
+
+-- A submission line records its submission, voiding, rejection and resolution with who and when in
+-- its own columns. Only the fields that can change again are tracked.
+CREATE OR REPLACE TRIGGER trg_insurance_submissions_history
+  AFTER UPDATE ON public.insurance_submissions
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history('client_charge', 'resolution', 'resolution_note');
+
+-- Pay facts are edited and deleted in place, and pay is computed from them live.
+CREATE OR REPLACE TRIGGER trg_employee_attendance_records_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.employee_attendance_records
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history('employee_id', 'attendance_date', 'status', 'other_minutes', 'notes');
+
+CREATE OR REPLACE TRIGGER trg_finance_corrections_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.finance_corrections
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history('employee_id', 'correction_type', 'amount', 'effective_date', 'notes');
+
+CREATE OR REPLACE TRIGGER trg_employee_leave_entries_history
+  AFTER INSERT OR UPDATE OR DELETE ON public.employee_leave_entries
+  FOR EACH ROW
+  EXECUTE FUNCTION public.record_history(
+    'employee_id', 'leave_type', 'status', 'duration_mode', 'half_day_part', 'start_date', 'end_date',
+    'reason', 'notes', 'approved_by'
+  );
+
+-- Usage rows are rebuilt from the leave request on every save (employee_leave_days likewise), so
+-- only the manual balance rows are tracked.
+CREATE OR REPLACE TRIGGER trg_employee_leave_balance_events_history_insert
+  AFTER INSERT ON public.employee_leave_balance_events
+  FOR EACH ROW
+  WHEN (NEW.event_type <> 'usage')
+  EXECUTE FUNCTION public.record_history('employee_id', 'event_type', 'leave_type', 'quantity_days', 'effective_date', 'notes');
+
+CREATE OR REPLACE TRIGGER trg_employee_leave_balance_events_history_change
+  AFTER UPDATE OR DELETE ON public.employee_leave_balance_events
+  FOR EACH ROW
+  WHEN (OLD.event_type <> 'usage')
+  EXECUTE FUNCTION public.record_history('employee_id', 'event_type', 'leave_type', 'quantity_days', 'effective_date', 'notes');
+
+-- =================================================================
+-- audit_log and history_log are append-only
+-- =================================================================
+-- The Privacy Protection (Data Security) Regulations, reg. 10, require the access record to be
+-- protected from change. protect_log_rows refuses an update and a delete on both tables, except:
+--   * the reinex.log_maintenance setting (purge_expired_audit_log and migrations set it);
+--   * the foreign key's ON DELETE SET NULL on audit_log.org_id;
+--   * deleting history_log rows with the x-reinex-log-delete header 'org_purge' or 'restore', sent
+--     only from the service role by the org purge and the restore (they replace an org's data).
+CREATE OR REPLACE FUNCTION public.protect_log_rows()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_headers json;
+BEGIN
+  IF current_setting('reinex.log_maintenance', true) = 'on' THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'audit_log' AND NEW.org_id IS NULL
+    AND (to_jsonb(NEW) - 'org_id') = (to_jsonb(OLD) - 'org_id') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'DELETE' AND TG_TABLE_NAME = 'history_log' AND auth.role() = 'service_role' THEN
+    BEGIN
+      v_headers := NULLIF(current_setting('request.headers', true), '')::json;
+    EXCEPTION WHEN others THEN
+      v_headers := NULL;
+    END;
+    IF v_headers ->> 'x-reinex-log-delete' IN ('org_purge', 'restore') THEN
+      RETURN OLD;
+    END IF;
+  END IF;
+  RAISE EXCEPTION 'log_append_only: % on % is not allowed', TG_OP, TG_TABLE_NAME;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER trg_audit_log_append_only
+  BEFORE UPDATE OR DELETE ON public.audit_log
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_log_rows();
+
+CREATE OR REPLACE TRIGGER trg_history_log_append_only
+  BEFORE UPDATE OR DELETE ON public.history_log
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_log_rows();
+
+-- Deletes the audit_log rows past their expiry (set_audit_log_expiry). The nightly job
+-- (api/backup-run) calls it. history_log never expires.
+CREATE OR REPLACE FUNCTION public.purge_expired_audit_log()
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  PERFORM set_config('reinex.log_maintenance', 'on', true);
+  DELETE FROM public.audit_log WHERE expires_at < now();
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  PERFORM set_config('reinex.log_maintenance', 'off', true);
+  RETURN v_count;
+END;
+$$;
+
+-- =================================================================
 -- Tenant Public Domain Tables — RLS + Diagnostics
 -- =================================================================
 
@@ -3951,8 +3933,6 @@ CREATE INDEX IF NOT EXISTS hmo_authorizations_status_idx ON public.hmo_authoriza
 CREATE INDEX IF NOT EXISTS employee_leave_entries_status_idx ON public.employee_leave_entries (org_id, status);
 CREATE INDEX IF NOT EXISTS employee_leave_days_date_idx ON public.employee_leave_days (org_id, leave_date);
 CREATE INDEX IF NOT EXISTS finance_corrections_type_idx ON public.finance_corrections (org_id, correction_type);
-CREATE INDEX IF NOT EXISTS claim_batches_status_idx ON public.claim_batches (org_id, status, paid_at);
-CREATE INDEX IF NOT EXISTS dashboard_tasks_resource_idx ON public.dashboard_tasks (org_id, resource_type, resource_id, status);
 
 -- =================================================================
 -- RLS Helper Functions (SECURITY DEFINER)
@@ -4025,6 +4005,11 @@ $$;
 
 -- Remove deprecated setup_completed column (replaced by verified_at)
 ALTER TABLE public.organizations DROP COLUMN IF EXISTS setup_completed;
+
+-- When the org was purged (api/org-purge, the tombstone). A purged org gets no new backups, and its
+-- last backups are deleted 30 days after this time (owner decision 2026-12-17).
+ALTER TABLE public.organizations
+  ADD COLUMN IF NOT EXISTS purged_at timestamptz NULL;
 
 -- Enable RLS on control tables
 ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
@@ -4340,42 +4325,6 @@ END $$;
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'instance_locks_created_by_fkey') THEN
-    ALTER TABLE public.instance_locks
-      ADD CONSTRAINT instance_locks_created_by_fkey
-      FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL NOT VALID;
-  END IF;
-EXCEPTION
-  WHEN undefined_table THEN NULL;
-  WHEN insufficient_privilege THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'participant_locks_created_by_fkey') THEN
-    ALTER TABLE public.participant_locks
-      ADD CONSTRAINT participant_locks_created_by_fkey
-      FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL NOT VALID;
-  END IF;
-EXCEPTION
-  WHEN undefined_table THEN NULL;
-  WHEN insufficient_privilege THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'dashboard_tasks_created_by_fkey') THEN
-    ALTER TABLE public.dashboard_tasks
-      ADD CONSTRAINT dashboard_tasks_created_by_fkey
-      FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL NOT VALID;
-  END IF;
-EXCEPTION
-  WHEN undefined_table THEN NULL;
-  WHEN insufficient_privilege THEN NULL;
-END $$;
-
-DO $$
-BEGIN
   ALTER TABLE public.forms ALTER COLUMN created_by DROP NOT NULL;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'forms_created_by_fkey') THEN
     ALTER TABLE public.forms
@@ -4416,11 +4365,6 @@ ALTER TABLE public.employee_leave_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.employee_leave_days ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.employee_leave_balance_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_corrections ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.claim_batches ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.instance_locks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.participant_locks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.calendar_instance_corrections ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.dashboard_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_service_capabilities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.lesson_templates ENABLE ROW LEVEL SECURITY;
@@ -4430,8 +4374,6 @@ ALTER TABLE public.lesson_instances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.lesson_participants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_breaks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.instructor_break_templates ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.grace_cancellation_requests ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.commitments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ledger_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.forms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.shared_form_blocks ENABLE ROW LEVEL SECURITY;
@@ -4441,6 +4383,12 @@ ALTER TABLE public.otp_challenges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.waiting_list_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Settings" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."SettingsHistory" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.client_settings_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.service_price_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hmo_track_price_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.insurance_submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hmo_month_closures ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.history_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
 
 DO $$
@@ -4466,11 +4414,6 @@ BEGIN
     'employee_leave_days',
     'employee_leave_balance_events',
     'finance_corrections',
-    'claim_batches',
-    'instance_locks',
-    'participant_locks',
-    'calendar_instance_corrections',
-    'dashboard_tasks',
     'instructor_profiles',
     'instructor_service_capabilities',
     'lesson_templates',
@@ -4480,8 +4423,6 @@ BEGIN
     'lesson_participants',
     'instructor_breaks',
     'instructor_break_templates',
-    'grace_cancellation_requests',
-    'commitments',
     'ledger_transactions',
     'forms',
     'shared_form_blocks',
@@ -4491,6 +4432,12 @@ BEGIN
     'waiting_list_entries',
     'Settings',
     'SettingsHistory',
+    'client_settings_history',
+    'service_price_history',
+    'hmo_track_price_history',
+    'insurance_submissions',
+    'hmo_month_closures',
+    'history_log',
     'Documents'
   ]
   LOOP
@@ -4559,13 +4506,8 @@ GRANT ALL ON TABLE public.employee_leave_entries TO app_user;
 GRANT ALL ON TABLE public.employee_leave_days TO app_user;
 GRANT ALL ON TABLE public.employee_leave_balance_events TO app_user;
 GRANT ALL ON TABLE public.finance_corrections TO app_user;
-GRANT ALL ON TABLE public.claim_batches TO app_user;
-GRANT ALL ON TABLE public.instance_locks TO app_user;
-GRANT ALL ON TABLE public.participant_locks TO app_user;
-GRANT ALL ON TABLE public.calendar_instance_corrections TO app_user;
 GRANT ALL ON TABLE public.audit_log TO app_user;
 GRANT ALL ON TABLE public.impersonation_sessions TO app_user;
-GRANT ALL ON TABLE public.dashboard_tasks TO app_user;
 GRANT ALL ON TABLE public.instructor_profiles TO app_user;
 GRANT ALL ON TABLE public.instructor_service_capabilities TO app_user;
 GRANT ALL ON TABLE public.lesson_templates TO app_user;
@@ -4575,8 +4517,6 @@ GRANT ALL ON TABLE public.lesson_instances TO app_user;
 GRANT ALL ON TABLE public.lesson_participants TO app_user;
 GRANT ALL ON TABLE public.instructor_breaks TO app_user;
 GRANT ALL ON TABLE public.instructor_break_templates TO app_user;
-GRANT ALL ON TABLE public.grace_cancellation_requests TO app_user;
-GRANT ALL ON TABLE public.commitments TO app_user;
 GRANT ALL ON TABLE public.ledger_transactions TO app_user;
 GRANT ALL ON TABLE public.forms TO app_user;
 GRANT ALL ON TABLE public.shared_form_blocks TO app_user;
@@ -4586,6 +4526,12 @@ GRANT ALL ON TABLE public.otp_challenges TO app_user;
 GRANT ALL ON TABLE public.waiting_list_entries TO app_user;
 GRANT ALL ON TABLE public."Settings" TO app_user;
 GRANT ALL ON TABLE public."SettingsHistory" TO app_user;
+GRANT ALL ON TABLE public.client_settings_history TO app_user;
+GRANT ALL ON TABLE public.service_price_history TO app_user;
+GRANT ALL ON TABLE public.hmo_track_price_history TO app_user;
+GRANT ALL ON TABLE public.insurance_submissions TO app_user;
+GRANT ALL ON TABLE public.hmo_month_closures TO app_user;
+GRANT ALL ON TABLE public.history_log TO app_user;
 GRANT ALL ON TABLE public."Documents" TO app_user;
 
 GRANT app_user TO postgres, authenticated, anon;
@@ -4632,34 +4578,14 @@ INSERT INTO public.permission_registry (
     true
   ),
   (
-    'can_reupload_legacy_reports',
-    'Re-upload Legacy Session Reports',
-    'העלאה חוזרת של דוחות עבר',
-    'Allow organization admins/owners to upload legacy session records for a student more than once (subsequent uploads replace previous legacy data).',
-    'מאפשר למנהלי ובעלי הארגון להעלות מחדש נתוני מפגשי עבר לתלמיד יותר מפעם אחת (העלאה חדשה מחליפה נתונים קודמים).',
-    'false'::jsonb,
-    'features',
-    true
-  ),
-  (
     'can_use_custom_logo_on_exports',
     'Custom Logo on Exports',
     'לוגו מותאם ביצוא',
-    'Allow organization to display their custom logo alongside TutTiud logo on PDF exports',
-    'אפשר לארגון להציג את הלוגו המותאם שלו לצד לוגו TutTiud ביצוא PDF',
+    'Allow organization to print its custom logo on PDF exports',
+    'אפשר לארגון להדפיס את הלוגו המותאם שלו בייצוא PDF',
     'false'::jsonb,
     'branding',
     true
-  ),
-  (
-    'invitation_expiry_seconds',
-    'Invitation Expiry Seconds',
-    'שניות תוקף הזמנה',
-    'Number of seconds until invitation links expire (global). Overrides Supabase auth config if set.',
-    'מספר שניות עד פקיעת קישורי הזמנה (גלובלי). דורס את הגדרת Supabase אם מוגדר.',
-    '36399'::jsonb,
-    'features',
-    false
   ),
   (
     'logo_enabled',
@@ -4850,8 +4776,6 @@ DECLARE
     'lesson_template_participants',
     'lesson_instances',
     'lesson_participants',
-    'grace_cancellation_requests',
-    'commitments',
     'ledger_transactions',
     'forms',
     'form_submissions',
@@ -4859,6 +4783,12 @@ DECLARE
     'waiting_list_entries',
     'Settings',
     'SettingsHistory',
+    'client_settings_history',
+    'service_price_history',
+    'hmo_track_price_history',
+    'insurance_submissions',
+    'hmo_month_closures',
+    'history_log',
     'Documents'
   ];
   table_name text;
@@ -5050,737 +4980,9 @@ $$;
 
 -- Execute privileges: the "Function execute privileges" section at the end of this script.
 
--- =================================================================
--- Atomic Finance RPCs (Fixes Issues #1, #2, #4 from code review)
--- All amounts are in agorot (integer). 1 shekel = 100 agorot.
--- =================================================================
-
 -- -----------------------------------------------------------------
--- create_commitment_transfer_atomic
--- Issue #1 fix: replaces the broken 3-step JS transfer that left an
--- orphaned DEBIT when the target CREDIT insert failed.
--- All three operations (new commitment + source DEBIT + target CREDIT)
--- execute inside a single Postgres transaction. Any failure rolls
--- back everything — no orphaned ledger entries possible.
---
--- Usage (JS):
---   const { data, error } = await client.rpc(
---     'create_commitment_transfer_atomic', { p_source_commitment_id, ... }
---   );
--- Returns: { target_commitment_id, source_debit_id, target_credit_id }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.create_commitment_transfer_atomic(
-  p_org_id                    uuid,
-  p_source_commitment_id      uuid,
-  p_transfer_amount           integer,   -- in agorot
-  p_transfer_ref              uuid,
-  p_target_student_id         uuid,
-  p_target_service_id         uuid,
-  p_target_commitment_type    text,
-  p_target_default_charge     integer,   -- in agorot, nullable via 0
-  p_target_expires_at         timestamptz,
-  p_target_notes              text,
-  p_actor_user_id             uuid
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_source_student_id         uuid;
-  v_source_client_profile_id  uuid;
-  v_target_client_profile_id  uuid;
-  v_target_commitment_id      uuid;
-  v_source_debit_id           uuid;
-  v_target_credit_id          uuid;
-BEGIN
-  -- Validate amount
-  IF p_transfer_amount IS NULL OR p_transfer_amount <= 0 THEN
-    RAISE EXCEPTION 'invalid_transfer_amount';
-  END IF;
-
-  -- Validate commitment type
-  IF p_target_commitment_type NOT IN ('package', 'subscription', 'manual_credit') THEN
-    RAISE EXCEPTION 'invalid_commitment_type';
-  END IF;
-
-  -- Resolve source student and client profile
-  SELECT c.student_id, s.client_profile_id
-    INTO v_source_student_id, v_source_client_profile_id
-  FROM public.commitments c
-  JOIN public.students s ON s.id = c.student_id
-  WHERE c.id = p_source_commitment_id
-    AND c.org_id = p_org_id;
-
-  IF v_source_student_id IS NULL THEN
-    RAISE EXCEPTION 'source_commitment_not_found';
-  END IF;
-
-  -- Resolve target client profile
-  SELECT client_profile_id
-    INTO v_target_client_profile_id
-  FROM public.students
-  WHERE id = p_target_student_id
-    AND org_id = p_org_id;
-
-  IF v_target_client_profile_id IS NULL THEN
-    RAISE EXCEPTION 'target_student_not_found';
-  END IF;
-
-  -- Step 1: Create target commitment
-  INSERT INTO public.commitments (
-    org_id,
-    student_id,
-    service_id,
-    commitment_type,
-    total_amount,
-    default_charge_amount,
-    transfer_ref,
-    notes,
-    is_active,
-    expires_at,
-    created_at,
-    updated_at
-  ) VALUES (
-    p_org_id,
-    p_target_student_id,
-    p_target_service_id,
-    p_target_commitment_type,
-    p_transfer_amount,
-    NULLIF(p_target_default_charge, 0),
-    p_transfer_ref,
-    p_target_notes,
-    true,
-    p_target_expires_at,
-    now(),
-    now()
-  )
-  RETURNING id INTO v_target_commitment_id;
-
-  -- Step 2: Insert source DEBIT (deducts from source commitment)
-  INSERT INTO public.ledger_transactions (
-    org_id,
-    client_profile_id,
-    student_id,
-    commitment_id,
-    transaction_type,
-    usage_type,
-    amount,
-    source_ref,
-    notes,
-    created_at,
-    updated_at,
-    metadata
-  ) VALUES (
-    p_org_id,
-    v_source_client_profile_id,
-    v_source_student_id,
-    p_source_commitment_id,
-    'DEBIT',
-    'transfer_debit',
-    p_transfer_amount,
-    p_transfer_ref,
-    'Balance transfer out',
-    now(),
-    now(),
-    jsonb_build_object('actor_user_id', p_actor_user_id)
-  )
-  RETURNING id INTO v_source_debit_id;
-
-  -- Step 3: Insert target CREDIT (funds the new commitment)
-  INSERT INTO public.ledger_transactions (
-    org_id,
-    client_profile_id,
-    student_id,
-    commitment_id,
-    transaction_type,
-    usage_type,
-    amount,
-    source_ref,
-    notes,
-    created_at,
-    updated_at,
-    metadata
-  ) VALUES (
-    p_org_id,
-    v_target_client_profile_id,
-    p_target_student_id,
-    v_target_commitment_id,
-    'CREDIT',
-    'transfer_received',
-    p_transfer_amount,
-    p_transfer_ref,
-    'Balance transfer in',
-    now(),
-    now(),
-    jsonb_build_object('actor_user_id', p_actor_user_id)
-  )
-  RETURNING id INTO v_target_credit_id;
-
-  RETURN jsonb_build_object(
-    'target_commitment_id', v_target_commitment_id,
-    'source_debit_id',      v_source_debit_id,
-    'target_credit_id',     v_target_credit_id
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- ensure_hmo_authorization_and_link_commitment
--- Issue #2 fix: replaces the two-step JS upsert that could leave a
--- ghost authorization if the commitment-update query failed.
--- Both the authorization upsert and the commitment FK update happen
--- inside a single Postgres transaction — they both commit or both
--- roll back together.
---
--- p_authorization_data fields (all required unless marked optional):
---   id, student_id, service_id, provider_id, provider_track_id,
---   authorized_lessons, status,
---   valid_from (optional), expires_at (optional),
---   customer_charge_amount_override (optional, agorot),
---   insurer_claim_amount_override (optional, agorot),
---   workflow_notes_override (optional),
---   authorization_reference (optional)
---
--- Returns: { authorization_id, commitment_id }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.ensure_hmo_authorization_and_link_commitment(
-  p_org_id              uuid,
-  p_authorization_data  jsonb,
-  p_commitment_id       uuid
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_authorization_id  uuid;
-  v_auth_id_input     uuid;
-BEGIN
-  v_auth_id_input := (p_authorization_data->>'id')::uuid;
-
-  IF v_auth_id_input IS NULL THEN
-    RAISE EXCEPTION 'authorization_id_required';
-  END IF;
-
-  IF p_commitment_id IS NULL THEN
-    RAISE EXCEPTION 'commitment_id_required';
-  END IF;
-
-  -- Upsert authorization (idempotent via id conflict)
-  INSERT INTO public.hmo_authorizations (
-    id,
-    org_id,
-    student_id,
-    service_id,
-    provider_id,
-    provider_track_id,
-    authorized_lessons,
-    status,
-    valid_from,
-    expires_at,
-    customer_charge_amount_override,
-    insurer_claim_amount_override,
-    workflow_notes_override,
-    authorization_reference,
-    created_at,
-    updated_at
-  ) VALUES (
-    v_auth_id_input,
-    p_org_id,
-    (p_authorization_data->>'student_id')::uuid,
-    (p_authorization_data->>'service_id')::uuid,
-    (p_authorization_data->>'provider_id')::uuid,
-    (p_authorization_data->>'provider_track_id')::uuid,
-    COALESCE((p_authorization_data->>'authorized_lessons')::int, 0),
-    COALESCE(p_authorization_data->>'status', 'active'),
-    (p_authorization_data->>'valid_from')::date,
-    (p_authorization_data->>'expires_at')::date,
-    (p_authorization_data->>'customer_charge_amount_override')::integer,
-    (p_authorization_data->>'insurer_claim_amount_override')::integer,
-    p_authorization_data->>'workflow_notes_override',
-    p_authorization_data->>'authorization_reference',
-    now(),
-    now()
-  )
-  ON CONFLICT (id) DO UPDATE SET
-    authorized_lessons              = EXCLUDED.authorized_lessons,
-    status                          = EXCLUDED.status,
-    valid_from                      = EXCLUDED.valid_from,
-    expires_at                      = EXCLUDED.expires_at,
-    customer_charge_amount_override = EXCLUDED.customer_charge_amount_override,
-    insurer_claim_amount_override   = EXCLUDED.insurer_claim_amount_override,
-    workflow_notes_override         = EXCLUDED.workflow_notes_override,
-    authorization_reference         = EXCLUDED.authorization_reference,
-    updated_at                      = now()
-  RETURNING id INTO v_authorization_id;
-
-  -- Link commitment to authorization atomically in the same transaction
-  UPDATE public.commitments
-  SET
-    hmo_authorization_id   = v_authorization_id,
-    hmo_provider_id        = (p_authorization_data->>'provider_id')::uuid,
-    hmo_provider_track_id  = (p_authorization_data->>'provider_track_id')::uuid,
-    updated_at             = now()
-  WHERE id = p_commitment_id
-    AND org_id = p_org_id;
-
-  IF NOT FOUND THEN
-    -- Commitment not found: roll back by raising (Postgres will undo the INSERT above)
-    RAISE EXCEPTION 'commitment_not_found';
-  END IF;
-
-  RETURN jsonb_build_object(
-    'authorization_id', v_authorization_id,
-    'commitment_id',    p_commitment_id
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- create_commitment_and_ledger_entry
--- Issue #7 fix: replaces the two-step JS flow that first inserts a
--- commitment then inserts a CREDIT ledger entry. If the second step
--- failed the commitment could exist without a ledger entry, breaking
--- financial integrity. This RPC performs both writes atomically.
---
--- Usage (JS):
---   const { data, error } = await client.rpc(
---     'create_commitment_and_ledger_entry', { p_student_id, ... }
---   );
--- Returns: { commitment_id, ledger_entry_id }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.create_commitment_and_ledger_entry(
-  p_org_id                  uuid,
-  p_student_id              uuid,
-  p_service_id              uuid,
-  p_commitment_type         text,
-  p_total_amount            integer,   -- agorot
-  p_default_charge_amount   integer,   -- agorot, nullable via NULL
-  p_transfer_ref            uuid,
-  p_notes                   text,
-  p_is_active               boolean,
-  p_expires_at              timestamptz,
-  p_metadata                jsonb,
-  p_hmo_provider_id         uuid,
-  p_hmo_provider_track_id   uuid,
-  p_hmo_authorization_id    uuid
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_commitment_id           uuid;
-  v_client_profile_id       uuid;
-  v_ledger_entry_id         uuid;
-  v_usage_type              text;
-  v_now                     timestamptz := now();
-BEGIN
-  -- Validate required fields
-  IF p_student_id IS NULL THEN
-    RAISE EXCEPTION 'missing_student_id';
-  END IF;
-  IF p_service_id IS NULL THEN
-    RAISE EXCEPTION 'missing_service_id';
-  END IF;
-  IF p_total_amount IS NULL OR p_total_amount < 0 THEN
-    RAISE EXCEPTION 'invalid_total_amount';
-  END IF;
-  IF p_commitment_type NOT IN ('package', 'subscription', 'hmo', 'manual_credit') THEN
-    RAISE EXCEPTION 'invalid_commitment_type';
-  END IF;
-
-  -- Resolve client_profile_id for ledger entry
-  SELECT client_profile_id
-    INTO v_client_profile_id
-  FROM public.students
-  WHERE id = p_student_id
-    AND org_id = p_org_id;
-
-  IF v_client_profile_id IS NULL THEN
-    RAISE EXCEPTION 'student_not_found_or_missing_client_profile';
-  END IF;
-
-  -- Step 1: Insert commitment
-  INSERT INTO public.commitments (
-    org_id,
-    student_id,
-    service_id,
-    commitment_type,
-    total_amount,
-    default_charge_amount,
-    transfer_ref,
-    notes,
-    is_active,
-    expires_at,
-    metadata,
-    hmo_provider_id,
-    hmo_provider_track_id,
-    hmo_authorization_id,
-    created_at,
-    updated_at
-  ) VALUES (
-    p_org_id,
-    p_student_id,
-    p_service_id,
-    p_commitment_type,
-    p_total_amount,
-    p_default_charge_amount,
-    p_transfer_ref,
-    p_notes,
-    COALESCE(p_is_active, true),
-    p_expires_at,
-    COALESCE(p_metadata, '{}'::jsonb),
-    p_hmo_provider_id,
-    p_hmo_provider_track_id,
-    p_hmo_authorization_id,
-    v_now,
-    v_now
-  )
-  RETURNING id INTO v_commitment_id;
-
-  -- Step 2: Insert initial CREDIT ledger entry (only when amount > 0)
-  IF p_total_amount > 0 THEN
-    v_usage_type := CASE
-      WHEN p_commitment_type = 'hmo' THEN 'hmo_authorization_added'
-      ELSE 'commitment_creation'
-    END;
-
-    INSERT INTO public.ledger_transactions (
-      org_id,
-      client_profile_id,
-      student_id,
-      commitment_id,
-      transaction_type,
-      usage_type,
-      amount,
-      source_ref,
-      notes,
-      created_at,
-      updated_at,
-      metadata
-    ) VALUES (
-      p_org_id,
-      v_client_profile_id,
-      p_student_id,
-      v_commitment_id,
-      'CREDIT',
-      v_usage_type,
-      p_total_amount,
-      NULL,
-      NULL,
-      v_now,
-      v_now,
-      jsonb_build_object('commitment_type', p_commitment_type)
-    )
-    RETURNING id INTO v_ledger_entry_id;
-  END IF;
-
-  RETURN jsonb_build_object(
-    'commitment_id',   v_commitment_id,
-    'ledger_entry_id', v_ledger_entry_id
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- update_commitment_and_record_delta
--- Atomically updates an existing commitment and, if the total_amount
--- changed, records a CREDIT or DEBIT delta in ledger_transactions.
--- This replaces the non-atomic JS two-step approach which could leave
--- a commitment updated without a matching ledger entry (or vice versa).
---
--- Returns: { commitment_id, delta, ledger_entry_id }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.update_commitment_and_record_delta(
-  p_org_id                  uuid,
-  p_commitment_id           uuid,
-  p_student_id              uuid,
-  p_service_id              uuid,
-  p_commitment_type         text,
-  p_total_amount            integer,   -- agorot
-  p_default_charge_amount   integer,   -- agorot, nullable via NULL
-  p_transfer_ref            uuid,
-  p_notes                   text,
-  p_is_active               boolean,
-  p_expires_at              timestamptz,
-  p_metadata                jsonb
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  v_old_total               integer;
-  v_client_profile_id       uuid;
-  v_delta                   integer;
-  v_ledger_entry_id         uuid;
-  v_now                     timestamptz := now();
-BEGIN
-  IF p_commitment_id IS NULL THEN
-    RAISE EXCEPTION 'missing_commitment_id';
-  END IF;
-  IF p_total_amount IS NULL OR p_total_amount < 0 THEN
-    RAISE EXCEPTION 'invalid_total_amount';
-  END IF;
-
-  -- Lock the row and read old total
-  SELECT total_amount
-    INTO v_old_total
-  FROM public.commitments
-  WHERE id = p_commitment_id
-    AND org_id = p_org_id
-  FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'commitment_not_found';
-  END IF;
-
-  -- Update the commitment
-  UPDATE public.commitments SET
-    student_id            = p_student_id,
-    service_id            = p_service_id,
-    commitment_type       = p_commitment_type,
-    total_amount          = p_total_amount,
-    default_charge_amount = p_default_charge_amount,
-    transfer_ref          = p_transfer_ref,
-    notes                 = p_notes,
-    is_active             = COALESCE(p_is_active, true),
-    expires_at            = p_expires_at,
-    metadata              = COALESCE(p_metadata, '{}'::jsonb),
-    updated_at            = v_now
-  WHERE id = p_commitment_id
-    AND org_id = p_org_id;
-
-  -- Record a ledger delta if total_amount changed
-  v_delta := p_total_amount - COALESCE(v_old_total, 0);
-
-  IF v_delta <> 0 THEN
-    -- Resolve client_profile_id for ledger entry
-    SELECT client_profile_id
-      INTO v_client_profile_id
-    FROM public.students
-    WHERE id = p_student_id
-      AND org_id = p_org_id;
-
-    IF v_client_profile_id IS NULL THEN
-      RAISE EXCEPTION 'student_not_found_or_missing_client_profile';
-    END IF;
-
-    INSERT INTO public.ledger_transactions (
-      org_id,
-      client_profile_id,
-      student_id,
-      commitment_id,
-      transaction_type,
-      usage_type,
-      amount,
-      source_ref,
-      notes,
-      created_at,
-      updated_at,
-      metadata
-    ) VALUES (
-      p_org_id,
-      v_client_profile_id,
-      p_student_id,
-      p_commitment_id,
-      CASE WHEN v_delta > 0 THEN 'CREDIT' ELSE 'DEBIT' END,
-      CASE WHEN v_delta > 0 THEN 'manual_topup' ELSE 'manual_adjustment' END,
-      ABS(v_delta),
-      NULL,
-      'Commitment total_amount updated',
-      v_now,
-      v_now,
-      jsonb_build_object('commitment_update', true, 'old_total', COALESCE(v_old_total, 0), 'new_total', p_total_amount)
-    )
-    RETURNING id INTO v_ledger_entry_id;
-  END IF;
-
-  RETURN jsonb_build_object(
-    'commitment_id',   p_commitment_id,
-    'delta',           COALESCE(v_delta, 0),
-    'ledger_entry_id', v_ledger_entry_id
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- batch_sync_lesson_ledger_entries
--- Issue #4 fix: replaces the per-participant JS loop in
--- syncLessonBillingArtifacts() which updated participants one-by-one
--- without a transaction wrapper. This RPC receives all billing
--- decisions for a lesson instance and applies them atomically —
--- all participants commit or none do.
---
--- p_entries is a JSONB array. Each element:
---   {
---     participant_id:    uuid (required),
---     client_profile_id: uuid (required),
---     student_id:        uuid (required),
---     commitment_id:     uuid | null,
---     should_charge:     boolean,
---     transaction_type:  "DEBIT" | null,
---     usage_type:        text | null,
---     amount:            integer (agorot) | null,
---     source_ref:        uuid | null,    -- lesson_participant id
---     pricing_breakdown: jsonb | null,
---     notes:             text | null
---   }
---
--- For each entry:
---   - If should_charge = true:  upsert a DEBIT ledger_transaction
---     (idempotent via ledger_transactions_source_usage_unique)
---   - If should_charge = false: delete any existing DEBIT for this source_ref
---   - Always: update lesson_participants.pricing_breakdown + price_charged
---
--- Returns: { updated: integer, charged: integer, cleared: integer }
--- -----------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.batch_sync_lesson_ledger_entries(
-  p_org_id              uuid,
-  p_lesson_instance_id  uuid,
-  p_actor_user_id       uuid,
-  p_entries             jsonb
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-DECLARE
-  entry             jsonb;
-  v_participant_id  uuid;
-  v_client_id       uuid;
-  v_student_id      uuid;
-  v_commitment_id   uuid;
-  v_should_charge   boolean;
-  v_tx_type         text;
-  v_usage_type      text;
-  v_amount          integer;
-  v_source_ref      uuid;
-  v_breakdown       jsonb;
-  v_notes           text;
-  v_updated         integer := 0;
-  v_charged         integer := 0;
-  v_cleared         integer := 0;
-BEGIN
-  IF p_lesson_instance_id IS NULL THEN
-    RAISE EXCEPTION 'lesson_instance_id_required';
-  END IF;
-
-  IF p_entries IS NULL OR jsonb_array_length(p_entries) = 0 THEN
-    RETURN jsonb_build_object('updated', 0, 'charged', 0, 'cleared', 0);
-  END IF;
-
-  FOR entry IN SELECT * FROM jsonb_array_elements(p_entries)
-  LOOP
-    v_participant_id := (entry->>'participant_id')::uuid;
-    v_client_id      := (entry->>'client_profile_id')::uuid;
-    v_student_id     := (entry->>'student_id')::uuid;
-    v_commitment_id  := (entry->>'commitment_id')::uuid;
-    v_should_charge  := COALESCE((entry->>'should_charge')::boolean, false);
-    v_tx_type        := entry->>'transaction_type';
-    v_usage_type     := entry->>'usage_type';
-    v_amount         := (entry->>'amount')::integer;
-    v_source_ref     := (entry->>'source_ref')::uuid;
-    v_breakdown      := entry->'pricing_breakdown';
-    v_notes          := entry->>'notes';
-
-    IF v_participant_id IS NULL THEN
-      RAISE EXCEPTION 'participant_id_required_in_entry';
-    END IF;
-
-    IF v_should_charge AND v_amount IS NOT NULL AND v_amount > 0 THEN
-      -- Upsert the DEBIT ledger entry (idempotent: unique on source_ref + usage_type)
-      INSERT INTO public.ledger_transactions (
-        org_id,
-        client_profile_id,
-        student_id,
-        commitment_id,
-        transaction_type,
-        usage_type,
-        amount,
-        source_ref,
-        notes,
-        created_at,
-        updated_at,
-        metadata
-      ) VALUES (
-        p_org_id,
-        v_client_id,
-        v_student_id,
-        v_commitment_id,
-        COALESCE(v_tx_type, 'DEBIT'),
-        COALESCE(v_usage_type, 'standard'),
-        v_amount,
-        v_source_ref,
-        v_notes,
-        now(),
-        now(),
-        jsonb_build_object('actor_user_id', p_actor_user_id, 'lesson_instance_id', p_lesson_instance_id)
-      )
-      ON CONFLICT (org_id, source_ref, usage_type) DO UPDATE SET
-        commitment_id     = EXCLUDED.commitment_id,
-        amount            = EXCLUDED.amount,
-        notes             = EXCLUDED.notes,
-        updated_at        = now();
-
-      v_charged := v_charged + 1;
-    ELSE
-      -- Remove any existing DEBIT for this participant (lesson no longer billable)
-      IF v_source_ref IS NOT NULL AND v_usage_type IS NOT NULL THEN
-        DELETE FROM public.ledger_transactions
-        WHERE source_ref = v_source_ref
-          AND org_id = p_org_id
-          AND usage_type = v_usage_type
-          AND transaction_type = 'DEBIT';
-      END IF;
-
-      v_cleared := v_cleared + 1;
-    END IF;
-
-    -- Always update participant pricing snapshot
-    UPDATE public.lesson_participants
-    SET
-      price_charged     = CASE WHEN v_should_charge THEN v_amount ELSE NULL END,
-      pricing_breakdown = v_breakdown,
-      updated_by        = p_actor_user_id
-    WHERE id = v_participant_id
-      AND org_id = p_org_id;
-
-    v_updated := v_updated + 1;
-  END LOOP;
-
-  RETURN jsonb_build_object(
-    'updated', v_updated,
-    'charged', v_charged,
-    'cleared', v_cleared
-  );
-END;
-$$;
-
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-
--- -----------------------------------------------------------------
--- Append-only billing ledger cutover
--- Final finance cutover section is additive-only on rerun:
---   - preserves existing ledger / commitments / cached lesson billing data
---   - creates ledger_accounts + immutable ledger_transactions only if missing
---   - preserves legacy columns/tables for audit safety
---   - adds HMO invoice metadata tables if missing
+-- Ledger accounts: one per client, student or fund; ledger_transactions holds money events only
+-- (payments, refunds, voids, manual adjustments and payments received from a fund).
 -- -----------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS public.ledger_accounts (
@@ -5939,104 +5141,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS ledger_accounts_hmo_provider_uidx
 
 
 
-CREATE TABLE IF NOT EXISTS public.hmo_invoice_batches (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  hmo_provider_id uuid NOT NULL REFERENCES public.hmo_providers(id) ON DELETE RESTRICT,
-  period_start date NULL,
-  period_end date NULL,
-  status text NOT NULL DEFAULT 'draft',
-  total_amount integer NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
-  paid_amount integer NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
-  external_reference text NULL,
-  external_link text NULL,
-  notes text NULL,
-  issued_at timestamptz NULL,
-  submitted_at timestamptz NULL,
-  submitted_by uuid NULL,
-  received_at timestamptz NULL,
-  paid_at timestamptz NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NOT NULL DEFAULT '{}'::jsonb
-);
-
-ALTER TABLE public.hmo_invoice_batches
-  ALTER COLUMN status SET DEFAULT 'draft',
-  ALTER COLUMN issued_at DROP NOT NULL,
-  ADD COLUMN IF NOT EXISTS submitted_at timestamptz NULL,
-  ADD COLUMN IF NOT EXISTS submitted_by uuid NULL,
-  ADD COLUMN IF NOT EXISTS received_at timestamptz NULL;
-
-ALTER TABLE public.hmo_invoice_batches
-  DROP CONSTRAINT IF EXISTS hmo_invoice_batches_status_check;
-
-ALTER TABLE public.hmo_invoice_batches
-  ADD CONSTRAINT hmo_invoice_batches_status_check
-  CHECK (status IN ('draft', 'issued', 'submitted', 'acknowledged', 'partially_paid', 'paid', 'disputed', 'closed', 'cancelled'));
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batches_provider_idx
-  ON public.hmo_invoice_batches (org_id, hmo_provider_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS public.hmo_invoice_batch_items (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id),
-  batch_id uuid NOT NULL REFERENCES public.hmo_invoice_batches(id) ON DELETE CASCADE,
-  ledger_transaction_id uuid NOT NULL REFERENCES public.ledger_transactions(id) ON DELETE RESTRICT,
-  amount integer NOT NULL CHECK (amount > 0),
-  expected_amount integer NOT NULL DEFAULT 0 CHECK (expected_amount >= 0),
-  expected_unit_count integer NOT NULL DEFAULT 1 CHECK (expected_unit_count > 0),
-  paid_amount integer NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
-  status text NOT NULL DEFAULT 'draft',
-  lesson_participant_id uuid NULL REFERENCES public.lesson_participants(id) ON DELETE SET NULL,
-  hmo_authorization_id uuid NULL REFERENCES public.hmo_authorizations(id) ON DELETE SET NULL,
-  hmo_provider_id uuid NULL REFERENCES public.hmo_providers(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NOT NULL DEFAULT '{}'::jsonb
-);
-
-ALTER TABLE public.hmo_invoice_batch_items
-  ADD COLUMN IF NOT EXISTS expected_amount integer NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS expected_unit_count integer NOT NULL DEFAULT 1,
-  ADD COLUMN IF NOT EXISTS paid_amount integer NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'draft',
-  ADD COLUMN IF NOT EXISTS lesson_participant_id uuid NULL REFERENCES public.lesson_participants(id) ON DELETE SET NULL,
-  ADD COLUMN IF NOT EXISTS hmo_authorization_id uuid NULL REFERENCES public.hmo_authorizations(id) ON DELETE SET NULL,
-  ADD COLUMN IF NOT EXISTS hmo_provider_id uuid NULL REFERENCES public.hmo_providers(id) ON DELETE SET NULL;
-
-ALTER TABLE public.hmo_invoice_batch_items
-  DROP CONSTRAINT IF EXISTS hmo_invoice_batch_items_status_check;
-
-ALTER TABLE public.hmo_invoice_batch_items
-  DROP CONSTRAINT IF EXISTS hmo_invoice_batch_items_ledger_transaction_id_key;
-
-ALTER TABLE public.hmo_invoice_batch_items
-  ADD CONSTRAINT hmo_invoice_batch_items_status_check
-  CHECK (status IN ('draft', 'submitted', 'acknowledged', 'partially_paid', 'paid', 'disputed', 'cancelled'));
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batch_items_batch_idx
-  ON public.hmo_invoice_batch_items (org_id, batch_id);
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batch_items_ledger_idx
-  ON public.hmo_invoice_batch_items (org_id, ledger_transaction_id);
-
-CREATE UNIQUE INDEX IF NOT EXISTS hmo_invoice_batch_items_active_ledger_uidx
-  ON public.hmo_invoice_batch_items (org_id, ledger_transaction_id)
-  WHERE status IN ('draft', 'submitted', 'acknowledged', 'partially_paid', 'paid', 'disputed');
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batch_items_authorization_idx
-  ON public.hmo_invoice_batch_items (org_id, hmo_authorization_id, status)
-  WHERE hmo_authorization_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS hmo_invoice_batch_items_provider_idx
-  ON public.hmo_invoice_batch_items (org_id, hmo_provider_id, status)
-  WHERE hmo_provider_id IS NOT NULL;
-
 -- RLS for billing ledger tables
 ALTER TABLE public.ledger_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ledger_transactions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.hmo_invoice_batches ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.hmo_invoice_batch_items ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE
@@ -6047,9 +5154,7 @@ DECLARE
 BEGIN
   FOREACH tbl IN ARRAY ARRAY[
     'ledger_accounts',
-    'ledger_transactions',
-    'hmo_invoice_batches',
-    'hmo_invoice_batch_items'
+    'ledger_transactions'
   ]
   LOOP
     -- Drop the old permissive "USING (true)" policy if it exists
@@ -6086,8 +5191,6 @@ END $$;
 
 GRANT ALL ON TABLE public.ledger_accounts TO app_user;
 GRANT ALL ON TABLE public.ledger_transactions TO app_user;
-GRANT ALL ON TABLE public.hmo_invoice_batches TO app_user;
-GRANT ALL ON TABLE public.hmo_invoice_batch_items TO app_user;
 
 SELECT extensions.sign(
   json_build_object(
@@ -6725,6 +5828,739 @@ CREATE INDEX IF NOT EXISTS "RateHistory_employee_basis_effective_date_idx"
   ON public."RateHistory" ("org_id", "employee_id", "pay_basis", "effective_date");
 
 -- =================================================================
+-- A client's status today, and changing it (stage 7, S2)
+-- =================================================================
+-- "Active today" for SQL readers such as list_students_roster: the latest 'status' version in
+-- client_settings_history on or before today's date in Israel ('Asia/Jerusalem', the zone of
+-- every organisation today; api/_shared/local-time.js), active when there is none. It also shows
+-- the next version after today, so a screen can say when a suspended client returns.
+-- security_invoker: the caller's RLS applies to the tables it reads.
+CREATE OR REPLACE VIEW public.client_status_today
+WITH (security_invoker = true)
+AS
+SELECT
+  cp.org_id,
+  cp.id AS client_profile_id,
+  COALESCE(current_version.settings_value #>> '{}', 'active') = 'active' AS is_active,
+  current_version.effective_date AS status_since,
+  next_version.settings_value #>> '{}' AS next_status,
+  next_version.effective_date AS next_status_on
+FROM public.client_profiles AS cp
+LEFT JOIN LATERAL (
+  SELECT h.settings_value, h.effective_date
+  FROM public.client_settings_history AS h
+  WHERE h.org_id = cp.org_id
+    AND h.client_profile_id = cp.id
+    AND h.setting_key = 'status'
+    AND h.effective_date <= (now() AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY h.effective_date DESC
+  LIMIT 1
+) AS current_version ON true
+LEFT JOIN LATERAL (
+  SELECT h.settings_value, h.effective_date
+  FROM public.client_settings_history AS h
+  WHERE h.org_id = cp.org_id
+    AND h.client_profile_id = cp.id
+    AND h.setting_key = 'status'
+    AND h.effective_date > (now() AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY h.effective_date ASC
+  LIMIT 1
+) AS next_version ON true;
+
+GRANT SELECT ON public.client_status_today TO app_user, service_role;
+
+-- Changes a client's status from a date, in one transaction (api/_shared/client-status.js,
+-- setClientProfileStatus; decision 11 of docs/plans/finance/student-billing-live.md).
+--   'inactive' from p_effective_date, until p_return_date when given (an "active" version is
+--     written on it): versions inside the range are replaced; the client's participants in lessons
+--     whose local date is in the range are removed when they are unmarked ('scheduled'), have no
+--     form submission; a lesson left with no participants is deleted. A marked participant, or one
+--     with a form submission, stays and is returned in kept_documented_participant_ids. The
+--     templates are not changed: generation skips a client who is not active on the date.
+--   'active' from p_effective_date: the client returns to the already generated scheduled lessons
+--     of their templates from that date until their next suspension, if any.
+-- SECURITY INVOKER: called by the API's service_role after ensureMembership and the role check; it
+-- takes p_org_id. Execute privileges: the "Function execute privileges" section at the end.
+CREATE OR REPLACE FUNCTION public.set_client_profile_status(
+  p_org_id uuid,
+  p_client_profile_id uuid,
+  p_status text,
+  p_effective_date date,
+  p_return_date date DEFAULT NULL,
+  p_notes text DEFAULT NULL,
+  p_actor_user_id uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_until date := COALESCE(p_return_date, DATE '9999-12-31');
+  v_removed uuid[] := ARRAY[]::uuid[];
+  v_kept uuid[] := ARRAY[]::uuid[];
+  v_instances uuid[] := ARRAY[]::uuid[];
+  v_deleted_lessons integer := 0;
+  v_added integer := 0;
+BEGIN
+  IF p_status IS NULL OR p_status NOT IN ('active', 'inactive') THEN
+    RAISE EXCEPTION 'invalid_status' USING ERRCODE = '22023';
+  END IF;
+  IF p_effective_date IS NULL THEN
+    RAISE EXCEPTION 'invalid_effective_date' USING ERRCODE = '22023';
+  END IF;
+  IF p_return_date IS NOT NULL AND (p_status <> 'inactive' OR p_return_date <= p_effective_date) THEN
+    RAISE EXCEPTION 'invalid_return_date' USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1 FROM public.client_profiles
+  WHERE id = p_client_profile_id AND org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'client_profile_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  -- The versions ----------------------------------------------------------------------------
+  -- A suspension replaces the versions inside it. A return ("active from a date") is from that
+  -- date onward: later versions, such as a suspension scheduled ahead, are removed.
+  IF p_status = 'inactive' THEN
+    DELETE FROM public.client_settings_history
+    WHERE org_id = p_org_id
+      AND client_profile_id = p_client_profile_id
+      AND setting_key = 'status'
+      AND effective_date > p_effective_date
+      AND effective_date < v_until;
+  ELSE
+    DELETE FROM public.client_settings_history
+    WHERE org_id = p_org_id
+      AND client_profile_id = p_client_profile_id
+      AND setting_key = 'status'
+      AND effective_date > p_effective_date;
+  END IF;
+
+  INSERT INTO public.client_settings_history
+    (org_id, client_profile_id, setting_key, effective_date, settings_value, notes, created_by)
+  VALUES
+    (p_org_id, p_client_profile_id, 'status', p_effective_date, to_jsonb(p_status), p_notes, p_actor_user_id)
+  ON CONFLICT (org_id, client_profile_id, setting_key, effective_date) DO UPDATE
+    SET settings_value = EXCLUDED.settings_value,
+        notes = EXCLUDED.notes,
+        created_by = EXCLUDED.created_by,
+        created_at = now();
+
+  IF p_return_date IS NOT NULL THEN
+    INSERT INTO public.client_settings_history
+      (org_id, client_profile_id, setting_key, effective_date, settings_value, notes, created_by)
+    VALUES
+      (p_org_id, p_client_profile_id, 'status', p_return_date, to_jsonb('active'::text), p_notes, p_actor_user_id)
+    ON CONFLICT (org_id, client_profile_id, setting_key, effective_date) DO UPDATE
+      SET settings_value = EXCLUDED.settings_value,
+          notes = EXCLUDED.notes,
+          created_by = EXCLUDED.created_by,
+          created_at = now();
+  END IF;
+
+  -- A suspension: leave the unmarked, undocumented lessons in the range ---------------------
+  IF p_status = 'inactive' THEN
+    WITH in_range AS (
+      SELECT lp.id, lp.lesson_instance_id, lp.participant_status,
+        EXISTS (SELECT 1 FROM public.form_submissions fs WHERE fs.lesson_participant_id = lp.id)
+          AS documented
+      FROM public.lesson_participants AS lp
+      JOIN public.lesson_instances AS li
+        ON li.id = lp.lesson_instance_id
+       AND li.org_id = p_org_id
+      WHERE lp.org_id = p_org_id
+        AND (
+          lp.client_profile_id = p_client_profile_id
+          OR lp.student_id IN (
+            SELECT s.id FROM public.students AS s
+            WHERE s.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
+          )
+        )
+        AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date >= p_effective_date
+        AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date < v_until
+    )
+    SELECT
+      COALESCE(array_agg(id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented), ARRAY[]::uuid[]),
+      COALESCE(array_agg(id) FILTER (WHERE participant_status = 'scheduled' AND documented), ARRAY[]::uuid[]),
+      COALESCE(array_agg(DISTINCT lesson_instance_id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented), ARRAY[]::uuid[])
+    INTO v_removed, v_kept, v_instances
+    FROM in_range;
+
+    DELETE FROM public.lesson_participants
+    WHERE org_id = p_org_id AND id = ANY(v_removed);
+
+    WITH emptied AS (
+      DELETE FROM public.lesson_instances AS li
+      WHERE li.org_id = p_org_id
+        AND li.id = ANY(v_instances)
+        AND NOT EXISTS (
+          SELECT 1 FROM public.lesson_participants AS lp WHERE lp.lesson_instance_id = li.id
+        )
+      RETURNING li.id
+    )
+    SELECT count(*) INTO v_deleted_lessons FROM emptied;
+  END IF;
+
+  -- A return: back into the generated lessons of the client's templates ---------------------
+  IF p_status = 'active' THEN
+    WITH next_suspension AS (
+      SELECT COALESCE(min(h.effective_date), DATE '9999-12-31') AS until_date
+      FROM public.client_settings_history AS h
+      WHERE h.org_id = p_org_id
+        AND h.client_profile_id = p_client_profile_id
+        AND h.setting_key = 'status'
+        AND h.effective_date > p_effective_date
+        AND h.settings_value = '"inactive"'::jsonb
+    ),
+    template_students AS (
+      SELECT ltp.template_id, ltp.student_id
+      FROM public.lesson_template_participants AS ltp
+      JOIN public.students AS s ON s.id = ltp.student_id AND s.org_id = p_org_id
+      WHERE ltp.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
+      UNION
+      SELECT lt.id, lt.student_id
+      FROM public.lesson_templates AS lt
+      JOIN public.students AS s ON s.id = lt.student_id AND s.org_id = p_org_id
+      WHERE lt.org_id = p_org_id
+        AND s.client_profile_id = p_client_profile_id
+        AND NOT EXISTS (SELECT 1 FROM public.lesson_template_participants AS x WHERE x.template_id = lt.id)
+    ),
+    added AS (
+      INSERT INTO public.lesson_participants
+        (org_id, lesson_instance_id, client_profile_id, student_id, participant_status, metadata)
+      SELECT p_org_id, li.id, p_client_profile_id, ts.student_id, 'scheduled',
+        jsonb_build_object('added_by', 'client_status_return')
+      FROM template_students AS ts
+      JOIN public.lesson_instances AS li
+        ON li.template_id = ts.template_id
+       AND li.org_id = p_org_id
+       AND li.status = 'scheduled'
+      CROSS JOIN next_suspension AS ns
+      WHERE (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date >= p_effective_date
+        AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date < ns.until_date
+        AND NOT EXISTS (
+          SELECT 1 FROM public.lesson_participants AS lp
+          WHERE lp.lesson_instance_id = li.id AND lp.student_id = ts.student_id
+        )
+      RETURNING 1
+    )
+    SELECT count(*) INTO v_added FROM added;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'status', p_status,
+    'effective_date', p_effective_date,
+    'return_date', p_return_date,
+    'removed_participant_count', COALESCE(cardinality(v_removed), 0),
+    'deleted_lesson_count', v_deleted_lessons,
+    'kept_documented_participant_ids', to_jsonb(v_kept),
+    'added_participant_count', v_added
+  );
+END;
+$function$;
+
+-- =================================================================
+-- The live charge facts (stage 7 S5): everything api/_shared/billing-facts.js needs to compute
+-- the charges of a client, or of the whole organisation, for a period, filtered here so the API
+-- never sends a list of ids. The lessons in the period, plus every lesson of the same student and
+-- service inside the dates of an HMO authorization that covers one of them (the slots are counted
+-- over all of them), the authorizations, the lines already submitted to the fund, the personal
+-- price versions of the clients involved, the clients' money events (all time), and the names the
+-- wallet screens show (service, instructor, HMO and client; stage 7 S6). Read only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.billing_charge_facts(
+  p_org_id uuid,
+  p_client_profile_id uuid DEFAULT NULL,
+  p_from date DEFAULT NULL,
+  p_to date DEFAULT NULL,
+  p_time_zone text DEFAULT 'Asia/Jerusalem'
+)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+  WITH facts AS NOT MATERIALIZED (
+    SELECT
+      lp.id,
+      lp.student_id,
+      COALESCE(lp.client_profile_id, s.client_profile_id) AS client_profile_id,
+      lp.participant_status,
+      lp.charge_waived_at,
+      lp.charge_waiver_reason,
+      li.id AS lesson_instance_id,
+      li.instructor_employee_id,
+      svc.name AS service_name,
+      NULLIF(btrim(concat_ws(' ', emp.first_name, emp.last_name)), '') AS instructor_name,
+      li.datetime_start,
+      li.duration_minutes,
+      li.status AS instance_status,
+      li.service_id,
+      (li.datetime_start AT TIME ZONE p_time_zone)::date AS lesson_date
+    FROM public.lesson_participants AS lp
+    JOIN public.lesson_instances AS li
+      ON li.id = lp.lesson_instance_id
+     AND li.org_id = p_org_id
+    LEFT JOIN public.students AS s
+      ON s.id = lp.student_id
+     AND s.org_id = p_org_id
+    LEFT JOIN public."Services" AS svc
+      ON svc.id = li.service_id
+     AND svc.org_id = p_org_id
+    LEFT JOIN public."Employees" AS emp
+      ON emp.id = li.instructor_employee_id
+     AND emp.org_id = p_org_id
+    WHERE lp.org_id = p_org_id
+  ),
+  in_period AS (
+    SELECT f.*
+    FROM facts AS f
+    WHERE (p_client_profile_id IS NULL OR f.client_profile_id = p_client_profile_id)
+      AND (p_from IS NULL OR f.lesson_date >= p_from)
+      AND (p_to IS NULL OR f.lesson_date <= p_to)
+  ),
+  auths AS (
+    SELECT a.*, t.default_post_coverage_policy AS track_post_coverage_policy, hp.name AS hmo_provider_name,
+      COALESCE(hp.requires_authorization_reference, false) AS provider_requires_authorization_reference
+    FROM public.hmo_authorizations AS a
+    LEFT JOIN public.hmo_provider_tracks AS t
+      ON t.id = a.provider_track_id
+     AND t.org_id = p_org_id
+    LEFT JOIN public.hmo_providers AS hp
+      ON hp.id = a.provider_id
+     AND hp.org_id = p_org_id
+    WHERE a.org_id = p_org_id
+      AND EXISTS (
+        SELECT 1 FROM in_period AS ip
+        WHERE ip.student_id = a.student_id AND ip.service_id = a.service_id
+      )
+  ),
+  slot_rows AS (
+    SELECT DISTINCT f.*
+    FROM facts AS f
+    JOIN auths AS a
+      ON a.student_id = f.student_id
+     AND a.service_id = f.service_id
+     AND (a.valid_from IS NULL OR f.lesson_date >= a.valid_from)
+     AND (a.expires_at IS NULL OR f.lesson_date <= a.expires_at)
+  ),
+  all_rows AS (
+    SELECT ip.*, true AS in_period FROM in_period AS ip
+    UNION ALL
+    SELECT sr.*, false AS in_period
+    FROM slot_rows AS sr
+    WHERE NOT EXISTS (SELECT 1 FROM in_period AS ip WHERE ip.id = sr.id)
+  )
+  SELECT jsonb_build_object(
+    'participants', COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.datetime_start, r.id) FROM all_rows AS r), '[]'::jsonb),
+    'authorizations', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at) FROM auths AS a), '[]'::jsonb),
+    -- The lines submitted to the fund (insurance_submissions, not voided). An active one keeps its
+    -- slot; a rejected one (rejected_at) frees it and charges the client by client_charge.
+    'submissions', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', sub.id,
+        'lesson_participant_id', sub.lesson_participant_id,
+        'hmo_authorization_id', sub.hmo_authorization_id,
+        'submitted_at', sub.submitted_at,
+        'created_by', sub.created_by,
+        'rejected_at', sub.rejected_at,
+        'rejected_by', sub.rejected_by,
+        'rejection_reason', sub.rejection_reason,
+        'client_charge', sub.client_charge,
+        'resolution', sub.resolution,
+        'resolved_at', sub.resolved_at,
+        'resolved_by', sub.resolved_by,
+        'resolution_note', sub.resolution_note
+      ) ORDER BY sub.submitted_at, sub.id)
+      FROM public.insurance_submissions AS sub
+      WHERE sub.org_id = p_org_id
+        AND sub.voided_at IS NULL
+        AND sub.hmo_authorization_id IN (SELECT a.id FROM auths AS a)
+    ), '[]'::jsonb),
+    'client_prices', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'client_profile_id', h.client_profile_id,
+        'setting_key', h.setting_key,
+        'effective_date', h.effective_date,
+        'settings_value', h.settings_value
+      ))
+      FROM public.client_settings_history AS h
+      WHERE h.org_id = p_org_id
+        AND h.setting_key = 'price'
+        AND h.client_profile_id IN (SELECT r.client_profile_id FROM all_rows AS r)
+    ), '[]'::jsonb),
+    -- The money that moved, for the wallet: every row on a client's accounts except the lesson
+    -- charges and their reversals, which the live charges replace. Not limited to the period: the
+    -- balance is over all time.
+    'money_events', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', lt.id,
+        'client_profile_id', COALESCE(la.client_profile_id, st.client_profile_id),
+        'direction', lt.direction,
+        'amount', lt.amount,
+        'source_type', lt.source_type,
+        'reverses_transaction_id', lt.reverses_transaction_id,
+        'effective_at', lt.effective_at,
+        'external_reference', lt.external_reference,
+        'notes', lt.notes,
+        'created_at', lt.created_at
+      ) ORDER BY lt.effective_at, lt.created_at)
+      FROM public.ledger_transactions AS lt
+      JOIN public.ledger_accounts AS la
+        ON la.id = lt.ledger_account_id
+       AND la.org_id = p_org_id
+      LEFT JOIN public.students AS st
+        ON st.id = la.student_id
+       AND st.org_id = p_org_id
+      WHERE lt.org_id = p_org_id
+        AND la.account_type IN ('student', 'client_profile')
+        AND (p_client_profile_id IS NULL OR COALESCE(la.client_profile_id, st.client_profile_id) = p_client_profile_id)
+    ), '[]'::jsonb),
+    -- The names the wallet shows: the client asked for, or every client with a lesson in the period
+    -- or a ledger account.
+    'clients', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', cp.id,
+        'first_name', cp.first_name,
+        'middle_name', cp.middle_name,
+        'last_name', cp.last_name,
+        'identity_number', cp.identity_number,
+        'student_id', (SELECT st2.id FROM public.students AS st2 WHERE st2.org_id = p_org_id AND st2.client_profile_id = cp.id ORDER BY st2.created_at LIMIT 1)
+      ) ORDER BY cp.last_name, cp.first_name, cp.id)
+      FROM public.client_profiles AS cp
+      WHERE cp.org_id = p_org_id
+        AND (
+          (p_client_profile_id IS NOT NULL AND cp.id = p_client_profile_id)
+          OR (p_client_profile_id IS NULL AND (
+            cp.id IN (SELECT ip.client_profile_id FROM in_period AS ip)
+            OR EXISTS (
+              SELECT 1 FROM public.ledger_accounts AS la2
+              LEFT JOIN public.students AS st3 ON st3.id = la2.student_id AND st3.org_id = p_org_id
+              WHERE la2.org_id = p_org_id
+                AND la2.account_type IN ('student', 'client_profile')
+                AND COALESCE(la2.client_profile_id, st3.client_profile_id) = cp.id
+            )
+          ))
+        )
+    ), '[]'::jsonb)
+  );
+$function$;
+
+-- =================================================================
+-- Marking HMO lines submitted (stage 7 S7, api/_shared/hmo-pipeline.js). The API checks first that
+-- every line is ready (covered, nothing missing); this writes one active insurance_submissions row
+-- per participant. A transaction-level lock per organisation serialises two marks that arrive
+-- together, and a line already marked is skipped (the active-row unique index). Trusts p_org_id and
+-- p_actor_user_id: server only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.mark_insurance_submissions(
+  p_org_id uuid,
+  p_lines jsonb,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_inserted jsonb;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('insurance_submissions:' || p_org_id::text, 0));
+
+  WITH requested AS (
+    SELECT DISTINCT ON (x.lesson_participant_id) x.lesson_participant_id, x.hmo_authorization_id
+    FROM jsonb_to_recordset(COALESCE(p_lines, '[]'::jsonb)) AS x(lesson_participant_id uuid, hmo_authorization_id uuid)
+    WHERE x.lesson_participant_id IS NOT NULL AND x.hmo_authorization_id IS NOT NULL
+  ),
+  inserted AS (
+    INSERT INTO public.insurance_submissions (org_id, lesson_participant_id, hmo_authorization_id, created_by)
+    SELECT p_org_id, r.lesson_participant_id, r.hmo_authorization_id, p_actor_user_id
+    FROM requested AS r
+    JOIN public.lesson_participants AS lp ON lp.id = r.lesson_participant_id AND lp.org_id = p_org_id
+    JOIN public.hmo_authorizations AS a ON a.id = r.hmo_authorization_id AND a.org_id = p_org_id
+    ON CONFLICT (org_id, lesson_participant_id) WHERE voided_at IS NULL AND rejected_at IS NULL DO NOTHING
+    RETURNING id, lesson_participant_id
+  )
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('id', i.id, 'lesson_participant_id', i.lesson_participant_id)), '[]'::jsonb)
+  INTO v_inserted
+  FROM inserted AS i;
+
+  RETURN jsonb_build_object('inserted', v_inserted);
+END;
+$function$;
+
+-- =================================================================
+-- Submitting a rejected HMO line again (stage 7 S7, owner decisions 2026-12-16;
+-- api/_shared/hmo-pipeline.js). The API checks first that the line can be submitted now and picks
+-- the authorization (p_authorization_id): the fund's one active authorization that covers the lesson
+-- today, which may be a newer one than the rejected row's. Under the same per-organisation lock as
+-- the marks, this checks that the rejected row is still open, that the participant has no active
+-- row, that the authorization is active and of the same fund, student and service, and that it has
+-- a free slot, then writes the new active row and resolves the rejection as 'resubmitted' in one
+-- transaction. Outcomes: 'resubmitted' (with submission_id), 'not_open', 'already_active',
+-- 'authorization_inactive', 'quota_used'. Trusts p_org_id and p_actor_user_id: server only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.resubmit_insurance_submission(
+  p_org_id uuid,
+  p_submission_id uuid,
+  p_authorization_id uuid,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_rejected public.insurance_submissions%ROWTYPE;
+  v_slots integer;
+  v_used integer;
+  v_new_id uuid;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('insurance_submissions:' || p_org_id::text, 0));
+
+  SELECT * INTO v_rejected
+  FROM public.insurance_submissions
+  WHERE id = p_submission_id AND org_id = p_org_id
+    AND voided_at IS NULL AND rejected_at IS NOT NULL AND resolution IS NULL
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'not_open');
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.insurance_submissions
+    WHERE org_id = p_org_id AND lesson_participant_id = v_rejected.lesson_participant_id
+      AND voided_at IS NULL AND rejected_at IS NULL
+  ) THEN
+    RETURN jsonb_build_object('outcome', 'already_active');
+  END IF;
+
+  SELECT target.authorized_lessons INTO v_slots
+  FROM public.hmo_authorizations AS target
+  JOIN public.hmo_authorizations AS original
+    ON original.id = v_rejected.hmo_authorization_id AND original.org_id = p_org_id
+  WHERE target.id = p_authorization_id AND target.org_id = p_org_id AND target.status = 'active'
+    AND target.provider_id = original.provider_id
+    AND target.student_id = original.student_id
+    AND target.service_id = original.service_id;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'authorization_inactive');
+  END IF;
+  SELECT count(*) INTO v_used
+  FROM public.insurance_submissions
+  WHERE org_id = p_org_id AND hmo_authorization_id = p_authorization_id
+    AND voided_at IS NULL AND rejected_at IS NULL;
+  IF COALESCE(v_slots, 0) <= v_used THEN
+    RETURN jsonb_build_object('outcome', 'quota_used');
+  END IF;
+
+  INSERT INTO public.insurance_submissions (org_id, lesson_participant_id, hmo_authorization_id, created_by)
+  VALUES (p_org_id, v_rejected.lesson_participant_id, p_authorization_id, p_actor_user_id)
+  RETURNING id INTO v_new_id;
+
+  UPDATE public.insurance_submissions
+  SET resolution = 'resubmitted', resolved_at = now(), resolved_by = p_actor_user_id
+  WHERE id = v_rejected.id;
+
+  RETURN jsonb_build_object('outcome', 'resubmitted', 'submission_id', v_new_id);
+END;
+$function$;
+
+-- The HMO lines whose lesson date changed after their submission (stage 7 S7f; owner decision
+-- 2026-12-22): a submitted line stays in the month it was submitted for, so the pipeline needs the
+-- lesson's date at the moment of submission. Nothing is copied at submission: the date is derived
+-- from history_log, from the participant's lesson then (the old value of its first lesson change
+-- after the submission) and that lesson's start then (the old value of its first start change after
+-- the submission; otherwise its start today, or the start it had when it was deleted). Returns only
+-- the lines whose local date differs today, with p_from/p_to those whose date then or today is in
+-- the range. Rejected lines are included: a rejection belongs to its submission's month.
+CREATE OR REPLACE FUNCTION public.hmo_moved_submissions(
+  p_org_id uuid,
+  p_from date DEFAULT NULL,
+  p_to date DEFAULT NULL,
+  p_time_zone text DEFAULT 'Asia/Jerusalem'
+)
+RETURNS TABLE (
+  submission_id uuid,
+  lesson_participant_id uuid,
+  submitted_lesson_id uuid,
+  submitted_start timestamptz,
+  current_lesson_id uuid,
+  current_start timestamptz
+)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+  WITH subs AS (
+    SELECT s.id, s.lesson_participant_id, s.submitted_at, p.lesson_instance_id AS current_lesson_id, li.datetime_start AS current_start
+    FROM public.insurance_submissions s
+    JOIN public.lesson_participants p ON p.org_id = s.org_id AND p.id = s.lesson_participant_id
+    JOIN public.lesson_instances li ON li.org_id = s.org_id AND li.id = p.lesson_instance_id
+    WHERE s.org_id = p_org_id AND s.voided_at IS NULL
+  ), at_submission AS (
+    SELECT subs.*, COALESCE((
+      SELECT NULLIF(h.old_values ->> 'lesson_instance_id', '')::uuid
+      FROM public.history_log h
+      WHERE h.org_id = p_org_id AND h.entity_table = 'lesson_participants' AND h.entity_id = subs.lesson_participant_id
+        AND h.operation = 'update' AND 'lesson_instance_id' = ANY (h.changed_fields) AND h.changed_at > subs.submitted_at
+      ORDER BY h.changed_at, h.id
+      LIMIT 1
+    ), subs.current_lesson_id) AS submitted_lesson_id
+    FROM subs
+  ), dated AS (
+    SELECT a.*, COALESCE(
+      (
+        SELECT NULLIF(h.old_values ->> 'datetime_start', '')::timestamptz
+        FROM public.history_log h
+        WHERE h.org_id = p_org_id AND h.entity_table = 'lesson_instances' AND h.entity_id = a.submitted_lesson_id
+          AND h.operation = 'update' AND 'datetime_start' = ANY (h.changed_fields) AND h.changed_at > a.submitted_at
+        ORDER BY h.changed_at, h.id
+        LIMIT 1
+      ),
+      (SELECT li.datetime_start FROM public.lesson_instances li WHERE li.org_id = p_org_id AND li.id = a.submitted_lesson_id),
+      (
+        SELECT NULLIF(h.old_values ->> 'datetime_start', '')::timestamptz
+        FROM public.history_log h
+        WHERE h.org_id = p_org_id AND h.entity_table = 'lesson_instances' AND h.entity_id = a.submitted_lesson_id
+          AND h.operation = 'delete'
+        ORDER BY h.changed_at DESC, h.id
+        LIMIT 1
+      )
+    ) AS submitted_start
+    FROM at_submission a
+  )
+  SELECT d.id, d.lesson_participant_id, d.submitted_lesson_id, d.submitted_start, d.current_lesson_id, d.current_start
+  FROM dated d
+  WHERE d.submitted_start IS NOT NULL
+    AND (d.submitted_start AT TIME ZONE p_time_zone)::date <> (d.current_start AT TIME ZONE p_time_zone)::date
+    AND (
+      p_from IS NULL OR p_to IS NULL
+      OR (d.submitted_start AT TIME ZONE p_time_zone)::date BETWEEN p_from AND p_to
+      OR (d.current_start AT TIME ZONE p_time_zone)::date BETWEEN p_from AND p_to
+    );
+$function$;
+
+-- =================================================================
+-- Saving and cancelling a leave entry (owner decision 2026-12-22; api/employee-leave). One
+-- transaction each: the entry, its leave days and their balance usage are written together, so a
+-- failure in the middle leaves nothing half saved (before, an edit could leave an approved leave
+-- with no days, and pay was silently wrong). The API checks first the employee, the dates and the
+-- conflicts, and builds p_days (buildLeaveDayRows; empty unless the entry is approved). A save
+-- inserts the entry when p_entry_id is NULL, otherwise updates it and rebuilds its days and usage.
+-- A day with a balance delta gets one 'usage' balance event. Trust p_org_id and p_actor_user_id:
+-- server only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.save_employee_leave_entry(
+  p_org_id uuid,
+  p_entry_id uuid,
+  p_entry jsonb,
+  p_days jsonb,
+  p_actor_user_id uuid
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_entry_id uuid := p_entry_id;
+  v_employee_id uuid := (p_entry ->> 'employee_id')::uuid;
+BEGIN
+  IF v_entry_id IS NULL THEN
+    INSERT INTO public.employee_leave_entries (
+      org_id, employee_id, leave_type, status, duration_mode, half_day_part, start_date, end_date,
+      reason, notes, source_type, approved_by, created_by, updated_by, metadata
+    )
+    VALUES (
+      p_org_id, v_employee_id, p_entry ->> 'leave_type', p_entry ->> 'status', p_entry ->> 'duration_mode',
+      p_entry ->> 'half_day_part', (p_entry ->> 'start_date')::date, (p_entry ->> 'end_date')::date,
+      p_entry ->> 'reason', p_entry ->> 'notes', p_entry ->> 'source_type', p_actor_user_id, p_actor_user_id,
+      p_actor_user_id, COALESCE(p_entry -> 'metadata', '{}'::jsonb)
+    )
+    RETURNING id INTO v_entry_id;
+  ELSE
+    UPDATE public.employee_leave_entries
+    SET employee_id = v_employee_id,
+        leave_type = p_entry ->> 'leave_type',
+        status = p_entry ->> 'status',
+        duration_mode = p_entry ->> 'duration_mode',
+        half_day_part = p_entry ->> 'half_day_part',
+        start_date = (p_entry ->> 'start_date')::date,
+        end_date = (p_entry ->> 'end_date')::date,
+        reason = p_entry ->> 'reason',
+        notes = p_entry ->> 'notes',
+        source_type = p_entry ->> 'source_type',
+        approved_by = p_actor_user_id,
+        updated_by = p_actor_user_id,
+        updated_at = now(),
+        metadata = COALESCE(p_entry -> 'metadata', '{}'::jsonb)
+    WHERE id = v_entry_id AND org_id = p_org_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'leave_entry_not_found' USING ERRCODE = 'P0002';
+    END IF;
+    DELETE FROM public.employee_leave_balance_events WHERE org_id = p_org_id AND leave_entry_id = v_entry_id;
+    DELETE FROM public.employee_leave_days WHERE org_id = p_org_id AND leave_entry_id = v_entry_id;
+  END IF;
+
+  WITH days AS (
+    INSERT INTO public.employee_leave_days (
+      org_id, leave_entry_id, employee_id, leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata
+    )
+    SELECT p_org_id, v_entry_id, v_employee_id, d.leave_date, d.day_portion, d.leave_type,
+      d.balance_days_delta, d.pay_fraction, d.metadata
+    FROM jsonb_to_recordset(COALESCE(p_days, '[]'::jsonb)) AS d(
+      leave_date date, day_portion text, leave_type text, balance_days_delta numeric, pay_fraction numeric, metadata jsonb
+    )
+    RETURNING id, leave_date, leave_type, balance_days_delta, pay_fraction, day_portion
+  )
+  INSERT INTO public.employee_leave_balance_events (
+    org_id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date,
+    notes, created_by, metadata
+  )
+  SELECT p_org_id, v_employee_id, v_entry_id, days.id, 'usage', days.leave_type, days.balance_days_delta,
+    days.leave_date, p_entry ->> 'notes', p_actor_user_id,
+    jsonb_build_object('pay_fraction', days.pay_fraction, 'day_portion', days.day_portion)
+  FROM days
+  WHERE days.balance_days_delta <> 0;
+
+  RETURN v_entry_id;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.cancel_employee_leave_entry(
+  p_org_id uuid,
+  p_entry_id uuid,
+  p_actor_user_id uuid
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+BEGIN
+  UPDATE public.employee_leave_entries
+  SET status = 'cancelled', updated_by = p_actor_user_id, updated_at = now()
+  WHERE id = p_entry_id AND org_id = p_org_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'leave_entry_not_found' USING ERRCODE = 'P0002';
+  END IF;
+  DELETE FROM public.employee_leave_balance_events WHERE org_id = p_org_id AND leave_entry_id = p_entry_id;
+  DELETE FROM public.employee_leave_days WHERE org_id = p_org_id AND leave_entry_id = p_entry_id;
+END;
+$function$;
+
+-- =================================================================
 -- Students roster (api/students-list, the list GET)
 -- =================================================================
 -- Filters, sorts and pages the students of one organisation in a single query, so the API never
@@ -6732,8 +6568,8 @@ CREATE INDEX IF NOT EXISTS "RateHistory_employee_basis_effective_date_idx"
 -- ordered page and the total; the API loads the full rows of that page.
 --
 -- Same rules as the JavaScript implementation it replaces:
---   - only students with a client profile; status filters client_profiles.is_active
---     ('active' default, 'inactive', 'all');
+--   - only students with a client profile; status filters the client's status today
+--     (client_status_today: 'active' default, 'inactive', 'all');
 --   - tag: the profile's tags contain p_tag_id;
 --   - search: p_search_primary (the first term, lower case) in any of first, middle and last name,
 --     identity number, phone or email; with several terms, every term in the joined text. An
@@ -6857,13 +6693,14 @@ AS $function$
     JOIN public.client_profiles AS cp
       ON cp.id = s.client_profile_id
      AND cp.org_id = p_org_id
+    JOIN public.client_status_today AS cst ON cst.client_profile_id = cp.id
     LEFT JOIN primary_schedule AS ps ON ps.student_id = s.id
     LEFT JOIN schedule_summary AS ss ON ss.student_id = s.id
     WHERE s.org_id = p_org_id
       AND CASE COALESCE(p_status, 'active')
         WHEN 'all' THEN true
-        WHEN 'inactive' THEN cp.is_active = false
-        ELSE cp.is_active = true
+        WHEN 'inactive' THEN cst.is_active = false
+        ELSE cst.is_active = true
       END
       AND (p_tag_id IS NULL OR cp.tags @> ARRAY[p_tag_id])
       AND (
@@ -6960,6 +6797,8 @@ REVOKE ALL ON FUNCTION public.create_organization(text) FROM PUBLIC, anon, authe
 GRANT EXECUTE ON FUNCTION public.create_organization(text) TO authenticated;
 REVOKE ALL ON FUNCTION public.get_active_org_id() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.get_active_org_id() TO authenticated;
+REVOKE ALL ON FUNCTION public.purge_expired_audit_log() FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.purge_expired_audit_log() TO service_role;
 REVOKE ALL ON FUNCTION public.get_public_base_tables() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.get_public_base_tables() TO service_role;
 REVOKE ALL ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
@@ -6970,14 +6809,18 @@ REVOKE ALL ON FUNCTION public.schema_introspection_v1() FROM PUBLIC, anon, authe
 GRANT EXECUTE ON FUNCTION public.schema_introspection_v1() TO service_role;
 REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) TO service_role;
-REVOKE ALL ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid) TO service_role;
-REVOKE ALL ON FUNCTION public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb) TO service_role;
-REVOKE ALL ON FUNCTION public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb) TO service_role;
+REVOKE ALL ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) TO service_role;
+REVOKE ALL ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.hmo_moved_submissions(uuid, date, date, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.hmo_moved_submissions(uuid, date, date, text) TO service_role;
+REVOKE ALL ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) TO service_role;
 `;

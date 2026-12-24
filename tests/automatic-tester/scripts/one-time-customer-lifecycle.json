@@ -43,11 +43,11 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Verify we landed on the dashboard",
+          "id": "assert-calendar",
+          "description": "Verify we landed on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -81,7 +81,7 @@
     {
       "id": "create-one-time-customer",
       "name": "Create New One-Time Customer",
-      "description": "Open the new-customer form, fill in details, and save.",
+      "description": "Open the new-customer form, check that a phone or an email is required (in the dialog and in the API), fill in details, and save.",
       "steps": [
         {
           "id": "click-add",
@@ -109,6 +109,28 @@
           "action": "fill",
           "selector": "#client-last-name",
           "value": "{{OTC_LAST}}"
+        },
+        {
+          "id": "submit-without-contact",
+          "description": "Try to save with no phone and no email",
+          "action": "click",
+          "selector": "[role='dialog'] button[type='submit']"
+        },
+        {
+          "id": "assert-contact-required",
+          "description": "The dialog asks for a phone or an email and stays open",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] :text('יש להזין טלפון או אימייל.')"
+        },
+        {
+          "id": "api-rejects-client-without-contact",
+          "description": "The API also refuses a client with no phone and no email",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/client-profiles",
+          "body": { "org_id": "{{TEST_ORG_ID}}", "first_name": "{{OTC_FIRST}}", "last_name": "{{OTC_LAST}}" },
+          "expectedStatus": 400,
+          "expectedFields": { "message": "missing_contact" }
         },
         {
           "id": "fill-phone",

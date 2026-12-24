@@ -73,13 +73,5 @@ export async function buildAttendanceTransitionAuditChanges(preview) {
     });
   }
 
-  if (preview.projected?.hmo_task_id_to_resolve) {
-    changes.push({
-      field: 'hmo_task_resolved',
-      before: false,
-      after: true,
-    });
-  }
-
   return changes;
 }

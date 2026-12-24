@@ -2,7 +2,7 @@
   "meta": {
     "id": "hmo-claiming",
     "name": "HMO Claiming – End to End",
-    "description": "Full HMO claiming flow: create provider + track → assign authorization to student → create lesson → mark attended → open financials claims tab → create draft batch → submit batch.",
+    "description": "The HMO pipeline end to end: a fund and track, an authorization for the student, lessons marked attended; the funds tab marks the current month's line submitted and records the fund's payment; the API marks, voids and pays the previous month.",
     "version": "1.0.1",
     "last_validated_at": "2026-05-25T12:25:27Z",
     "author": "claude-ai",
@@ -19,7 +19,10 @@
         "POST /api/hmo-authorizations",
         "POST /api/lesson-instances",
         "PUT /api/calendar-attendance",
-        "POST /api/billing"
+        "POST /api/billing",
+        "GET /api/billing",
+        "PUT /api/calendar/instances",
+        "POST /api/calendar/attendance"
       ]
     }
   },
@@ -67,17 +70,15 @@
           "storeField": "0.id"
         },
         {
-          "id": "ensure-service-price-direct",
+          "id": "ensure-service-price",
           "action": "apiCall",
-          "description": "Direct Supabase PATCH to ensure the selected service has a default customer charge. Billing blocks lesson ledger creation when this is missing, even for fully HMO-covered lessons.",
-          "method": "PATCH",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/Services?id=eq.{{SERVICE_ID}}&org_id=eq.{{TEST_ORG_ID}}",
-          "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=minimal"
-          },
+          "description": "Give the selected service a price in force since the beginning through PUT /api/services (a price is a version from a date). Billing blocks lesson ledger creation when the service has no price on the lesson date, even for fully HMO-covered lessons.",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
           "body": {
+            "org_id": "{{TEST_ORG_ID}}",
             "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
             "payment_model": "fixed_rate"
           }
         }
@@ -122,7 +123,9 @@
             "availability_windows": [],
             "metadata": {}
           },
-          "ignoreStatus": [409]
+          "ignoreStatus": [
+            409
+          ]
         },
         {
           "id": "seed-instructor-lesson-rate",
@@ -182,7 +185,9 @@
             "name": "{{HMO_PROVIDER_NAME}} {{RUN_ID}}",
             "is_active": true
           },
-          "ignoreStatus": [409]
+          "ignoreStatus": [
+            409
+          ]
         },
         {
           "id": "resolve-provider-id",
@@ -210,7 +215,9 @@
             "default_insurer_claim_amount": 10000,
             "default_post_coverage_policy": "service_default"
           },
-          "ignoreStatus": [409]
+          "ignoreStatus": [
+            409
+          ]
         },
         {
           "id": "resolve-track-id",
@@ -229,6 +236,25 @@
       "description": "Creates an active HMO authorization tying the student to the provider track. Gracefully handles re-runs: ignores 409 (overlap conflict) and 500, then fetches the authorization ID via GET.",
       "steps": [
         {
+          "id": "create-authorization-without-start",
+          "action": "apiCall",
+          "description": "An authorization without a start date is refused: without one every earlier lesson of the student in the service would take its slots (1.ה, 2026-12-22)",
+          "method": "POST",
+          "endpoint": "/api/hmo-authorizations",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "student_id": "{{HMO_STUDENT_UUID}}",
+            "provider_id": "{{HMO_PROVIDER_ID}}",
+            "provider_track_id": "{{HMO_TRACK_ID}}",
+            "authorized_lessons": 10,
+            "status": "active"
+          },
+          "expectedStatus": 400,
+          "expectedFields": {
+            "message": "missing_valid_from"
+          }
+        },
+        {
           "id": "create-authorization",
           "action": "apiCall",
           "description": "Create an active HMO authorization – ignore 409/500 if one already exists",
@@ -240,9 +266,13 @@
             "provider_id": "{{HMO_PROVIDER_ID}}",
             "provider_track_id": "{{HMO_TRACK_ID}}",
             "authorized_lessons": 10,
+            "valid_from": "{{PREV_MONTH_FIRST_DAY}}",
             "status": "active"
           },
-          "ignoreStatus": [409, 500]
+          "ignoreStatus": [
+            409,
+            500
+          ]
         },
         {
           "id": "resolve-authorization-id",
@@ -252,6 +282,40 @@
           "endpoint": "/api/hmo-authorizations?org_id={{TEST_ORG_ID}}&student_id={{HMO_STUDENT_UUID}}",
           "store": "AUTHORIZATION_ID",
           "storeField": "authorizations.0.id"
+        },
+        {
+          "id": "assert-authorization-follows-track",
+          "action": "apiCall",
+          "description": "An authorization saved without amounts stores none: it follows the track's amounts on each lesson date (stage 7 S5, migration 0013)",
+          "method": "GET",
+          "endpoint": "/api/hmo-authorizations?org_id={{TEST_ORG_ID}}&student_id={{HMO_STUDENT_UUID}}",
+          "expectedFields": {
+            "authorizations.0.covered_customer_charge_amount": null,
+            "authorizations.0.covered_insurer_claim_amount": null
+          }
+        },
+        {
+          "id": "track-price-from-2099",
+          "action": "apiCall",
+          "description": "A track price from 2099-01-01 is saved as a dated version (this run's track only); the authorization follows the track, so the save lists none it does not reach",
+          "method": "PUT",
+          "endpoint": "/api/settings/medical-providers",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "entity": "track",
+            "id": "{{HMO_TRACK_ID}}",
+            "provider_id": "{{HMO_PROVIDER_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "name": "{{HMO_TRACK_NAME}} {{RUN_ID}}",
+            "payment_mode": "fully_paid_by_hmo",
+            "default_post_coverage_policy": "service_default",
+            "default_customer_charge_amount": 0,
+            "default_insurer_claim_amount": 12000,
+            "price_effective_date": "2099-01-01"
+          },
+          "expectedFields": {
+            "authorizations_not_following.length": 0
+          }
         }
       ]
     },
@@ -272,11 +336,19 @@
             "duration_minutes": 45,
             "instructor_employee_id": "{{INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
-            "student_ids": ["{{HMO_STUDENT_UUID}}"]
+            "student_ids": [
+              "{{HMO_STUDENT_UUID}}"
+            ]
           },
           "stores": [
-            { "variable": "CURR_INSTANCE_ID",   "field": "id" },
-            { "variable": "CURR_PARTICIPANT_ID", "field": "participants.0.id" }
+            {
+              "variable": "CURR_INSTANCE_ID",
+              "field": "id"
+            },
+            {
+              "variable": "CURR_PARTICIPANT_ID",
+              "field": "participants.0.id"
+            }
           ]
         },
         {
@@ -311,11 +383,19 @@
             "duration_minutes": 45,
             "instructor_employee_id": "{{INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
-            "student_ids": ["{{HMO_STUDENT_UUID}}"]
+            "student_ids": [
+              "{{HMO_STUDENT_UUID}}"
+            ]
           },
           "stores": [
-            { "variable": "PREV_INSTANCE_ID",   "field": "id" },
-            { "variable": "PREV_PARTICIPANT_ID", "field": "participants.0.id" }
+            {
+              "variable": "PREV_INSTANCE_ID",
+              "field": "id"
+            },
+            {
+              "variable": "PREV_PARTICIPANT_ID",
+              "field": "participants.0.id"
+            }
           ]
         },
         {
@@ -336,13 +416,38 @@
           "action": "sleep",
           "ms": 2000,
           "description": "Allow both billing ledger entries to sync before opening the UI"
+        },
+        {
+          "id": "authorization-counts-live",
+          "action": "apiCall",
+          "description": "The authorization's used lessons come from the live charges: the two attended lessons take two of its ten slots",
+          "method": "GET",
+          "endpoint": "/api/hmo-authorizations?org_id={{TEST_ORG_ID}}&student_id={{HMO_STUDENT_UUID}}",
+          "expectedFields": {
+            "authorizations.0.lesson_counts.consumed_lessons": 2,
+            "authorizations.0.lesson_counts.reserved_lessons": 0,
+            "authorizations.0.lesson_counts.available_lessons_to_book": 8
+          }
+        },
+        {
+          "id": "calendar-badge-counts-live",
+          "action": "apiCall",
+          "description": "The calendar HMO badge counts from the live engine: two attended lessons took two of the 10 slots, so 8 remain (it used to count old ledger rows nothing writes, and always showed 10)",
+          "method": "GET",
+          "endpoint": "/api/lesson-instances/{{CURR_INSTANCE_ID}}?org_id={{TEST_ORG_ID}}",
+          "expectedStatus": 200,
+          "expectedFields": {
+            "participants.0.hmo_coverage.status": "covered",
+            "participants.0.hmo_coverage.authorized_lessons": 10,
+            "participants.0.hmo_coverage.remaining_authorized_lessons": 8
+          }
         }
       ]
     },
     {
-      "id": "ui-claims-navigate",
-      "name": "UI – Open financials claims tab",
-      "description": "Navigates to the financials page and switches to the funder claims tab. The page defaults to the current month.",
+      "id": "ui-pipeline-open",
+      "name": "UI – Open the funds tab on this run's fund",
+      "description": "The financials page opens on the current month; the funds tab lists the month's funds with their progress, and picking this run's fund opens its month on the lines that need attention.",
       "steps": [
         {
           "id": "navigate-to-financials",
@@ -351,198 +456,976 @@
           "description": "Navigate to the financials page"
         },
         {
-          "id": "click-claims-tab",
+          "id": "click-funds-tab",
           "action": "click",
-          "selector": "button[role='tab']:has-text('תביעות גורם מממן')",
-          "description": "Switch to the funder claims tab"
+          "selector": "button[role='tab']:has-text('גורמים מממנים')",
+          "description": "Switch to the funds tab"
         },
         {
-          "id": "wait-claims-loaded",
+          "id": "pick-provider",
+          "action": "click",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "Pick this run's fund in the funds rail"
+        },
+        {
+          "id": "assert-rail-next",
+          "action": "assert",
+          "type": "text",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "value": "הבא: שורה אחת מוכנה להגשה",
+          "description": "The rail says what comes next for the fund"
+        },
+        {
+          "id": "wait-line",
           "action": "waitForSelector",
-          "selector": "h3:has-text('שורות מוכנות לדרישה')",
-          "description": "Wait for the claimable rows panel to appear"
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']",
+          "description": "The current month's attended lesson is a line"
         },
         {
-          "id": "screenshot-claims-tab",
+          "id": "assert-line-ready",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']",
+          "value": "מוכן",
+          "description": "The line is ready to submit"
+        },
+        {
+          "id": "assert-line-identity",
+          "action": "assert",
+          "type": "visible",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}'] button[title='לחיצה מעתיקה']:has-text('999{{RUN_NUMERIC_ID}}')",
+          "description": "The line shows the student's identity number as a value that copies on a click"
+        },
+        {
+          "id": "assert-next-step",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-next-step']",
+          "value": "הצעד הבא: לסמן שורה אחת כהוגשו",
+          "description": "The next step is to mark the ready line submitted"
+        },
+        {
+          "id": "screenshot-pipeline",
           "action": "screenshot",
-          "name": "hmo-claims-tab-current-month"
+          "name": "hmo-pipeline-current-month"
         }
       ]
     },
     {
-      "id": "ui-claims-current-month",
-      "name": "UI – Claim current month's lesson",
-      "description": "Selects the current-month claimable row, creates a draft batch, submits it, and verifies no draft remains. Page is already on the current month.",
+      "id": "ui-pipeline-mark-and-pay",
+      "name": "UI – Mark the line submitted and record the fund's payment",
+      "description": "The ready line is selected by default; the next step marks it submitted once and the fund then waits for its payment. The payment dialog shows the month after the payment, and saving makes the month paid in full.",
       "steps": [
         {
-          "id": "curr-select-all",
+          "id": "click-mark",
           "action": "click",
-          "selector": "div:has(button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')) button:has-text('בחר הכל')",
-          "description": "Select all claimable rows for the HMO provider in the current month"
+          "selector": "[data-testid='hmo-next-step'] button:has-text('סימון 1 כהוגשו')",
+          "description": "Mark the one ready line submitted"
         },
         {
-          "id": "curr-wait-create-button",
+          "id": "show-submitted",
+          "action": "click",
+          "selector": "button[aria-pressed]:has-text('הוגש ·')",
+          "description": "Show the submitted lines"
+        },
+        {
+          "id": "assert-line-submitted",
           "action": "waitForSelector",
-          "selector": "button:has-text('צור טיוטה מ')",
-          "description": "Wait for the create-draft button to appear with a row count"
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']:has-text('הוגש')",
+          "description": "The line is submitted"
         },
         {
-          "id": "curr-create-batch",
-          "action": "click",
-          "selector": "button:has-text('צור טיוטה מ')",
-          "description": "Create the draft batch for current month"
+          "id": "assert-not-paid",
+          "action": "waitForSelector",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}'):has-text('הוגש · ממתין לתשלום')",
+          "description": "The fund waits for its payment"
         },
         {
-          "id": "curr-sleep-after-create",
+          "id": "assert-no-banner-payment",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[data-testid='hmo-next-step'] button:has-text('רישום תשלום')",
+          "description": "The banner does not repeat the payment button; the header one stands out instead"
+        },
+        {
+          "id": "settle-buttons",
           "action": "sleep",
-          "ms": 1500,
-          "description": "Wait for the batch to appear in the list"
+          "ms": 500,
+          "description": "Let the header button finish its color change before the screenshot"
         },
         {
-          "id": "curr-assert-submit-visible",
+          "id": "screenshot-waiting-payment",
+          "action": "screenshot",
+          "name": "hmo-pipeline-waiting-payment"
+        },
+        {
+          "id": "open-payment",
+          "action": "click",
+          "selector": "[data-testid='hmo-record-payment']",
+          "description": "Open the payment dialog from the header button, the main action while the month waits for its payment"
+        },
+        {
+          "id": "fill-amount",
+          "action": "fill",
+          "selector": "#hmo-payment-amount",
+          "value": "100",
+          "description": "₪100 received (the track's claim)"
+        },
+        {
+          "id": "assert-preview-paid",
           "action": "assert",
           "type": "visible",
-          "selector": "button:has-text('שלח לגורם מממן')",
-          "description": "Assert the newly created draft batch shows the submit button"
+          "selector": "[role='dialog'] >> text=שולם במלואו",
+          "description": "The preview says the month will be paid in full"
         },
         {
-          "id": "curr-click-submit",
+          "id": "save-payment",
           "action": "click",
-          "selector": "button:has-text('שלח לגורם מממן')",
-          "first": true,
-          "description": "Open the submit dialog for the current-month draft batch"
+          "selector": "[role='dialog'] button:has-text('שמירה')",
+          "description": "Save the payment"
         },
         {
-          "id": "curr-wait-dialog",
-          "action": "waitForSelector",
-          "selector": "[role='dialog']",
-          "description": "Wait for the submit dialog to open"
-        },
-        {
-          "id": "curr-confirm-submit",
-          "action": "click",
-          "selector": "[role='dialog'] button:has-text('סמן כנשלח')",
-          "description": "Confirm submission in the dialog"
-        },
-        {
-          "id": "curr-wait-dialog-closed",
+          "id": "wait-dialog-closed",
           "action": "waitForSelector",
           "selector": "[role='dialog']",
           "state": "hidden",
-          "description": "Wait for the dialog to close after submission"
+          "description": "The dialog closes"
         },
         {
-          "id": "curr-assert-no-submit",
-          "action": "assert",
-          "type": "visible",
-          "selector": "button:has-text('שלח לגורם מממן')",
-          "not": true,
-          "description": "No more draft batches with a submit button remain in the current month"
+          "id": "assert-paid",
+          "action": "waitForSelector",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}'):has-text('שולם במלואו')",
+          "description": "The month is paid in full"
         },
         {
-          "id": "screenshot-current-submitted",
+          "id": "screenshot-paid",
           "action": "screenshot",
-          "name": "hmo-current-month-submitted"
+          "name": "hmo-pipeline-paid"
         }
       ]
     },
     {
-      "id": "ui-claims-prev-month",
-      "name": "UI – Navigate to previous month and claim its lesson",
-      "description": "Clicks 'הקודם' to go to the previous month, verifies the prev-month lesson appears as claimable, then creates and submits a draft batch. This validates that month navigation works correctly.",
+      "id": "api-hmo-pipeline-month",
+      "name": "API – The HMO pipeline month (stage 7 S7)",
+      "description": "The fund's month from the live charges: the previous month's attended lesson is ready; marking it submitted happens once; a payment for the service month makes the month paid; voiding the mark puts the line back to ready.",
       "steps": [
         {
-          "id": "click-prev-month",
+          "id": "month-ready",
+          "action": "apiCall",
+          "description": "The previous month's attended lesson is ready to submit, at the track's claim amount",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.length": 1,
+            "lines.0.lesson_participant_id": "{{PREV_PARTICIPANT_ID}}",
+            "lines.0.stage": "ready",
+            "lines.0.claim_amount": 10000,
+            "totals.ready.count": 1,
+            "payment.status": "nothing_submitted"
+          }
+        },
+        {
+          "id": "mark-submitted",
+          "action": "apiCall",
+          "description": "Marking the line submitted",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "mark_hmo_submitted",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "lesson_participant_ids": [
+              "{{PREV_PARTICIPANT_ID}}"
+            ]
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "submitted": 1,
+            "skipped.length": 0
+          }
+        },
+        {
+          "id": "mark-again",
+          "action": "apiCall",
+          "description": "Marking it again (a double click) marks nothing new",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "mark_hmo_submitted",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "lesson_participant_ids": [
+              "{{PREV_PARTICIPANT_ID}}"
+            ]
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "submitted": 0,
+            "skipped.length": 1
+          }
+        },
+        {
+          "id": "month-submitted",
+          "action": "apiCall",
+          "description": "The line is submitted and the month expects the fund's payment",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "submitted",
+            "payment.expected": 10000,
+            "payment.received": 0,
+            "payment.status": "not_paid"
+          },
+          "store": "HMO_SUBMISSION_ID",
+          "storeField": "lines.0.submission.id"
+        },
+        {
+          "id": "payment-too-large",
+          "action": "apiCall",
+          "description": "A fund payment above what the ledger stores (₪20,000,000) is refused with a support code, not cut or saved as zero",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "record_hmo_payment",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "service_month": "{{PREV_MONTH_KEY}}",
+            "amount": 2000000001,
+            "idempotency_key": "hmo-too-large-{{RUN_ID}}"
+          },
+          "expectedStatus": 422,
+          "expectedFields": {
+            "message": "amount_too_large"
+          }
+        },
+        {
+          "id": "record-payment",
+          "action": "apiCall",
+          "description": "₪100 received from the fund for the previous month",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "record_hmo_payment",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "service_month": "{{PREV_MONTH_KEY}}",
+            "amount": 10000,
+            "idempotency_key": "hmo-month-{{RUN_ID}}"
+          },
+          "expectedStatus": 201,
+          "expectedFields": {
+            "duplicate": false
+          }
+        },
+        {
+          "id": "month-paid",
+          "action": "apiCall",
+          "description": "The month is paid in full",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "payment.received": 10000,
+            "payment.status": "paid"
+          }
+        },
+        {
+          "id": "void-mark",
+          "action": "apiCall",
+          "description": "Voiding the mark (made by mistake)",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "void_hmo_submission",
+            "submission_id": "{{HMO_SUBMISSION_ID}}"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "voided": "{{HMO_SUBMISSION_ID}}"
+          }
+        },
+        {
+          "id": "void-again",
+          "action": "apiCall",
+          "description": "A voided mark cannot be voided again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "void_hmo_submission",
+            "submission_id": "{{HMO_SUBMISSION_ID}}"
+          },
+          "expectedStatus": 404,
+          "expectedFields": {
+            "message": "submission_not_found"
+          }
+        },
+        {
+          "id": "month-ready-again",
+          "action": "apiCall",
+          "description": "The line is ready again",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "ready",
+            "totals.submitted.count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-hmo-pipeline-rejection",
+      "name": "API – A line the fund rejected (stage 7 S7, a partly paid month)",
+      "description": "Owner decisions 2026-12-16: a rejected line leaves the expected amount and the client pays the copay by default, or the full price; it is submitted again or closed; the month cannot be closed with a gap while a rejected line is open; a rejection is never voided.",
+      "steps": [
+        {
+          "id": "mark-for-rejection",
+          "action": "apiCall",
+          "description": "Marking the line submitted again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "mark_hmo_submitted",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "lesson_participant_ids": [
+              "{{PREV_PARTICIPANT_ID}}"
+            ]
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "submitted": 1
+          }
+        },
+        {
+          "id": "month-before-rejection",
+          "action": "apiCall",
+          "description": "The line is submitted",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "submitted"
+          },
+          "store": "HMO_REJECTED_ID",
+          "storeField": "lines.0.submission.id"
+        },
+        {
+          "id": "reject",
+          "action": "apiCall",
+          "description": "The fund rejected the line",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "reject_hmo_submission",
+            "submission_id": "{{HMO_REJECTED_ID}}",
+            "reason": "חסר אישור"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "rejected": "{{HMO_REJECTED_ID}}"
+          }
+        },
+        {
+          "id": "reject-again",
+          "action": "apiCall",
+          "description": "A rejected line cannot be rejected again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "reject_hmo_submission",
+            "submission_id": "{{HMO_REJECTED_ID}}",
+            "reason": "שוב"
+          },
+          "expectedStatus": 404,
+          "expectedFields": {
+            "message": "submission_not_found"
+          }
+        },
+        {
+          "id": "month-rejected",
+          "action": "apiCall",
+          "description": "The line is rejected and leaves the expected amount; the client pays the copay",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "rejected",
+            "lines.0.rejection.client_charge": "copay",
+            "lines.0.rejection.reason": "חסר אישור",
+            "lines.0.reasons.length": 0,
+            "totals.rejected.count": 1,
+            "payment.expected": 0,
+            "payment.can_close_with_gap": false
+          }
+        },
+        {
+          "id": "open-months",
+          "action": "apiCall",
+          "description": "The months that may be open load",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_open_months",
+          "expectedStatus": 200
+        },
+        {
+          "id": "balances-bad-month",
+          "action": "apiCall",
+          "description": "A month's balances need a valid month",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month_balances&month=2026-13",
+          "expectedStatus": 400,
+          "expectedFields": {
+            "message": "invalid_month"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ui-open-months",
+      "name": "UI – Open previous months: the fund's open month opens from the rail",
+      "description": "The previous month has a rejected line still open, so \"פתוחים מחודשים קודמים\" lists this run's fund once its months are checked; its popover lists the month, and choosing it opens the fund in that month. Entering the tab again loads the open months again.",
+      "steps": [
+        {
+          "id": "navigate-to-financials",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/financials",
+          "description": "Navigate to the financials page"
+        },
+        {
+          "id": "click-payroll-tab",
           "action": "click",
-          "selector": "button:has-text('הקודם')",
-          "description": "Navigate to the previous month"
+          "selector": "button[role='tab']:has-text('שכר')",
+          "description": "Leave the funds tab, so entering it again loads the open months again"
         },
         {
-          "id": "sleep-month-load",
-          "action": "sleep",
-          "ms": 1500,
-          "description": "Wait for the previous month's claim data to load"
+          "id": "click-funds-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('גורמים מממנים')",
+          "description": "Switch to the funds tab"
         },
         {
-          "id": "prev-assert-claimable-row",
+          "id": "wait-open-fund",
           "action": "waitForSelector",
-          "selector": "div:has(button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')) button:has-text('בחר הכל')",
-          "description": "Assert that the previous month's lesson appears as a claimable row"
+          "selector": "section[aria-label='פתוחים מחודשים קודמים'] [data-testid='hmo-open-fund-{{HMO_PROVIDER_ID}}']",
+          "timeout": 60000,
+          "description": "This run's fund is listed once its months are checked"
         },
         {
-          "id": "screenshot-prev-month",
+          "id": "assert-open-fund",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-open-fund-{{HMO_PROVIDER_ID}}']",
+          "value": "חודש פתוח אחד",
+          "description": "One open month"
+        },
+        {
+          "id": "open-popover",
+          "action": "click",
+          "selector": "[data-testid='hmo-open-fund-{{HMO_PROVIDER_ID}}']",
+          "description": "Open the fund's open months"
+        },
+        {
+          "id": "screenshot-open-months",
           "action": "screenshot",
-          "name": "hmo-claims-tab-prev-month"
+          "name": "hmo-open-months"
         },
         {
-          "id": "prev-select-all",
+          "id": "pick-month",
           "action": "click",
-          "selector": "div:has(button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')) button:has-text('בחר הכל')",
-          "description": "Select all claimable rows for the HMO provider in the previous month"
+          "selector": "[data-radix-popper-content-wrapper] button:has-text('1 נדחתה')",
+          "description": "Choose the month"
         },
         {
-          "id": "prev-wait-create-button",
+          "id": "assert-fund-month",
           "action": "waitForSelector",
-          "selector": "button:has-text('צור טיוטה מ')",
-          "description": "Wait for the create-draft button to appear with a row count"
+          "selector": "[data-testid='hmo-line-{{PREV_PARTICIPANT_ID}}']:has-text('נדחה')",
+          "description": "The fund's previous month is open, with its rejected line"
         },
         {
-          "id": "prev-create-batch",
-          "action": "click",
-          "selector": "button:has-text('צור טיוטה מ')",
-          "description": "Create the draft batch for previous month"
-        },
-        {
-          "id": "prev-sleep-after-create",
-          "action": "sleep",
-          "ms": 1500,
-          "description": "Wait for the batch to appear in the list"
-        },
-        {
-          "id": "prev-assert-submit-visible",
+          "id": "assert-fund-selected",
           "action": "assert",
           "type": "visible",
-          "selector": "button:has-text('שלח לגורם מממן')",
-          "description": "Assert the newly created draft batch shows the submit button"
+          "selector": "h2:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "This run's fund is the one shown"
+        }
+      ]
+    },
+    {
+      "id": "api-hmo-pipeline-rejection-handled",
+      "name": "API – Handling the rejected line (stage 7 S7)",
+      "description": "The rejected line of the previous month: it is not voided, the month cannot close with a gap, the client charge changes, it is submitted again, rejected again and closed.",
+      "steps": [
+        {
+          "id": "void-rejection",
+          "action": "apiCall",
+          "description": "A rejection is not voided",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "void_hmo_submission",
+            "submission_id": "{{HMO_REJECTED_ID}}"
+          },
+          "expectedStatus": 404,
+          "expectedFields": {
+            "message": "submission_not_found"
+          }
         },
         {
-          "id": "prev-click-submit",
+          "id": "close-month-blocked",
+          "action": "apiCall",
+          "description": "The month cannot be closed with a gap now",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "close_hmo_month",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "reason": "קנס"
+          },
+          "expectedStatus": 409,
+          "expectedFields": {
+            "message": "month_close_not_allowed",
+            "open_rejections": 1
+          }
+        },
+        {
+          "id": "charge-full",
+          "action": "apiCall",
+          "description": "The client is charged the full price for the rejected line",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "set_hmo_rejection_charge",
+            "submission_id": "{{HMO_REJECTED_ID}}",
+            "client_charge": "full"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "client_charge": "full"
+          }
+        },
+        {
+          "id": "month-full-charge",
+          "action": "apiCall",
+          "description": "The rejected line now charges the full price",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.rejection.client_charge": "full"
+          }
+        },
+        {
+          "id": "resubmit",
+          "action": "apiCall",
+          "description": "The line is submitted again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "resubmit_hmo_line",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "submission_id": "{{HMO_REJECTED_ID}}"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "status": "resubmitted"
+          }
+        },
+        {
+          "id": "resubmit-again",
+          "action": "apiCall",
+          "description": "A resolved rejection is not submitted twice",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "resubmit_hmo_line",
+            "hmo_provider_id": "{{HMO_PROVIDER_ID}}",
+            "month": "{{PREV_MONTH_KEY}}",
+            "submission_id": "{{HMO_REJECTED_ID}}"
+          },
+          "expectedStatus": 404,
+          "expectedFields": {
+            "message": "rejection_not_found"
+          }
+        },
+        {
+          "id": "month-resubmitted",
+          "action": "apiCall",
+          "description": "The line is submitted again and expected",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "submitted",
+            "totals.rejected.count": 0,
+            "payment.expected": 10000
+          },
+          "store": "HMO_RESUBMITTED_ID",
+          "storeField": "lines.0.submission.id"
+        },
+        {
+          "id": "reject-resubmitted",
+          "action": "apiCall",
+          "description": "The fund rejected it again",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "reject_hmo_submission",
+            "submission_id": "{{HMO_RESUBMITTED_ID}}",
+            "reason": "נדחה שוב"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "rejected": "{{HMO_RESUBMITTED_ID}}"
+          }
+        },
+        {
+          "id": "close-rejection",
+          "action": "apiCall",
+          "description": "The rejection is closed without another submission",
+          "method": "POST",
+          "endpoint": "/api/billing",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "close_hmo_rejection",
+            "submission_id": "{{HMO_RESUBMITTED_ID}}",
+            "note": "לא יוגש"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "closed": "{{HMO_RESUBMITTED_ID}}"
+          }
+        },
+        {
+          "id": "month-closed-line",
+          "action": "apiCall",
+          "description": "The line is closed and stays not paid",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{PREV_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "closed",
+            "lines.0.rejection.resolution_note": "לא יוגש",
+            "totals.closed.count": 1,
+            "totals.rejected.count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ui-pipeline-reject-resubmit",
+      "name": "UI – The fund rejects a submitted line; it is submitted again",
+      "description": "On a submitted line, \"נדחה ע\"י הקופה\" with a reason and the full charge makes it a rejected line with its note, and the next step asks to handle it. The authorization has room, so \"הוגש מחדש\" submits it again.",
+      "steps": [
+        {
+          "id": "back-to-current-month",
           "action": "click",
-          "selector": "button:has-text('שלח לגורם מממן')",
-          "first": true,
-          "description": "Open the submit dialog for the previous-month draft batch"
+          "selector": "button:has-text('הבא')",
+          "description": "Back to the current month (the popover opened the previous one)"
         },
         {
-          "id": "prev-wait-dialog",
+          "id": "pick-provider",
+          "action": "click",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "Pick this run's fund"
+        },
+        {
+          "id": "wait-line",
           "action": "waitForSelector",
-          "selector": "[role='dialog']",
-          "description": "Wait for the submit dialog to open"
+          "selector": "[data-testid='hmo-next-step']",
+          "description": "The month is loaded"
         },
         {
-          "id": "prev-confirm-submit",
+          "id": "show-submitted",
           "action": "click",
-          "selector": "[role='dialog'] button:has-text('סמן כנשלח')",
-          "description": "Confirm submission in the dialog"
+          "selector": "button[aria-pressed]:has-text('הוגש ·')",
+          "description": "Show the submitted lines"
         },
         {
-          "id": "prev-wait-dialog-closed",
+          "id": "open-line-menu",
+          "action": "click",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}'] button[aria-label='פעולות']",
+          "description": "Open the line's actions"
+        },
+        {
+          "id": "click-reject",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('נדחה ע\"י הקופה')",
+          "description": "Mark it rejected by the fund"
+        },
+        {
+          "id": "fill-reason",
+          "action": "fill",
+          "selector": "#hmo-reject-reason",
+          "value": "חסר מספר הפניה",
+          "description": "The fund's reason"
+        },
+        {
+          "id": "choose-full",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('חיוב מלא')",
+          "description": "The client pays the regular price"
+        },
+        {
+          "id": "confirm-reject",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('סימון כנדחה')",
+          "description": "Confirm"
+        },
+        {
+          "id": "wait-dialog-closed",
           "action": "waitForSelector",
           "selector": "[role='dialog']",
           "state": "hidden",
-          "description": "Wait for the dialog to close after submission"
+          "description": "The dialog closes"
         },
         {
-          "id": "prev-assert-no-submit",
+          "id": "assert-next-rejections",
+          "action": "waitForSelector",
+          "selector": "[data-testid='hmo-next-step']:has-text('לטפל בשורה שנדחתה')",
+          "description": "The next step is to handle the rejected line"
+        },
+        {
+          "id": "show-rejected",
+          "action": "click",
+          "selector": "[data-testid='hmo-next-step'] button:has-text('הצגת השורות שנדחו')",
+          "description": "Show the rejected lines"
+        },
+        {
+          "id": "assert-rejection-note",
           "action": "assert",
-          "type": "visible",
-          "selector": "button:has-text('שלח לגורם מממן')",
-          "not": true,
-          "description": "No more draft batches with a submit button remain in the previous month"
+          "type": "text",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']",
+          "value": "\"חסר מספר הפניה\". הלקוח משלם חיוב מלא",
+          "description": "The line says why and what the client pays"
         },
         {
-          "id": "screenshot-prev-submitted",
+          "id": "screenshot-rejected",
           "action": "screenshot",
-          "name": "hmo-prev-month-submitted"
+          "name": "hmo-pipeline-rejected"
+        },
+        {
+          "id": "click-resubmit",
+          "action": "click",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}'] button:has-text('הוגש מחדש')",
+          "description": "Submit it again"
+        },
+        {
+          "id": "show-submitted-again",
+          "action": "click",
+          "selector": "button[aria-pressed]:has-text('הוגש ·')",
+          "description": "Show the submitted lines"
+        },
+        {
+          "id": "assert-resubmitted",
+          "action": "waitForSelector",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']:has-text('הוגש')",
+          "description": "The line is submitted again"
+        }
+      ]
+    },
+    {
+      "id": "ui-anomaly-after-submission",
+      "name": "UI – A submitted line marked absent afterwards says when it changed (stage 7 S7e)",
+      "description": "The current month's line was submitted again. Marking it a no-show through the real attendance endpoint writes the money change history; the line becomes \"הוגש · השתנה\" and its note gives the day of the change, read from the history.",
+      "steps": [
+        {
+          "id": "mark-no-show",
+          "action": "apiCall",
+          "description": "Mark the submitted lesson a no-show",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{CURR_INSTANCE_ID}}",
+            "participant_id": "{{CURR_PARTICIPANT_ID}}",
+            "participant_status": "no_show",
+            "is_excused": false
+          },
+          "expectedStatus": 200
+        },
+        {
+          "id": "month-anomaly",
+          "action": "apiCall",
+          "description": "The month reports the anomaly with the change behind it",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{CURRENT_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.stage": "submitted",
+            "lines.0.anomaly.reason": "status_changed",
+            "lines.0.anomaly.participant_status": "no_show",
+            "totals.anomalies": 1
+          }
+        },
+        {
+          "id": "click-payroll-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('שכר')",
+          "description": "Leave the funds tab, so entering it again loads the month again"
+        },
+        {
+          "id": "click-funds-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('גורמים מממנים')",
+          "description": "Back to the funds tab"
+        },
+        {
+          "id": "pick-provider",
+          "action": "click",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "Pick this run's fund"
+        },
+        {
+          "id": "wait-anomaly",
+          "action": "waitForSelector",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']:has-text('הוגש · השתנה')",
+          "description": "The line is submitted and changed since"
+        },
+        {
+          "id": "assert-anomaly-note",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']",
+          "value": "ואחר כך סומן \"היעדרות\" ({{TODAY_DAY_MONTH}}",
+          "description": "The note gives the day of the change, from the history"
+        },
+        {
+          "id": "scroll-to-panel",
+          "action": "scrollTo",
+          "selector": "[data-testid='hmo-next-step']",
+          "description": "Bring the month panel into view for the screenshot"
+        },
+        {
+          "id": "screenshot-anomaly",
+          "action": "screenshot",
+          "name": "hmo-pipeline-anomaly"
+        }
+      ]
+    },
+    {
+      "id": "ui-moved-line-stays-in-month",
+      "name": "UI – A submitted lesson moved to next month stays in the month it was submitted for (stage 7 S7f)",
+      "description": "The current month's line is marked attended again, then its lesson is moved to the first of next month through the real calendar endpoint. The move preview first warns that the lesson was submitted (the calendar asks to confirm). The line stays in this month with the date it was submitted for, its note gives the new date and the day of the move (read from the change history), and next month does not show it.",
+      "steps": [
+        {
+          "id": "mark-attended-again",
+          "action": "apiCall",
+          "description": "Mark the submitted lesson attended again",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{CURR_INSTANCE_ID}}",
+            "participant_id": "{{CURR_PARTICIPANT_ID}}",
+            "participant_status": "attended",
+            "is_excused": false
+          },
+          "expectedStatus": 200
+        },
+        {
+          "id": "move-preview-warns",
+          "action": "apiCall",
+          "description": "The move preview warns that the lesson was already submitted to the fund; the move waits for the confirmation",
+          "method": "PUT",
+          "endpoint": "/api/calendar/instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "id": "{{CURR_INSTANCE_ID}}",
+            "datetime_start": "{{NEXT_MONTH_FIRST_DAY}}T08:00:00Z",
+            "metadata": {
+              "scheduling_override": {
+                "reason": "בדיקת העברת שיעור שהוגש לקופה"
+              }
+            },
+            "action": "preview-update-instance"
+          },
+          "expectedStatus": 200,
+          "expectedFields": {
+            "preview.can_apply": true,
+            "preview.impacts.1.type": "hmo_submitted",
+            "preview.impacts.1.severity": "warning"
+          }
+        },
+        {
+          "id": "move-lesson",
+          "action": "apiCall",
+          "description": "Move the lesson to the first of next month",
+          "method": "PUT",
+          "endpoint": "/api/calendar/instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "id": "{{CURR_INSTANCE_ID}}",
+            "datetime_start": "{{NEXT_MONTH_FIRST_DAY}}T08:00:00Z",
+            "metadata": {
+              "scheduling_override": {
+                "reason": "בדיקת העברת שיעור שהוגש לקופה"
+              }
+            }
+          },
+          "expectedStatus": 200
+        },
+        {
+          "id": "month-keeps-line",
+          "action": "apiCall",
+          "description": "This month keeps the line, with the date it was submitted for and the new one",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{CURRENT_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.0.lesson_participant_id": "{{CURR_PARTICIPANT_ID}}",
+            "lines.0.stage": "submitted",
+            "lines.0.anomaly.reason": "date_changed",
+            "lines.0.moved_to.lesson_date": "{{NEXT_MONTH_FIRST_DAY}}",
+            "totals.submitted.count": 1
+          }
+        },
+        {
+          "id": "next-month-without-line",
+          "action": "apiCall",
+          "description": "Next month does not show it: it was submitted for this month",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=hmo_month&hmo_provider_id={{HMO_PROVIDER_ID}}&month={{NEXT_MONTH_KEY}}",
+          "expectedFields": {
+            "lines.length": 0,
+            "totals.submitted.count": 0
+          }
+        },
+        {
+          "id": "click-payroll-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('שכר')",
+          "description": "Leave the funds tab, so entering it again loads the month again"
+        },
+        {
+          "id": "click-funds-tab",
+          "action": "click",
+          "selector": "button[role='tab']:has-text('גורמים מממנים')",
+          "description": "Back to the funds tab"
+        },
+        {
+          "id": "pick-provider",
+          "action": "click",
+          "selector": "aside[aria-label='גורמים מממנים'] button:has-text('{{HMO_PROVIDER_NAME}} {{RUN_ID}}')",
+          "description": "Pick this run's fund"
+        },
+        {
+          "id": "assert-moved-note",
+          "action": "assert",
+          "type": "text",
+          "selector": "[data-testid='hmo-line-{{CURR_PARTICIPANT_ID}}']",
+          "value": "והועבר אחר כך ל-{{NEXT_MONTH_FIRST_DAY_MONTH}} ({{TODAY_DAY_MONTH}}",
+          "description": "The note gives the new date and the day of the move"
+        },
+        {
+          "id": "screenshot-moved",
+          "action": "screenshot",
+          "name": "hmo-pipeline-moved-line"
         }
       ]
     }

@@ -12,6 +12,7 @@ import {
 } from '../_shared/org-bff.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { analyzeLocalExport, applyLocalImport } from '../_shared/local-export-import.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 function getExportPayload(body) {
   return body?.export || body?.local_export || body?.payload || null;
@@ -115,7 +116,9 @@ export default async function handler(context, req) {
   }
 
   try {
-    const result = await applyLocalImport(supabase, localExport, orgId, user.id);
+    // The imported rows carry the user to history_log (api/_shared/history-actor.js).
+    const importClient = createActorClient(env, { userId: user.id, requestId: context.invocationId });
+    const result = await applyLocalImport(importClient, localExport, orgId, user.id);
     await logAuditEvent(supabase, {
       orgId,
       userId: user.id,

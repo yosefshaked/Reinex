@@ -28,6 +28,8 @@ import {
   loadSettingsMap,
   resolveLeavePayMethod,
   validateInstructorEarningsPolicyInput,
+  validateBillingConsumptionPolicyInput,
+  validateHmoNonAttendanceBillingPolicyInput,
 } from '../api/_shared/employee-finance.js';
 import { validateLeavePayMethodVersion } from '../api/_shared/leave-pay-method-version.js';
 import {
@@ -52,12 +54,20 @@ const ROWS = [
 ];
 
 describe('the registry of dated settings', () => {
-  it('names every setting that affects pay, and only those', () => {
-    assert.deepEqual([...DATED_SETTING_KEYS].sort(), ['instructor_earnings_policy', 'leave_entitlement_policy', 'leave_pay_policy']);
+  it('names every setting that affects pay or a student charge, and only those', () => {
+    assert.deepEqual([...DATED_SETTING_KEYS].sort(), [
+      'billing_consumption_policy',
+      'hmo_non_attendance_billing_policy',
+      'instructor_earnings_policy',
+      'leave_entitlement_policy',
+      'leave_pay_policy',
+    ]);
     assert.equal(isDatedSettingKey('leave_entitlement_policy'), true);
     assert.equal(isDatedSettingKey('leave_pay_policy'), true);
     assert.equal(isDatedSettingKey(' instructor_earnings_policy '), true);
-    assert.equal(isDatedSettingKey('billing_consumption_policy'), false, 'student billing is not dated yet');
+    assert.equal(isDatedSettingKey('billing_consumption_policy'), true);
+    assert.equal(isDatedSettingKey('hmo_non_attendance_billing_policy'), true);
+    assert.equal(isDatedSettingKey('leave_policy'), false, 'the holiday rules are not dated');
     assert.equal(isDatedSettingKey('session_form_config'), false);
   });
 
@@ -99,6 +109,7 @@ describe('cancelling a future version', () => {
         const chain = {
           delete() { calls.push(['delete', table]); return chain; },
           eq(column, value) { filters[column] = value; return chain; },
+          is(column, value) { filters[column] = value; return chain; },
           select() {
             const hit = rows.filter((row) => Object.entries(filters).every(([column, value]) => row[column] === value));
             for (const row of hit) rows.splice(rows.indexOf(row), 1);
@@ -110,7 +121,7 @@ describe('cancelling a future version', () => {
       },
     };
   }
-  const row = (id, key, effectiveDate, orgId = 'org-1') => ({ id, org_id: orgId, key, employee_id: '00000000-0000-0000-0000-000000000000', effective_date: effectiveDate });
+  const row = (id, key, effectiveDate, orgId = 'org-1') => ({ id, org_id: orgId, key, employee_id: null, effective_date: effectiveDate });
 
   it('deletes only the future version of that key in that org, through the org scope', async () => {
     const rows = [
@@ -123,7 +134,7 @@ describe('cancelling a future version', () => {
     const result = await cancelDatedSettingVersion(client, 'org-1', { key: 'leave_pay_policy', effectiveDate: '2026-12-01', today: TODAY });
     assert.equal(result.deleted, 1);
     assert.deepEqual(rows.map((entry) => entry.id), ['past', 'other-key', 'other-org']);
-    assert.deepEqual(client.calls.find(([name]) => name === 'filters')[1], { org_id: 'org-1', key: 'leave_pay_policy', employee_id: '00000000-0000-0000-0000-000000000000', effective_date: '2026-12-01' });
+    assert.deepEqual(client.calls.find(([name]) => name === 'filters')[1], { org_id: 'org-1', key: 'leave_pay_policy', employee_id: null, effective_date: '2026-12-01' });
   });
 
   it('refuses a past or current version without touching the table, and reports a missing one', async () => {
@@ -180,13 +191,22 @@ describe('finance policies as of a date', () => {
   it('resolves the dated policies per date and keeps the plain ones', () => {
     const policies = buildFinancePolicies({
       asOf: '2026-11-15',
-      settingsMap: { billing_consumption_policy: { attended: true, no_show: true } },
-      datedRows: ROWS,
+      settingsMap: { leave_policy: { holiday_rules: [{ id: 'h1' }] } },
+      datedRows: [
+        ...ROWS,
+        version('billing_consumption_policy', '2000-01-01', { attended: true, no_show: false }),
+        version('billing_consumption_policy', '2026-12-01', { attended: true, no_show: true }),
+        version('hmo_non_attendance_billing_policy', '2026-12-01', 'copay_only'),
+      ],
     });
     assert.equal(policies.asOfDate, '2026-11-15');
     assert.equal(policies.instructorEarningsPolicy.no_show, true);
     assert.equal(policies.onDate('2026-12-02').instructorEarningsPolicy.no_show, false);
+    assert.equal(policies.billingConsumptionPolicy.no_show, false, 'a later version does not reach back');
     assert.equal(policies.onDate('2026-12-02').billingConsumptionPolicy.no_show, true);
+    assert.equal(policies.hmoNonAttendanceBillingPolicy, 'student_private_rate', 'no version yet: the default');
+    assert.equal(policies.onDate('2026-12-01').hmoNonAttendanceBillingPolicy, 'copay_only');
+    assert.equal(policies.onDate('2026-12-02').leavePolicy.holiday_rules.length, 1, 'the plain one is the same on every date');
     assert.equal(financePoliciesOnDate(policies, '2026-12-02').asOfDate, '2026-12-02');
     // A lesson instant resolves by its Israel date: 23:30Z on 30.11 is 1.12 in Israel.
     assert.equal(financePoliciesOnDate(policies, '2026-11-30T23:30:00Z').instructorEarningsPolicy.no_show, false);
@@ -212,6 +232,25 @@ describe('finance policies as of a date', () => {
     assert.deepEqual(validateInstructorEarningsPolicyInput({ no_show: false }).value, { ...DEFAULT_INSTRUCTOR_EARNINGS_POLICY, no_show: false });
     assert.deepEqual(validateInstructorEarningsPolicyInput({ no_show: 'yes' }), { error: 'invalid_instructor_earnings_policy' });
     assert.deepEqual(validateInstructorEarningsPolicyInput([]), { error: 'invalid_instructor_earnings_policy' });
+  });
+
+  it('checks the student billing policies before they are stored', () => {
+    assert.deepEqual(validateBillingConsumptionPolicyInput({ no_show: true }).value, {
+      attended: true, no_show: true, cancelled_student: false, cancelled_clinic: false,
+    });
+    assert.deepEqual(validateBillingConsumptionPolicyInput({ no_show: 'yes' }), { error: 'invalid_billing_consumption_policy' });
+    assert.deepEqual(validateBillingConsumptionPolicyInput('copay_only'), { error: 'invalid_billing_consumption_policy' });
+    assert.deepEqual(validateHmoNonAttendanceBillingPolicyInput('hmo_coverage'), { error: 'invalid_hmo_non_attendance_billing_policy' }, 'replaced by copay_only (migration 0011)');
+    assert.deepEqual(validateHmoNonAttendanceBillingPolicyInput('copay_only'), { value: 'copay_only' });
+    assert.deepEqual(validateHmoNonAttendanceBillingPolicyInput(' Student_Private_Rate '), { value: 'student_private_rate' });
+    assert.deepEqual(validateHmoNonAttendanceBillingPolicyInput('other'), { error: 'invalid_hmo_non_attendance_billing_policy' });
+  });
+
+  it('reads the HMO policy as the settings API stores it: a plain string, or JSON-encoded twice in an older row', () => {
+    const plain = buildFinancePolicies({ asOf: '2026-12-01', datedRows: [version('hmo_non_attendance_billing_policy', '2000-01-01', 'copay_only')] });
+    const encoded = buildFinancePolicies({ asOf: '2026-12-01', datedRows: [version('hmo_non_attendance_billing_policy', '2000-01-01', '"copay_only"')] });
+    assert.equal(plain.hmoNonAttendanceBillingPolicy, 'copay_only');
+    assert.equal(encoded.hmoNonAttendanceBillingPolicy, 'copay_only');
   });
 });
 
@@ -305,7 +344,6 @@ describe('one screen that saves two dated settings from one date', () => {
 });
 
 describe('an employee\'s own leave pay method as a dated setting', () => {
-  const ZERO = '00000000-0000-0000-0000-000000000000';
   const method = (employeeId, effectiveDate, value) => ({
     key: 'leave_pay_method', employee_id: employeeId, effective_date: effectiveDate, settings_value: { method: value },
   });
@@ -313,7 +351,7 @@ describe('an employee\'s own leave pay method as a dated setting', () => {
     method('dana', '2000-01-01', 'legal'),
     method('dana', '2026-10-15', 'fixed_rate'),
     method('omer', '2000-01-01', 'avg_hourly_x_avg_day_hours'),
-    { key: 'leave_pay_policy', employee_id: ZERO, effective_date: '2000-01-01', settings_value: { default_method: 'legal' } },
+    { key: 'leave_pay_policy', employee_id: null, effective_date: '2000-01-01', settings_value: { default_method: 'legal' } },
   ].map(normalizeSettingVersion);
 
   it('is an employee key, never an organisation key', () => {
@@ -366,6 +404,7 @@ describe('an employee\'s own leave pay method as a dated setting', () => {
         const chain = {
           delete() { return chain; },
           eq(column, value) { filters[column] = value; return chain; },
+          is(column, value) { filters[column] = value; return chain; },
           select() {
             const hit = table.filter((r) => Object.entries(filters).every(([c, v]) => r[c] === v));
             for (const r of hit) table.splice(table.indexOf(r), 1);
@@ -397,5 +436,24 @@ describe('migration 0002 copies the legacy rates before dropping them', () => {
     assert.match(sql, /'source', 'backfill_2026_09'/);
     assert.equal((sql.match(/AND NOT EXISTS/g) || []).length, 4, 'a row is added only where no equivalent one exists');
     assert.doesNotMatch(sql, /No value is moved/);
+  });
+});
+
+describe('SettingsHistory foreign keys (migrations/0007)', () => {
+  const migration = readFileSync(new URL('../database/migrations/0007_settings_history_foreign_keys.sql', import.meta.url), 'utf8');
+  const snapshot = readFileSync(new URL('../database/setup-sql.js', import.meta.url), 'utf8');
+
+  it('turns the all-zero organisation employee into NULL and keeps one version per org, key, employee and date', () => {
+    assert.match(migration, /SET "employee_id" = NULL\s+WHERE "employee_id" = '00000000-0000-0000-0000-000000000000'/);
+    assert.match(migration, /settings_history_version_uidx[\s\S]*NULLS NOT DISTINCT/);
+    assert.match(snapshot, /settings_history_version_uidx[\s\S]{0,140}NULLS NOT DISTINCT/);
+  });
+
+  it('references the employee and the author, in the migration and the snapshot', () => {
+    for (const sql of [migration, snapshot]) {
+      assert.match(sql, /"SettingsHistory_employee_id_fkey"[\s\S]{0,80}REFERENCES public\."Employees"\("id"\)/);
+      assert.match(sql, /"SettingsHistory_created_by_fkey"[\s\S]{0,80}REFERENCES auth\.users\("id"\) ON DELETE SET NULL/);
+    }
+    assert.doesNotMatch(snapshot, /"employee_id" uuid NOT NULL DEFAULT '00000000/);
   });
 });

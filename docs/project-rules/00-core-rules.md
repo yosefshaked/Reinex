@@ -24,7 +24,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 ## Shared helpers to reuse
 - `respond`, `readEnv`, `ensureMembership`, `resolveOrgId`, `createSingleClient`, `withOrgScope` in [`../../api/_shared/org-bff.js`](../../api/_shared/org-bff.js)
 - `resolveBearerAuthorization` in [`../../api/_shared/http.js`](../../api/_shared/http.js)
-- `createDashboardTask` (idempotent), `listDashboardTasks`, `resolveDashboardTask` in [`../../api/_shared/dashboard-tasks.js`](../../api/_shared/dashboard-tasks.js)
 
 ## Known patterns / do not reinvent
 - All tenant data is in the shared Supabase project; tenant schema is `public`.
@@ -40,9 +39,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - Azure Functions must return through `respond(context, ...)` (5xx rules in [`30-backend-shared-helpers.md`](30-backend-shared-helpers.md)), must read auth with `resolveBearerAuthorization(req)`, and must use `supabase.auth.getUser(token)`, which returns `{ data, error }`; the user is `result.data.user`.
 - A new Azure Function needs a `function.json` next to its `index.js`; without it the host does not load the endpoint.
 - Services use `is_active` for enable/disable; do not introduce delete-driven disablement.
-- Use `createDashboardTask` (from `dashboard-tasks.js`) to push inbox tasks for domain operations that require user follow-up; it is idempotent — duplicate open tasks for the same `taskType` + `resourceType` + `resourceId` are suppressed automatically.
-- Dashboard task helpers are single-DB org-scoped primitives: always pass `orgId` to `createDashboardTask`, `listDashboardTasks`, and `resolveDashboardTask`. Do not call them without org scope.
-- Dashboard inbox UI should summarize open tasks by task kind/count rather than rendering long flat lists one row per task when volumes grow. Task rows remain the source data, but the default dashboard presentation should aggregate them.
 
 ## Dates and time zones
 Reinex serves Israeli organisations; stored instants stay UTC for data integrity, and every "which local day / month / time is this" decision is made in the organisation's time zone by one module.
@@ -96,13 +92,15 @@ Reinex serves Israeli organisations; stored instants stay UTC for data integrity
 Missing step 2 causes PostgreSQL error `42P10` at runtime — silent in code review, only visible when the upsert is exercised on a real DB.
 
 ## Finding and running tests
-- Node tests use `node --test`. A unit test may sit next to its module (`api/**`, `src/**`); shared tests are in `tests/`; tests that need a running local DB or API are in `tests/integration/` (run one with `node --test <file>` against the local stack, never production; `npm run test:isolation-stress-test`); browser and API scenarios are in `tests/automatic-tester/` (runner: `node tests/automatic-tester/runner.js --script <name>`; each run's report is written to `local/reports/automatic-tester/run-<timestamp>/report.html`).
+- Node tests use `node --test`. A unit test may sit next to its module (`api/**`, `src/**`); shared tests are in `tests/`; tests that need a running local DB or API are in `tests/integration/` (run one with `node --test <file>` against the local stack, never production; `npm run test:isolation-stress-test`); browser and API scenarios are in `tests/automatic-tester/` (runner: `node tests/automatic-tester/runner.js --script <name>`; each run's report is written to `local/reports/automatic-tester/run-<timestamp>/report.html`). A full run (`--all`) first runs `setup.js --reset`, which deletes every row of the test organisation in every table with `org_id` and keeps the organisation, its memberships and the test users; `--keep-data` skips it, and a single `--script` run keeps the data. **Why:** the scenarios leave what they create, and data piled up by earlier runs (hundreds of instructors and lessons) made scenarios fail for reasons that were not in the code under test (2026-12-20).
 - On Windows, `tests\automatic-tester\setup.bat --all` prepares local Supabase, private S3 backup storage, a loopback Brevo-compatible endpoint backed by Mailpit, and the Functions host, then runs every scenario in a visible browser. It reports warnings and returns a failure exit code when a workflow fails. Use a dedicated local QA database: scenarios modify its fixtures and settings.
 - The form-sending scenario checks delivery to the local Mailpit inbox at `http://127.0.0.1:54324`. QA uses the application's ordinary Brevo HTTP client and a local test key. The scenario verifies the recipient, subject and access link in both message formats.
 - Find the tests for a module with `git grep -l "<module or function name>" -- "*.test.js" tests/automatic-tester/scripts`.
-- `npm run test:finance-calendar` runs a fixed list of files (finance and others); `npm run verify:beta` runs it too. Neither `npm run build` nor CI runs it.
-- CI runs `tests/validate-plans-index.test.js` ("Plan registry" workflow) and `tests/check-doc-links.test.js` ("Doc links" workflow) directly.
-- Every other test file has no entry point: run it with `node --test <file>` when you change the code it covers. Not being in an npm list does not mean a test is obsolete.
+- `npm run test:unit` runs every tracked `*.test.js` outside `tests/integration/` ([`../../scripts/run-tests.js`](../../scripts/run-tests.js)); a new test file joins it by itself. `npm run test:integration` runs the integration tests that need only a local Supabase stack (`INTEGRATION_FILES` in the same script; add a new database-only integration test there). The "Tests" workflow runs both on every pull request and push to `staging` and `main`: the integration job starts a local Supabase stack, builds it from `database/setup-sql.js` and runs the list. A failure fails the check. **Why:** a code path that only a real database rejects (a dropped column, a foreign key order) passed every mocked test until the org purge's tombstone was found broken (2026-12-17).
+- The unit job runs on Node 20 in UTC (GitHub runners). A test that depends on the machine's time zone fails there; read days and times through `local-time.js` in the org's zone.
+- `npm run test:finance-calendar` runs a fixed finance-focused subset; `npm run verify:beta` runs it too.
+- Not in `INTEGRATION_FILES`: `e2e-smoke` and `isolation-stress-test` need a running Functions host; run them by hand.
+- What each test file and scenario proves, and the rules for adding, naming, merging or deleting one: [`tests-catalog.md`](tests-catalog.md).
 - Which tests a change needs is the "Tests for every behaviour change" rule in [`../../AGENTS.md`](../../AGENTS.md).
 
 ## Where repository code lives

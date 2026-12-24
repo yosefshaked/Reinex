@@ -12,26 +12,20 @@ import {
   buildRateSelectionKey,
   buildSchedulingOverrideMetadata,
   resolveEditClockChangeNotice,
-  deriveDisplayWorkflowDecisions,
-  formatAgorotPreview,
-  getCancellationStatusLabel,
   getDisplayInstance,
   getDisplayParticipants,
   getImpactGroupMeta,
-  getOpenActionTab,
   getParticipantStatusLabel,
-  groupPreviewImpacts,
   hasAttendanceMarkChanged,
+  resolveExcuseRequestField,
   absenceCompensationChoice,
+  absenceNeedsPayChoice,
+  absencePayDecisionToSend,
   readStoredAttendanceMark,
   isCancellationStatus,
-  isResolvedParticipantStatus,
   normalizeInstanceStatus,
-  parseIsoDateSafe,
   pickMissingRateForSelection,
   readMissingLessonRate,
-  resolveClosureStepState,
-  resolveLatestWorkflowState,
   resolveMutationError,
   shortId,
   shouldShowGraceWaiver,
@@ -91,22 +85,11 @@ describe('lessonDialogModel: constants and status helpers', () => {
     assert.equal(normalizeInstanceStatus(undefined), '');
   });
 
-  it('isCancellationStatus / getCancellationStatusLabel follow the normalized status', () => {
+  it('isCancellationStatus follows the normalized status', () => {
     assert.equal(isCancellationStatus('cancelled'), true);
     assert.equal(isCancellationStatus('cancelled_clinic'), true);
     assert.equal(isCancellationStatus('no_show'), true);
     assert.equal(isCancellationStatus('scheduled'), false);
-    assert.equal(getCancellationStatusLabel('cancelled_student'), 'שיעור בוטל');
-    assert.equal(getCancellationStatusLabel('scheduled'), 'ביטול');
-  });
-
-  it('isResolvedParticipantStatus accepts only final participant statuses', () => {
-    for (const status of ['attended', 'no_show', 'cancelled_student', 'cancelled_clinic', ' ATTENDED ']) {
-      assert.equal(isResolvedParticipantStatus(status), true, status);
-    }
-    for (const status of ['scheduled', 'cancelled', 'completed', '', null]) {
-      assert.equal(isResolvedParticipantStatus(status), false, String(status));
-    }
   });
 
   it('getParticipantStatusLabel maps known statuses and defaults to "scheduled"', () => {
@@ -293,45 +276,20 @@ describe('lessonDialogModel: buildSchedulingOverrideMetadata', () => {
 // getDisplayInstance / getDisplayParticipants
 // ---------------------------------------------------------------------------
 describe('lessonDialogModel: getDisplayInstance / getDisplayParticipants', () => {
-  it('merges latest_correction.effective_state.instance over the instance', () => {
-    const instance = {
-      id: 'inst-1',
-      status: 'scheduled',
-      duration_minutes: 45,
-      datetime_start: '2026-09-14T07:00:00.000Z',
-      latest_correction: {
-        id: 'corr-1',
-        effective_state: {
-          instance: { status: 'completed', duration_minutes: 60 },
-        },
-      },
-    };
+  it('keeps the instance fields and does not mutate the input', () => {
+    const instance = { id: 'inst-1', status: 'cancelled_clinic', duration_minutes: 45 };
     const display = getDisplayInstance(instance);
     assert.equal(display.id, 'inst-1');
-    assert.equal(display.status, 'completed');
-    assert.equal(display.duration_minutes, 60);
-    assert.equal(display.datetime_start, '2026-09-14T07:00:00.000Z');
-    assert.equal(display.latest_correction, instance.latest_correction);
-    assert.equal(instance.status, 'scheduled', 'input is not mutated');
+    assert.equal(display.status, 'cancelled');
+    assert.equal(display.duration_minutes, 45);
+    assert.equal(instance.status, 'cancelled_clinic', 'input is not mutated');
   });
 
-  it('normalizes cancelled_* and no_show (base or corrected) to "cancelled"', () => {
+  it('normalizes cancelled_* and no_show to "cancelled"', () => {
     assert.equal(getDisplayInstance({ status: 'cancelled_student' }).status, 'cancelled');
     assert.equal(getDisplayInstance({ status: 'cancelled_clinic' }).status, 'cancelled');
     assert.equal(getDisplayInstance({ status: 'no_show' }).status, 'cancelled');
     assert.equal(getDisplayInstance({ status: ' Completed ' }).status, 'completed');
-    assert.equal(
-      getDisplayInstance({
-        status: 'scheduled',
-        latest_correction: { effective_state: { instance: { status: 'cancelled_clinic' } } },
-      }).status,
-      'cancelled',
-    );
-  });
-
-  it('ignores a correction without an effective instance', () => {
-    const display = getDisplayInstance({ status: 'scheduled', latest_correction: { effective_state: { participants: [] } } });
-    assert.equal(display.status, 'scheduled');
   });
 
   it('passes through nullish input and keeps a nullish status as-is', () => {
@@ -341,41 +299,11 @@ describe('lessonDialogModel: getDisplayInstance / getDisplayParticipants', () =>
     assert.equal(getDisplayInstance({ id: 'x' }).status, undefined);
   });
 
-  it('merges effective participants by id and leaves others untouched', () => {
-    const instance = {
-      participants: [
-        { id: 'p1', participant_status: 'scheduled', student: { full_name: 'דנה כהן' } },
-        { id: 'p2', participant_status: 'scheduled' },
-      ],
-      latest_correction: {
-        effective_state: {
-          participants: [{ id: 'p1', participant_status: 'attended' }],
-        },
-      },
-    };
-    const participants = getDisplayParticipants(instance);
-    assert.deepEqual(participants, [
-      { id: 'p1', participant_status: 'attended', student: { full_name: 'דנה כהן' } },
-      { id: 'p2', participant_status: 'scheduled' },
-    ]);
-  });
-
-  it('does not normalize participant statuses (no_show stays no_show)', () => {
+  it('returns the participants as they are (no_show stays no_show)', () => {
     const participants = getDisplayParticipants({
-      participants: [{ id: 'p1', participant_status: 'scheduled' }],
-      latest_correction: { effective_state: { participants: [{ id: 'p1', participant_status: 'no_show' }] } },
+      participants: [{ id: 'p1', participant_status: 'no_show' }, { id: 'p2', participant_status: 'scheduled' }],
     });
-    assert.equal(participants[0].participant_status, 'no_show');
-  });
-
-  it('ignores effective participants that are not in the base participant list', () => {
-    // CHARACTERIZATION NOTE: a participant that exists only in the correction's effective
-    // state is not shown; the base participant list is authoritative for membership.
-    const participants = getDisplayParticipants({
-      participants: [{ id: 'p1', participant_status: 'scheduled' }],
-      latest_correction: { effective_state: { participants: [{ id: 'p9', participant_status: 'attended' }] } },
-    });
-    assert.deepEqual(participants, [{ id: 'p1', participant_status: 'scheduled' }]);
+    assert.deepEqual(participants, [{ id: 'p1', participant_status: 'no_show' }, { id: 'p2', participant_status: 'scheduled' }]);
   });
 
   it('returns [] when there are no participants', () => {
@@ -601,211 +529,9 @@ describe('lessonDialogModel: resolveMutationError', () => {
 });
 
 // ---------------------------------------------------------------------------
-// deriveDisplayWorkflowDecisions
+// Preview impact groups / small formatters
 // ---------------------------------------------------------------------------
-describe('lessonDialogModel: deriveDisplayWorkflowDecisions', () => {
-  it('attended without HMO coverage: pending billing, compensated instructor, unknown HMO', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions({ participant_status: 'attended' }, DEFAULT_BILLING_POLICY),
-      { studentBillingDecision: 'pending', compensationDecision: 'compensated', hmoDecision: 'unknown' },
-    );
-  });
-
-  it('attended with covered HMO: HMO claim is pending', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions(
-        { participant_status: 'attended', hmo_coverage: { status: 'covered' } },
-        DEFAULT_BILLING_POLICY,
-      ),
-      { studentBillingDecision: 'pending', compensationDecision: 'compensated', hmoDecision: 'pending' },
-    );
-  });
-
-  it('attended with a policy that does not bill attendance: billing not applicable', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions({ participant_status: 'attended' }, { attended: false }),
-      { studentBillingDecision: 'not_applicable', compensationDecision: 'compensated', hmoDecision: 'unknown' },
-    );
-  });
-
-  it('no_show under the default policy: not billed, compensation unknown, HMO claim not required', () => {
-    // CHARACTERIZATION NOTE: compensation is 'unknown' for no_show even though
-    // DEFAULT_INSTRUCTOR_EARNINGS_POLICY.no_show is true; the helper does not take the
-    // instructor earnings policy into account.
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions({ participant_status: 'no_show' }, DEFAULT_BILLING_POLICY),
-      { studentBillingDecision: 'not_applicable', compensationDecision: 'unknown', hmoDecision: 'not_required' },
-    );
-  });
-
-  it('no_show with covered HMO and a policy that bills no-shows', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions(
-        { participant_status: 'no_show', hmo_coverage: { status: 'covered' } },
-        { ...DEFAULT_BILLING_POLICY, no_show: true },
-      ),
-      { studentBillingDecision: 'pending', compensationDecision: 'unknown', hmoDecision: 'not_required' },
-    );
-  });
-
-  it('scheduled with covered HMO: HMO claim is expected, billing unknown', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions(
-        { participant_status: 'scheduled', hmo_coverage: { status: 'covered' } },
-        DEFAULT_BILLING_POLICY,
-      ),
-      { studentBillingDecision: 'unknown', compensationDecision: 'unknown', hmoDecision: 'expected' },
-    );
-  });
-
-  it('scheduled without HMO coverage: everything unknown', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions({ participant_status: 'scheduled' }, DEFAULT_BILLING_POLICY),
-      { studentBillingDecision: 'unknown', compensationDecision: 'unknown', hmoDecision: 'unknown' },
-    );
-  });
-
-  it('blocked HMO coverage wins over status-based HMO inference', () => {
-    for (const status of ['attended', 'no_show', 'scheduled']) {
-      assert.equal(
-        deriveDisplayWorkflowDecisions(
-          { participant_status: status, hmo_coverage: { status: 'blocked' } },
-          DEFAULT_BILLING_POLICY,
-        ).hmoDecision,
-        'blocked',
-        status,
-      );
-    }
-  });
-
-  it('explicit workflow decisions from metadata win', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions(
-        {
-          participant_status: 'attended',
-          hmo_coverage: { status: 'covered' },
-          metadata: {
-            workflow: {
-              student_billing: { decision: 'resolved' },
-              instructor_compensation: { decision: 'not_compensated' },
-              hmo_claim: { decision: 'required' },
-            },
-          },
-        },
-        DEFAULT_BILLING_POLICY,
-      ),
-      { studentBillingDecision: 'resolved', compensationDecision: 'not_compensated', hmoDecision: 'required' },
-    );
-  });
-
-  it('a stored "pending" billing decision becomes not_applicable when the policy does not bill the status', () => {
-    const participant = {
-      participant_status: 'cancelled_student',
-      metadata: { workflow: { student_billing: { decision: 'pending' } } },
-    };
-    assert.equal(deriveDisplayWorkflowDecisions(participant, DEFAULT_BILLING_POLICY).studentBillingDecision, 'not_applicable');
-    assert.equal(
-      deriveDisplayWorkflowDecisions(participant, { cancelled_student: true }).studentBillingDecision,
-      'pending',
-    );
-  });
-
-  it('without a billing policy, resolved statuses show billing as not_applicable', () => {
-    // CHARACTERIZATION NOTE: a missing billingPolicy (e.g. before settings load) is not
-    // defaulted to DEFAULT_BILLING_POLICY, so attended shows 'not_applicable', and even a
-    // stored 'pending' decision is rewritten to 'not_applicable'.
-    assert.equal(
-      deriveDisplayWorkflowDecisions({ participant_status: 'attended' }, undefined).studentBillingDecision,
-      'not_applicable',
-    );
-    assert.equal(
-      deriveDisplayWorkflowDecisions(
-        { participant_status: 'attended', metadata: { workflow: { student_billing: { decision: 'pending' } } } },
-        undefined,
-      ).studentBillingDecision,
-      'not_applicable',
-    );
-  });
-
-  it('is case/whitespace-insensitive for participant and coverage status', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions(
-        { participant_status: ' ATTENDED ', hmo_coverage: { status: 'Covered' } },
-        DEFAULT_BILLING_POLICY,
-      ),
-      { studentBillingDecision: 'pending', compensationDecision: 'compensated', hmoDecision: 'pending' },
-    );
-  });
-
-  it('handles a missing participant', () => {
-    assert.deepEqual(
-      deriveDisplayWorkflowDecisions(null, DEFAULT_BILLING_POLICY),
-      { studentBillingDecision: 'unknown', compensationDecision: 'unknown', hmoDecision: 'unknown' },
-    );
-  });
-});
-
-// ---------------------------------------------------------------------------
-// resolveLatestWorkflowState / resolveClosureStepState / parseIsoDateSafe
-// ---------------------------------------------------------------------------
-describe('lessonDialogModel: resolveLatestWorkflowState / resolveClosureStepState', () => {
-  it('parseIsoDateSafe returns epoch ms, or 0 for unparseable input', () => {
-    assert.equal(parseIsoDateSafe('2026-09-14T10:00:00.000Z'), Date.UTC(2026, 8, 14, 10));
-    assert.equal(parseIsoDateSafe('garbage'), 0);
-    assert.equal(parseIsoDateSafe('   '), 0);
-    assert.equal(parseIsoDateSafe(1700000000000), 0);
-    assert.equal(parseIsoDateSafe(null), 0);
-  });
-
-  it('picks the state with the newer evaluated_at', () => {
-    const older = { evaluated_at: '2026-09-14T10:00:00.000Z', tag: 'older' };
-    const newer = { evaluated_at: '2026-09-14T11:00:00.000Z', tag: 'newer' };
-    assert.equal(resolveLatestWorkflowState(older, newer), newer);
-    assert.equal(resolveLatestWorkflowState(newer, older), newer);
-  });
-
-  it('prefers the preferred state on ties and when both timestamps are missing', () => {
-    const a = { evaluated_at: '2026-09-14T10:00:00.000Z', tag: 'a' };
-    const b = { evaluated_at: '2026-09-14T10:00:00.000Z', tag: 'b' };
-    assert.equal(resolveLatestWorkflowState(a, b), a);
-    const c = { tag: 'c' };
-    const d = { tag: 'd' };
-    assert.equal(resolveLatestWorkflowState(c, d), c);
-  });
-
-  it('treats an unparseable evaluated_at as the oldest possible', () => {
-    const invalid = { evaluated_at: 'not-a-date', tag: 'invalid' };
-    const valid = { evaluated_at: '2020-01-01T00:00:00.000Z', tag: 'valid' };
-    assert.equal(resolveLatestWorkflowState(invalid, valid), valid);
-  });
-
-  it('returns whichever side exists, or {} when neither does', () => {
-    const only = { evaluated_at: '2026-09-14T10:00:00.000Z' };
-    assert.equal(resolveLatestWorkflowState(only, null), only);
-    assert.equal(resolveLatestWorkflowState(undefined, only), only);
-    assert.equal(resolveLatestWorkflowState('string', only), only);
-    assert.deepEqual(resolveLatestWorkflowState(null, undefined), {});
-  });
-
-  it('resolveClosureStepState: an explicit boolean in the summary wins, even false over isClosed', () => {
-    assert.equal(resolveClosureStepState({ billing: true }, 'billing', false), true);
-    assert.equal(resolveClosureStepState({ billing: false }, 'billing', true), false);
-  });
-
-  it('resolveClosureStepState: falls back to true when closed, otherwise null', () => {
-    assert.equal(resolveClosureStepState({}, 'billing', true), true);
-    assert.equal(resolveClosureStepState(null, 'billing', true), true);
-    assert.equal(resolveClosureStepState({ billing: 'yes' }, 'billing', false), null);
-    assert.equal(resolveClosureStepState(null, 'billing', false), null);
-    assert.equal(resolveClosureStepState(undefined, 'billing', undefined), null);
-    assert.equal(resolveClosureStepState({}, 'billing', 'true'), null, 'isClosed must be strictly true');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Preview impacts / open actions / small formatters
-// ---------------------------------------------------------------------------
-describe('lessonDialogModel: groupPreviewImpacts / getOpenActionTab / formatters', () => {
+describe('lessonDialogModel: impact groups / formatters', () => {
   it('getImpactGroupMeta maps impact types to groups, defaulting to workflow', () => {
     assert.equal(getImpactGroupMeta('billing_charge').key, 'billing');
     assert.equal(getImpactGroupMeta('post_coverage_charge').key, 'billing');
@@ -818,59 +544,6 @@ describe('lessonDialogModel: groupPreviewImpacts / getOpenActionTab / formatters
       borderClass: 'border-slate-200',
       bgClass: 'bg-slate-50/70',
     });
-  });
-
-  it('groups impacts in order of first appearance, keeping input order within a group', () => {
-    const impacts = [
-      { id: 1, type: 'instructor_earning_add' },
-      { id: 2, type: 'billing_charge' },
-      { id: 3, type: 'status_change' },
-      { id: 4, type: 'billing_reversal' },
-      { id: 5, type: 'hmo_task_resolve' },
-      { id: 6, type: 'instructor_attendance_update' },
-      { id: 7, type: 'instructor_earning_reversal' },
-    ];
-    const groups = groupPreviewImpacts(impacts);
-    assert.deepEqual(groups.map((group) => group.key), ['payroll', 'billing', 'workflow', 'hmo', 'attendance']);
-    assert.deepEqual(groups.map((group) => group.impacts.map((impact) => impact.id)), [[1, 7], [2, 4], [3], [5], [6]]);
-    assert.deepEqual(
-      groups.map((group) => group.label),
-      ['שכר מדריך', 'חיוב כספי', 'זרימת שיעור', 'גורם מממן', 'נוכחות מדריך'],
-    );
-    assert.equal(groups[0].impacts[0], impacts[0], 'impacts are kept by reference');
-  });
-
-  it('returns [] for non-array input and puts null entries in the workflow group', () => {
-    assert.deepEqual(groupPreviewImpacts(null), []);
-    assert.deepEqual(groupPreviewImpacts({ type: 'billing_charge' }), []);
-    const groups = groupPreviewImpacts([null]);
-    assert.equal(groups.length, 1);
-    assert.equal(groups[0].key, 'workflow');
-    assert.deepEqual(groups[0].impacts, [null]);
-  });
-
-  it('getOpenActionTab routes each open action to its dialog tab', () => {
-    const expected = {
-      attendance: 'participants',
-      reminders: 'participants',
-      documentation: 'workflow',
-      billing: 'workflow',
-      hmo: 'workflow',
-      closure: 'workflow',
-      exception: 'overview',
-      anything_else: 'overview',
-    };
-    for (const [actionId, tab] of Object.entries(expected)) {
-      assert.equal(getOpenActionTab(actionId), tab, actionId);
-    }
-    assert.equal(getOpenActionTab(undefined), 'overview');
-  });
-
-  it('formatAgorotPreview formats agorot as ILS with two decimals', () => {
-    const formatted = formatAgorotPreview(12345);
-    assert.match(formatted, /123\.45/);
-    assert.match(formatted, /₪/);
-    assert.match(formatAgorotPreview(null), /0\.00/);
   });
 
   it('shortId keeps the last 8 characters', () => {
@@ -959,14 +632,6 @@ describe('lessonDialogModel: buildConflictLines', () => {
     assert.deepEqual(buildConflictLines(baseNoStudent, latestNoStudentEither, 'p1'), ['הלקוח/ה מסומן כרגע כ-"נכח".']);
   });
 
-  it('uses the correction effective state when comparing participants', () => {
-    const latest = {
-      ...structuredClone(baseInstance),
-      latest_correction: { effective_state: { participants: [{ id: 'p1', participant_status: 'cancelled_student' }] } },
-    };
-    assert.deepEqual(buildConflictLines(baseInstance, latest, 'p1'), ['דנה כהן מסומן כרגע כ-"בוטל ע"י תלמיד".']);
-  });
-
   it('ignores participant changes when no participantId is given', () => {
     const latest = structuredClone(baseInstance);
     latest.participants[0].participant_status = 'attended';
@@ -1017,9 +682,10 @@ describe('hasAttendanceMarkChanged', () => {
   const storedAbsence = {
     id: 'p1',
     participant_status: 'no_show',
+    charge_waived_at: '2026-10-05T10:00:00Z',
     metadata: {
       notes: 'חולה',
-      workflow: { instructor_compensation: { decision: 'not_compensated' }, is_excused: true },
+      workflow: { instructor_compensation: { decision: 'not_compensated' } },
     },
   };
   const sameDraft = { status: 'no_show', notes: 'חולה', instructorCompensationDecision: 'not_compensated', isExcused: true };
@@ -1046,6 +712,17 @@ describe('hasAttendanceMarkChanged', () => {
   it('ignores surrounding spaces in notes and a missing notes field', () => {
     assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: '  חולה ' }), false);
     assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: undefined }), false);
+  });
+
+  it('a waived absence asks no pay choice and sends none (payroll PD4, PD20)', () => {
+    const needs = { requires_instructor_compensation_decision: true };
+    assert.equal(absenceNeedsPayChoice(needs, false), true);
+    assert.equal(absenceNeedsPayChoice(needs, true), false);
+    assert.equal(absenceNeedsPayChoice({ requires_instructor_compensation_decision: false }, false), false);
+    assert.equal(absenceNeedsPayChoice(null, false), false);
+    const clicked = { instructorCompensationDecision: 'compensated', compensationFromPolicy: false };
+    assert.equal(absencePayDecisionToSend(clicked, false), 'compensated');
+    assert.equal(absencePayDecisionToSend(clicked, true), null);
   });
 
   it('sends a pay choice only when a person made it, not the policy preset', () => {
@@ -1101,5 +778,16 @@ describe('resolveEditClockChangeNotice', () => {
     const baseline = { date: '2026-10-25', time: '01:30' };
     assert.equal(resolveEditClockChangeNotice({ date: '2026-10-25', time: '01:30' }, baseline), null);
     assert.equal(resolveEditClockChangeNotice({ date: '', time: '' }, null), null);
+  });
+});
+
+describe('resolveExcuseRequestField', () => {
+  it('sends true to waive, false only to remove a stored waiver, and nothing otherwise', () => {
+    const waived = { charge_waived_at: '2026-10-05T10:00:00Z' };
+    assert.equal(resolveExcuseRequestField({}, true), true);
+    assert.equal(resolveExcuseRequestField(waived, true), true);
+    assert.equal(resolveExcuseRequestField(waived, false), false);
+    assert.equal(resolveExcuseRequestField({}, false), undefined);
+    assert.equal(resolveExcuseRequestField(null, undefined), undefined);
   });
 });

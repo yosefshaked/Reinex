@@ -30,6 +30,7 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 
 function getDraftDefaultsByUsage(usage) {
   if (usage === 'waiting_list_intake') {
@@ -77,6 +78,8 @@ export default function FormsListPage() {
 
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role || null);
   const isAdmin = isAdminRole(membershipRole);
+  // A session report form is offered only where the org can document lessons (session_reports_enabled).
+  const sessionReportsEnabled = useSessionReportsEnabled();
 
   const [forms, setForms] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -437,7 +440,7 @@ export default function FormsListPage() {
                   <SelectItem value="general">טופס כללי</SelectItem>
                   <SelectItem value="waiting_list_intake">טופס רשימת המתנה</SelectItem>
                   <SelectItem value="required_form">טופס חובה</SelectItem>
-                  <SelectItem value="session_report">דוח מפגש</SelectItem>
+                  {sessionReportsEnabled ? <SelectItem value="session_report">דוח מפגש</SelectItem> : null}
                 </SelectContent>
               </Select>
             </div>

@@ -36,7 +36,7 @@
     {
       "id": "login-as-admin",
       "name": "Login as Admin",
-      "description": "Sign in with the admin account and land on the dashboard.",
+      "description": "Sign in with the admin account and land on the calendar.",
       "steps": [
         {
           "id": "do-login",
@@ -45,17 +45,17 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Verify we are on the dashboard",
+          "id": "assert-calendar",
+          "description": "Verify we are on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
-          "id": "screenshot-dashboard",
-          "description": "Capture dashboard state",
+          "id": "screenshot-calendar",
+          "description": "Capture the calendar after login",
           "action": "screenshot",
-          "name": "01-dashboard"
+          "name": "01-calendar"
         }
       ]
     },

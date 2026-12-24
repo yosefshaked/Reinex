@@ -36,7 +36,9 @@ export default function Drawer({
   const widthClass = WIDTH_CLASS[width] || WIDTH_CLASS.md;
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
+      {/* The sheet renders in a portal, outside the console's LTR shell (ModuleShell). */}
       <SheetContent
+        dir="ltr"
         side={side}
         className={cn(
           'flex h-full w-full flex-col gap-0 p-0',

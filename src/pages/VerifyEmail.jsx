@@ -38,7 +38,7 @@ export default function VerifyEmail() {
 
         if (data?.user) {
           setStatus('success');
-          // Redirect to dashboard after 2 seconds
+          // Redirect to the start page after 2 seconds
           setTimeout(() => {
             navigate('/', { replace: true });
           }, 2000);

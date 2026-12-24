@@ -33,31 +33,52 @@ test('the snapshot passes the function privileges check', () => {
 
 test('every SECURITY DEFINER signature in the snapshot has exactly one entry', () => {
   const definers = [...findSecurityDefinerFunctions(SETUP_SQL_SCRIPT)].sort();
-  assert.equal(definers.length, 12);
+  assert.equal(definers.length, 8);
   for (const key of definers) {
     assert.ok(byKey.has(key), key);
   }
   assert.equal(byKey.size, FUNCTION_EXECUTE_GRANTS.length);
 });
 
-test('the only managed SECURITY INVOKER function is the students roster, server only', () => {
+test('the managed SECURITY INVOKER functions are the students roster, the client status change, the live charge facts, the HMO submission mark, resubmission and moved lines, and the leave save and cancel, server only', () => {
   const definers = findSecurityDefinerFunctions(SETUP_SQL_SCRIPT);
-  const invokers = [...byKey.keys()].filter((key) => !definers.has(key));
-  assert.deepEqual(invokers, ['list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer)']);
+  const invokers = [...byKey.keys()].filter((key) => !definers.has(key)).sort();
+  assert.deepEqual(invokers, [
+    'billing_charge_facts(uuid,uuid,date,date,text)',
+    'cancel_employee_leave_entry(uuid,uuid,uuid)',
+    'hmo_moved_submissions(uuid,date,date,text)',
+    'list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer)',
+    'mark_insurance_submissions(uuid,jsonb,uuid)',
+    'resubmit_insurance_submission(uuid,uuid,uuid,uuid)',
+    'save_employee_leave_entry(uuid,uuid,jsonb,jsonb,uuid)',
+    'set_client_profile_status(uuid,uuid,text,date,date,text,uuid)',
+  ]);
+  assert.deepEqual(grantsOf('mark_insurance_submissions'), ['service_role']);
+  assert.deepEqual(grantsOf('resubmit_insurance_submission'), ['service_role']);
   assert.deepEqual(grantsOf('list_students_roster'), ['service_role']);
+  assert.deepEqual(grantsOf('set_client_profile_status'), ['service_role']);
+  assert.deepEqual(grantsOf('billing_charge_facts'), ['service_role']);
+  assert.deepEqual(grantsOf('save_employee_leave_entry'), ['service_role']);
+  assert.deepEqual(grantsOf('hmo_moved_submissions'), ['service_role']);
+  assert.deepEqual(grantsOf('cancel_employee_leave_entry'), ['service_role']);
 });
 
 test('the removed functions are not in the snapshot and not in the matrix', () => {
   const removedKeys = REMOVED_FUNCTIONS.map((entry) => keyOfSignature(entry.signature));
   assert.deepEqual(removedKeys.sort(), [
+    'batch_sync_lesson_ledger_entries(uuid,uuid,uuid,jsonb)',
+    'create_commitment_and_ledger_entry(uuid,uuid,uuid,text,integer,integer,uuid,text,boolean,timestamp with time zone,jsonb,uuid,uuid,uuid)',
+    'create_commitment_transfer_atomic(uuid,uuid,integer,uuid,uuid,uuid,text,integer,timestamp with time zone,text,uuid)',
+    'ensure_hmo_authorization_and_link_commitment(uuid,jsonb,uuid)',
     'get_my_org_ids()',
     'schema_execute_statements_v1(text[],boolean,text)',
     'schema_run_selects_v1(text[])',
+    'update_commitment_and_record_delta(uuid,uuid,uuid,uuid,text,integer,integer,uuid,text,boolean,timestamp with time zone,jsonb)',
   ]);
   for (const key of removedKeys) {
     assert.ok(!byKey.has(key), key);
   }
-  assert.doesNotMatch(SETUP_SQL_SCRIPT, /FUNCTION\s+public\.(schema_run_selects_v1|schema_execute_statements_v1|get_my_org_ids)\s*\(/i);
+  assert.doesNotMatch(SETUP_SQL_SCRIPT, /FUNCTION\s+public\.(schema_run_selects_v1|schema_execute_statements_v1|get_my_org_ids|create_commitment_transfer_atomic|ensure_hmo_authorization_and_link_commitment|create_commitment_and_ledger_entry|update_commitment_and_record_delta|batch_sync_lesson_ledger_entries|get_student_remaining_balance)\s*\(/i);
 });
 
 test('no SECURITY DEFINER function is granted to anon, PUBLIC or app_user (anon is a member of app_user)', () => {
@@ -74,11 +95,6 @@ test('server-only functions are granted to service_role alone; browser functions
     'list_pending_session_reports',
     'get_public_base_tables',
     'schema_introspection_v1',
-    'create_commitment_transfer_atomic',
-    'ensure_hmo_authorization_and_link_commitment',
-    'create_commitment_and_ledger_entry',
-    'update_commitment_and_record_delta',
-    'batch_sync_lesson_ledger_entries',
   ]) {
     assert.deepEqual(grantsOf(name), ['service_role'], name);
   }
@@ -97,8 +113,16 @@ test('migration 0006 covers every SECURITY DEFINER entry with the same roles as 
   const rows = [...migration.matchAll(/\('(public\.[^']+)', '([^']*)'\)/g)]
     .map((match) => ({ signature: match[1], grants: match[2] }));
   const definers = findSecurityDefinerFunctions(SETUP_SQL_SCRIPT);
-  const definerEntries = FUNCTION_EXECUTE_GRANTS.filter((entry) => definers.has(keyOfSignature(entry.signature)));
-  assert.equal(rows.length, definerEntries.length);
+  // SECURITY DEFINER functions added after 0006: the snapshot's last section grants them.
+  const addedAfter0006 = new Set(['public.purge_expired_audit_log()']);
+  const definerEntries = FUNCTION_EXECUTE_GRANTS
+    .filter((entry) => definers.has(keyOfSignature(entry.signature)) && !addedAfter0006.has(entry.signature));
+  // Functions 0006 granted that a later migration removed (REMOVED_FUNCTIONS, migration after 0006).
+  const removedLater = REMOVED_FUNCTIONS.filter((entry) => entry.migration !== '0006');
+  assert.equal(rows.length, definerEntries.length + removedLater.length);
+  for (const entry of removedLater) {
+    assert.ok(rows.some((row) => row.signature === entry.signature), `0006 granted ${entry.signature}`);
+  }
   for (const entry of definerEntries) {
     const row = rows.find((candidate) => candidate.signature === entry.signature);
     assert.ok(row, `missing in 0006: ${entry.signature}`);
@@ -109,10 +133,23 @@ test('migration 0006 covers every SECURITY DEFINER entry with the same roles as 
 
 test('migration 0006 drops the removed functions without CASCADE and checks they are gone', () => {
   assert.doesNotMatch(migration, /CASCADE/i);
-  for (const entry of REMOVED_FUNCTIONS) {
+  for (const entry of REMOVED_FUNCTIONS.filter((removed) => removed.migration === '0006')) {
     assert.ok(migration.includes(`DROP FUNCTION IF EXISTS ${entry.signature} RESTRICT;`), entry.signature);
     assert.ok(migration.includes(`'${entry.signature}'`), `not checked: ${entry.signature}`);
   }
+});
+
+test('migration 0020 drops the old finance functions without CASCADE and fails if one is still there', () => {
+  const cleanup = fs.readFileSync(new URL('../database/migrations/0020_remove_legacy_billing.sql', import.meta.url), 'utf8');
+  assert.doesNotMatch(cleanup, /CASCADE/i);
+  const dropped = REMOVED_FUNCTIONS.filter((removed) => removed.migration === '0020');
+  assert.equal(dropped.length, 5);
+  for (const entry of dropped) {
+    assert.ok(cleanup.includes(`DROP FUNCTION IF EXISTS ${entry.signature} RESTRICT;`), entry.signature);
+    const name = entry.signature.slice('public.'.length, entry.signature.indexOf('('));
+    assert.ok(cleanup.includes(`'${name}'`), `not checked: ${name}`);
+  }
+  assert.ok(cleanup.indexOf('RAISE EXCEPTION') < cleanup.indexOf("VALUES ('0020_remove_legacy_billing')"));
 });
 
 test('migration 0006 checks the effective privileges and raises before it records itself', () => {

@@ -4,12 +4,14 @@ import { AlertCircle, Copy, Loader2, Pause, Pencil, Play, Send } from 'lucide-re
 import { toast } from '@/lib/toast.jsx';
 import ProfileMasterStrip from '@/components/ui/ProfileMasterStrip.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { fetchStudentById, updateStudentStatus } from '@/features/students/api/students.js';
+import { changeStudentStatus, fetchStudentById } from '@/features/students/api/students.js';
+import { describeStudentStatus } from '@/features/students/utils/student-status.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import SuspendStudentDialog from '@/features/students/components/SuspendStudentDialog.jsx';
 import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
+import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
 
 function getInitials(student) {
@@ -50,6 +52,10 @@ export default function StudentHeader({
   const displayStudent = localStudentOverride?.id === student?.id ? localStudentOverride : student;
   const activeOrgId = activeOrg?.id || '';
   const isSuspended = !isStudentActive(displayStudent);
+  const statusView = describeStudentStatus(displayStudent);
+  // "ביטול השהיה" makes the student active from today onward; it also cancels a suspension that
+  // is scheduled ahead.
+  const canReactivate = isSuspended || statusView.state === 'suspension_scheduled';
   const medicalFlags = useMemo(
     () => (Array.isArray(displayStudent?.medical_flags) ? displayStudent.medical_flags : []),
     [displayStudent?.medical_flags],
@@ -87,6 +93,7 @@ export default function StudentHeader({
           session,
           params: {
             org_id: activeOrgId,
+            view: 'wallet',
             student_id: student.id,
           },
         }),
@@ -99,7 +106,7 @@ export default function StudentHeader({
         }),
       ]);
 
-      const balanceAgorot = coerceAgorot(billingPayload?.summary?.balance);
+      const balanceAgorot = coerceAgorot(billingPayload?.wallet?.balance);
       const activeTemplates = Array.isArray(lessonTemplates)
         ? lessonTemplates.filter((template) => template?.is_active !== false)
         : [];
@@ -119,9 +126,16 @@ export default function StudentHeader({
     void loadSummary();
   }, [loadSummary]);
 
+  // The balance changes on the wallet tab: reload it with the wallet.
+  useEffect(() => {
+    const reload = () => { void loadSummary(); };
+    window.addEventListener(WALLET_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(WALLET_CHANGED_EVENT, reload);
+  }, [loadSummary]);
+
   useEffect(() => {
     setLocalStudentOverride(null);
-  }, [student?.id, student?.is_active]);
+  }, [student?.id, student?.is_active, student?.status_next_on]);
 
   if (!displayStudent) return null;
 
@@ -132,18 +146,14 @@ export default function StudentHeader({
     const toastId = toast.loading('מפעיל את התלמיד...');
     try {
       const newStatus = true;
-      const updatedStudent = await updateStudentStatus(displayStudent, newStatus, { orgId: activeOrgId, session });
-
-      if (updatedStudent?.is_active !== newStatus) {
-        throw new Error('עדכון סטטוס התלמיד לא נשמר.');
-      }
+      await changeStudentStatus(displayStudent, { isActive: newStatus }, { orgId: activeOrgId, session });
 
       const refreshedStudent = await onSuspend?.();
       const verifiedStudent = refreshedStudent?.id
         ? refreshedStudent
         : await fetchStudentById(displayStudent.id, { orgId: activeOrgId, session });
 
-      if (verifiedStudent?.is_active !== newStatus) {
+      if (verifiedStudent?.is_active !== newStatus || verifiedStudent?.status_next) {
         throw new Error('עדכון סטטוס התלמיד לא נשמר.');
       }
 
@@ -214,14 +224,14 @@ export default function StudentHeader({
     },
     { separator: true },
     {
-      label: isSuspended ? 'ביטול השהיה' : 'השהיה',
+      label: canReactivate ? 'ביטול השהיה' : 'השהיה',
       icon: isSuspendingOrDeleting
         ? <Loader2 className="h-4 w-4 animate-spin" />
-        : isSuspended
+        : canReactivate
           ? <Play className="h-4 w-4" />
           : <Pause className="h-4 w-4" />,
       onClick: () => {
-        if (isSuspended) {
+        if (canReactivate) {
           void handleReactivate();
         } else {
           setSuspendDialogOpen(true);
@@ -245,9 +255,14 @@ export default function StudentHeader({
         backLabel="חזרה לרשימת התלמידים"
         avatarFallback={getInitials(displayStudent)}
         name={formatStudentName(displayStudent)}
-        status={isSuspended
-          ? { label: 'לא פעיל', className: 'border-red-200 bg-red-50 text-red-700' }
-          : { label: 'פעיל', className: 'border-emerald-200 bg-emerald-50 text-emerald-700' }}
+        status={{
+          label: statusView.label,
+          className: statusView.state === 'inactive'
+            ? 'border-red-200 bg-red-50 text-red-700'
+            : statusView.state === 'suspended' || statusView.state === 'suspension_scheduled'
+              ? 'border-amber-200 bg-amber-50 text-amber-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-700',
+        }}
         subtitle={subtitleParts.join(' · ')}
         alertPills={alertPills}
         kpis={kpis}

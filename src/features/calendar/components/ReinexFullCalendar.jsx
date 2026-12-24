@@ -426,62 +426,14 @@ function buildSoftSolidTone(hexColor) {
   };
 }
 
-function normalizeWorkflowState(instance) {
-  const workflowState = String(instance?.metadata?.workflow_state || '').trim().toLowerCase();
-  if (workflowState) {
-    return workflowState;
-  }
-  return 'scheduled';
-}
-
+// The event's colours. A lesson has no workflow state since stage 7 (no closure, no locks).
 function getEventWorkflowStyles(instance) {
-  const workflowState = normalizeWorkflowState(instance);
   const tone = buildSoftSolidTone(instance?.service?.color);
-
-  if (workflowState === 'closed' || workflowState === 'completed') {
-    return {
-      workflowState,
-      backgroundColor: tone.backgroundColor,
-      borderColor: tone.borderColor,
-      stripColor: 'rgb(16 185 129)',
-      icon: '✅',
-      iconClassName: 'reinex-calendar-event__status--closed',
-      iconLabel: 'נסגר',
-    };
-  }
-
-  if (workflowState === 'needs_attention') {
-    return {
-      workflowState,
-      backgroundColor: tone.backgroundColor,
-      borderColor: tone.borderColor,
-      stripColor: 'rgb(245 158 11)',
-      icon: '⚠️',
-      iconClassName: 'reinex-calendar-event__status--attention',
-      iconLabel: 'דורש תשומת לב',
-    };
-  }
-
-  if (workflowState === 'in_progress') {
-    return {
-      workflowState,
-      backgroundColor: tone.backgroundColor,
-      borderColor: tone.borderColor,
-      stripColor: 'rgb(59 130 246)',
-      icon: '🔵',
-      iconClassName: 'reinex-calendar-event__status--progress',
-      iconLabel: 'בתהליך',
-    };
-  }
-
   return {
-    workflowState,
     backgroundColor: tone.backgroundColor,
     borderColor: tone.borderColor,
     stripColor: 'rgb(203 213 225)',
-    icon: null,
     iconClassName: 'reinex-calendar-event__status--scheduled',
-    iconLabel: 'מתוזמן',
   };
 }
 
@@ -637,8 +589,8 @@ function EventContent({ arg }) {
       </TooltipContent>
     </Tooltip>
   ) : null;
-  const displayStatusIcon = workflowStyles.icon || statusInfo.icon;
-  const displayStatusLabel = workflowStyles.icon ? workflowStyles.iconLabel : statusInfo.label;
+  const displayStatusIcon = statusInfo.icon;
+  const displayStatusLabel = statusInfo.label;
 
   return (
     <TooltipProvider delayDuration={120}>

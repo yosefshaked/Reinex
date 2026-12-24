@@ -5,6 +5,7 @@ import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
+import { describeUnmarkedIncluded } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { addDays, todayKey } from '@/lib/local-time.js';
@@ -228,6 +229,7 @@ export default function StudentOverviewTab({ student }) {
           session,
           params: {
             org_id: activeOrgId,
+            view: 'wallet',
             student_id: studentId,
           },
         });
@@ -275,7 +277,7 @@ export default function StudentOverviewTab({ student }) {
   const tags = Array.isArray(student?.tags) ? student.tags : [];
   const internalNotes = student?.metadata?.internal_notes || '';
   const PreferredContactIcon = preferredContact?.icon || MessageCircle;
-  const financialSummary = billingSnapshot?.summary || {};
+  const financialSummary = billingSnapshot?.wallet || {};
   const balanceAgorot = coerceAgorot(financialSummary.balance);
   const balanceTone = balanceAgorot > 0
     ? {
@@ -480,27 +482,17 @@ export default function StudentOverviewTab({ student }) {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3">
-                <div className={`rounded-lg border p-3 text-center ${balanceTone.cardClassName}`}>
-                  <p className={`text-xl font-bold ${balanceTone.valueClassName}`}>{formatCurrency(balanceAgorot)}</p>
-                  <p className={`text-xs mt-0.5 ${balanceTone.labelClassName}`}>יתרה נוכחית</p>
+              <div className={`rounded-lg border p-3 ${balanceTone.cardClassName}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <p className={`text-xs ${balanceTone.labelClassName}`}>יתרה</p>
+                  <Badge variant="outline" className={balanceTone.badgeClassName}>{balanceTone.badgeLabel}</Badge>
                 </div>
-                <div className="rounded-lg bg-blue-50 border border-blue-100 p-3 text-center">
-                  <p className="text-xl font-bold text-blue-700">{formatCurrency(financialSummary.lesson_charge_total)}</p>
-                  <p className="text-xs text-blue-600 mt-0.5">חיובי שיעורים</p>
-                </div>
-                <div className="rounded-lg bg-indigo-50 border border-indigo-100 p-3 text-center">
-                  <p className="text-xl font-bold text-indigo-700">{formatCurrency(financialSummary.hmo_charge_total)}</p>
-                  <p className="text-xs text-indigo-600 mt-0.5">חיובי גורם מממן</p>
-                </div>
-                <div className="rounded-lg bg-amber-50 border border-amber-100 p-3 text-center">
-                  <p className="text-xl font-bold text-amber-700">{formatCurrency(financialSummary.payment_total)}</p>
-                  <p className="text-xs text-amber-600 mt-0.5">תשלומים ידניים</p>
-                </div>
-              </div>
-              <div className="flex items-center justify-between rounded-lg border border-border/70 bg-slate-50 px-3 py-2">
-                <span className="text-xs text-muted-foreground">הכרטיס מבוסס על נתוני הלדר של התלמיד.</span>
-                <Badge variant="outline" className={balanceTone.badgeClassName}>{balanceTone.badgeLabel}</Badge>
+                <p className={`mt-0.5 text-xl font-bold ${balanceTone.valueClassName}`}>{formatCurrency(balanceAgorot)}</p>
+                {financialSummary.unmarked_count > 0 ? (
+                  <p className="mt-1 text-xs text-amber-800">
+                    {describeUnmarkedIncluded(financialSummary.unmarked_amount, financialSummary.unmarked_count)}
+                  </p>
+                ) : null}
               </div>
             </>
           )}

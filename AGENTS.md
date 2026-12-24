@@ -36,9 +36,10 @@ A multi-tenant management system for therapeutic riding farms and clinics: sched
 | Employees and instructors | [`50-employees-and-instructors.md`](docs/project-rules/50-employees-and-instructors.md) | `tests/instructor-capabilities.test.js`, `tests/employee-overview.test.js` |
 | Calendar, templates, attendance, sessions | [`60-calendar-and-sessions.md`](docs/project-rules/60-calendar-and-sessions.md), [`finance-calendar-change-checklist.md`](docs/project-rules/finance-calendar-change-checklist.md) | `tests/finance-calendar-workflows.test.js` |
 | Forms, shared blocks, waiting list | [`70-forms-and-waiting-list.md`](docs/project-rules/70-forms-and-waiting-list.md) | `api/_shared/waiting-list-matching.test.js` |
-| Billing, HMO, commitments, payroll, leave | [`80-finance-billing-payroll.md`](docs/project-rules/80-finance-billing-payroll.md); for pay and leave, the product rules and decisions in [`docs/product/payroll.md`](docs/product/payroll.md); before a change to finance behaviour, the [finance workflow contract](docs/product/finance-workflow-contract.md); before a finance rollout, the [release hardening protocol](docs/project-rules/finance-release-hardening.md) | `tests/payroll-rules.test.js`, `tests/pay-calculation.test.js` |
+| Billing, HMO, payroll, leave | [`80-finance-billing-payroll.md`](docs/project-rules/80-finance-billing-payroll.md); for pay and leave, the product rules and decisions in [`docs/product/payroll.md`](docs/product/payroll.md); before a change to finance behaviour, the [finance workflow contract](docs/product/finance-workflow-contract.md); before a finance rollout, the [release hardening protocol](docs/project-rules/finance-release-hardening.md) | `tests/payroll-rules.test.js`, `tests/pay-calculation.test.js` |
 | Settings, documents, storage, backup, audit | [`90-settings-documents-storage.md`](docs/project-rules/90-settings-documents-storage.md) | `api/_shared/backup-history.test.js` |
 | System-admin console, `admin_data`, `email_log`, banner | [`95-system-admin-console.md`](docs/project-rules/95-system-admin-console.md) | `api/_shared/email-log.test.js` |
+| Adding, moving or deleting a test or scenario | [`tests-catalog.md`](docs/project-rules/tests-catalog.md) | `tests/tests-catalog.test.js` |
 | Committing work | [`commits.md`](docs/project-rules/commits.md) | — |
 | Continuing a plan | the plan's "Resume here" block; overall status in [`docs/plans/index.csv`](docs/plans/index.csv) | `npm run lint:plans` |
 
@@ -57,6 +58,7 @@ Run the matching npm scripts (defined in `package.json`) before the task is done
 | `api/**/*.js`, general | `npm run lint:api` and `npm run lint:error-tracking:strict` |
 | `src/**/*.js`, `src/**/*.jsx` | `npm run lint` |
 | Finance, billing or payroll logic | `npm run test:finance-calendar`, plus the tests of the changed module |
+| Any `api/`, `src/`, `scripts/` or `database/` change | `npm run test:unit`; with a local Supabase stack, `npm run test:integration` when database behaviour changed (the "Tests" workflow runs both on every pull request) |
 | A plan or `docs/plans/index.csv` | `npm run lint:plans` |
 | `AGENTS.md`, `docs/project-rules/**`, `docs/product/**` or `docs/research/**` | `npm run lint:doc-links` (every relative link, resolved from its own file, must reach an existing file or folder) |
 | Before a deploy, or a full check | `npm run build` (its steps are the `build` script in `package.json`; it runs no tests and not `lint:upsert-conflicts`) |
