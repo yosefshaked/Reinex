@@ -1,3 +1,4 @@
+import { formatStudentName } from '@/features/students/utils/name-utils.js';
 import { GUARDIAN_RELATIONSHIP_OPTIONS } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -262,7 +263,7 @@ export default function EditStudentForm({
             <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800 space-y-2" role="alert">
               <p className="font-semibold">מספר זהות זה כבר קיים.</p>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <span>כדי למנוע כפילויות, עברו לפרופיל של {duplicate.name}.</span>
+                <span>כדי למנוע כפילויות, עברו לפרופיל של {formatStudentName(duplicate)}.</span>
                 <Link
                   to={`/students/${duplicate.id}`}
                   className="inline-flex items-center justify-center rounded-md bg-red-600 px-3 py-1.5 text-white shadow hover:bg-red-700"
