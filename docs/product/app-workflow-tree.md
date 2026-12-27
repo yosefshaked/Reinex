@@ -103,7 +103,7 @@ There is no dashboard (owner decision 2026-12-20): after login, and after choosi
 ```
 Calendar
 ├── View switcher: Day | Week
-├── Instructor column headers
+├── Instructor column headers (a deactivated instructor keeps a column while they have lessons in view; the template manager does the same for weekly templates)
 │   ├── [WhatsApp icon] → open WhatsApp conversation with instructor
 │   └── [office] [person + number] → "הצעות למפגש מזדמן": who from the waiting list fits a free time or an open seat that day
 │       ├── phone link, "לא ענה", "לא מתאים הפעם" (the last answer shows with who and when)

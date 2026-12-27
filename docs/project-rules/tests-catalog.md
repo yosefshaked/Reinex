@@ -178,6 +178,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`src/features/calendar/utils/futureLessons.test.js`](../../src/features/calendar/utils/futureLessons.test.js) | The lessons a student who joined a template could not enter are named by date and reason. |
 | [`src/features/calendar/utils/calendarRefresh.test.js`](../../src/features/calendar/utils/calendarRefresh.test.js) | When the open calendar refreshes itself. |
 | [`src/features/calendar/utils/calendarLoad.test.js`](../../src/features/calendar/utils/calendarLoad.test.js) | A failed silent refresh keeps the lessons; a failed load is shown. |
+| [`src/features/calendar/utils/calendarWorkspace.test.js`](../../src/features/calendar/utils/calendarWorkspace.test.js) | A deactivated instructor who still has lessons keeps a column in the calendar. |
 | [`src/features/calendar/utils/breakOptions.test.js`](../../src/features/calendar/utils/breakOptions.test.js) | The free length of a break and the names of the break types. |
 | [`src/features/calendar/utils/addLessonModel.test.js`](../../src/features/calendar/utils/addLessonModel.test.js) | The new lesson form: its participants, request key, shown overlaps, price and messages. |
 | [`tests/lesson-impact-strip.test.js`](../../tests/lesson-impact-strip.test.js) | The dialog's money strip, participant links and status labels. |
