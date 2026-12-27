@@ -82,7 +82,8 @@ export default function AuthGuard() {
   // without this exemption the two rules ping-pong (/account/setup ⇄ /select-org)
   // in an infinite replace-navigation loop (white screen + Chrome nav throttling).
   // Account setup completes first; only then does the org redirect apply.
-  if (requiresOrgCreation && location.pathname !== '/select-org' && !exemptFromSetup) {
+  // The admin console needs no organisation; it checks the system admin itself (AdminApp).
+  if (requiresOrgCreation && location.pathname !== '/select-org' && !exemptFromSetup && !isSystemAdminRoute) {
     return <Navigate to="/select-org" replace state={{ from: location }} />;
   }
 
