@@ -1,4 +1,12 @@
 import { toAgorot } from '../../../lib/currency.js';
+
+/**
+ * A personal price typed in shekels, in agorot; null when the field is empty ("no personal price").
+ * toAgorot(null) is 0, which would be saved as a personal price of 0.
+ */
+export function personalPriceToAgorot(value) {
+  return value === '' || value === null || value === undefined ? null : toAgorot(value);
+}
 import { createStudentFormState } from './form-state.js';
 import { normalizeTagIdsForWrite } from './tags.js';
 
@@ -20,7 +28,7 @@ export function studentFormToPayload(values) {
     safetyNote: text(values.safetyNote),
     medicalProvider: text(values.medicalProvider),
     notificationMethod: values.notificationMethod || 'whatsapp',
-    specialRate: values.specialRate === '' || values.specialRate == null ? null : toAgorot(values.specialRate),
+    specialRate: personalPriceToAgorot(values.specialRate),
     notesInternal: text(values.notesInternal),
     tags: normalizeTagIdsForWrite(values.tags),
     isActive: values.isActive !== false,

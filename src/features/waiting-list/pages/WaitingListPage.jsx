@@ -35,7 +35,7 @@ import { normalizeMembershipRole, isAdminOrOffice, isAdminRole } from '@/feature
 import AddStudentForm, { AddStudentFormFooter } from '@/features/admin/components/AddStudentForm.jsx';
 import ReadOnlyFormAnswersPreview from '@/features/forms/components/ReadOnlyFormAnswersPreview.jsx';
 import { toast } from '@/lib/toast.jsx';
-import { toAgorot } from '@/lib/currency.js';
+import { personalPriceToAgorot } from '@/features/students/utils/student-update.js';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 import { formatInstant } from '@/lib/local-time.js';
 import { rebaseForm, sameValue } from '@/lib/changed-fields.js';
@@ -956,7 +956,7 @@ export default function WaitingListPage() {
       safety_note: formData.safetyNote,
       medical_provider: formData.medicalProvider,
       default_notification_method: formData.notificationMethod,
-      special_rate: formData.specialRate === '' ? null : toAgorot(formData.specialRate),
+      special_rate: personalPriceToAgorot(formData.specialRate),
       medical_flags: formData.medicalFlags,
       onboarding_status: formData.onboardingStatus,
       notes_internal: formData.notesInternal,
@@ -1883,7 +1883,7 @@ export default function WaitingListPage() {
                     name="phone"
                     type="tel"
                     dir="ltr"
-                    label={inviteFormValues.deliveryMethod === 'whatsapp' ? 'טלפון *' : 'טלפון'}
+                    label="טלפון"
                     value={inviteFormValues.phone}
                     onChange={(event) => setInviteFormValues((prev) => ({ ...prev, phone: event.target.value }))}
                     required={inviteFormValues.deliveryMethod === 'whatsapp'}
@@ -1896,7 +1896,7 @@ export default function WaitingListPage() {
                     name="email"
                     type="email"
                     dir="ltr"
-                    label={inviteFormValues.deliveryMethod === 'email' ? 'אימייל *' : 'אימייל'}
+                    label="אימייל"
                     value={inviteFormValues.email}
                     onChange={(event) => setInviteFormValues((prev) => ({ ...prev, email: event.target.value }))}
                     required={inviteFormValues.deliveryMethod === 'email'}

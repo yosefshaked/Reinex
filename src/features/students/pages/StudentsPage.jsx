@@ -27,7 +27,7 @@ import { StudentFilterSection } from '@/features/students/components/StudentFilt
 import PageLayout from '@/components/ui/PageLayout.jsx';
 import { DAY_NAMES, formatDefaultTime } from '@/features/students/utils/schedule.js';
 import { fetchStudentById, updateStudentFromForm } from '@/features/students/api/students.js';
-import { studentSaveErrorMessage } from '@/features/students/utils/student-update.js';
+import { personalPriceToAgorot, studentSaveErrorMessage } from '@/features/students/utils/student-update.js';
 import { useStudentTags } from '@/features/students/hooks/useStudentTags.js';
 import { STUDENT_SORT_OPTIONS } from '@/features/students/utils/sorting.js';
 import { saveFilterState, loadFilterState } from '@/features/students/utils/filter-state.js';
@@ -35,7 +35,6 @@ import { normalizeMembershipRole, isAdminOrOffice, isAdminRole } from '@/feature
 import ReturnFollowUpDialog from '@/features/students/components/ReturnFollowUpDialog.jsx';
 import MyPendingReportsCard from '@/features/sessions/components/MyPendingReportsCard.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
-import { toAgorot } from '@/lib/currency.js';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 
 // How long the typing rests before the list is asked again.
@@ -441,7 +440,7 @@ export default function StudentsPage() {
       safety_note: formData.safetyNote,
       medical_provider: formData.medicalProvider,
       default_notification_method: formData.notificationMethod,
-      special_rate: formData.specialRate === '' ? null : toAgorot(formData.specialRate),
+      special_rate: personalPriceToAgorot(formData.specialRate),
       medical_flags: formData.medicalFlags,
       onboarding_status: formData.onboardingStatus,
       notes_internal: formData.notesInternal,

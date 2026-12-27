@@ -6,6 +6,7 @@ import {
   STUDENT_CHANGED_MESSAGE,
   studentFormChanges,
   studentSaveErrorMessage,
+  personalPriceToAgorot,
 } from '../src/features/students/utils/student-update.js';
 
 const student = {
@@ -85,4 +86,10 @@ describe('the message of a refused student save', () => {
     assert.equal(studentSaveErrorMessage({ status: 409, data: { message: 'duplicate_identity_number' } }), 'מספר הזהות כבר קיים במערכת.');
     assert.equal(studentSaveErrorMessage({ status: 500, data: { message: 'failed_to_update_student' } }), '');
   });
+});
+
+it('an empty personal price is no price, and a typed 0 is a price of 0', () => {
+  for (const empty of ['', null, undefined]) assert.equal(personalPriceToAgorot(empty), null);
+  assert.equal(personalPriceToAgorot(0), 0);
+  assert.equal(personalPriceToAgorot('149.9'), 14990);
 });
