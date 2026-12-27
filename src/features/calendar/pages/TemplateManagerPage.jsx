@@ -28,6 +28,7 @@ import { readFutureLessonsChoice, useTemplates, useTemplateMutations } from '../
 import { describeNotJoinedLessons } from '../utils/futureLessons.js';
 import { useInstructorBreakTemplates } from '../hooks/useInstructorBreakTemplates';
 import { useCalendarInstructors } from '../hooks/useCalendar';
+import { addInstructorsOfLessons } from '../utils/calendarWorkspace.js';
 import EditServiceCapabilitiesDialog from '@/components/settings/employee-management/EditServiceCapabilitiesDialog.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
@@ -174,6 +175,7 @@ function TemplateManager() {
   const { templates, isLoading: templatesLoading, error: templatesError, loadError: templatesLoadError, refetch: refetchTemplates } = useTemplates({ showInactive });
   const { breakTemplates, error: breakTemplatesError, loadError: breakTemplatesLoadError, isLoading: breakTemplatesLoading, refetch: refetchBreakTemplates } = useInstructorBreakTemplates({ showInactive });
   const { instructors, isLoading: instructorsLoading, error: instructorsError, loadError: instructorsLoadError, refetch: refetchInstructors } = useCalendarInstructors();
+  const gridInstructors = useMemo(() => addInstructorsOfLessons(instructors, templates), [instructors, templates]);
   const { matchWaitingEntryToTemplate, isSubmitting: isAssigning } = useTemplateMutations();
   const [capacityAssignError, setCapacityAssignError] = useState('');
   // { affected, kept, applyLabel, candidate } while the server waits for the choice.
@@ -829,7 +831,7 @@ function TemplateManager() {
         <TemplateScheduleCalendar
           templates={templates}
           breakTemplates={breakTemplates}
-          instructors={instructors}
+          instructors={gridInstructors}
           onTemplateClick={handleTemplateClick}
           onBreakTemplateClick={handleBreakTemplateClick}
           onSlotClick={handleCellClick}

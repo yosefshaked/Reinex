@@ -1,6 +1,6 @@
 import { addLocalDays, getWeekStartDate, parseLocalDateString, toLocalDateString } from './localDate.js';
-import { dayTokenForJsDay } from '@/lib/day-of-week.js';
-import { getAvailabilityWindowsForDay, hasConfiguredAvailability } from '@/lib/instructor-availability.js';
+import { dayTokenForJsDay } from '../../../lib/day-of-week.js';
+import { getAvailabilityWindowsForDay, hasConfiguredAvailability } from '../../../lib/instructor-availability.js';
 
 const RESOLVED_PARTICIPANT_STATUSES = new Set(['attended', 'no_show', 'cancelled_student', 'cancelled_clinic']);
 
@@ -101,6 +101,21 @@ export function buildCalendarViewDates(currentDate, viewMode) {
     dateString: currentDate,
     dayToken: dayTokenForJsDay(baseDate.getDay()),
   }].filter((entry) => entry.dateString && entry.dayToken);
+}
+
+/**
+ * The list holds active instructors only. One who was deactivated and still has lessons (or weekly
+ * templates) keeps a column, so they never drop out of the view and can be moved or cancelled from it.
+ */
+export function addInstructorsOfLessons(instructors, lessons) {
+  const listed = asArray(instructors);
+  const byId = new Map(listed.map((instructor) => [String(instructor?.id || ''), instructor]));
+  for (const { instructor_employee_id: id, instructor } of asArray(lessons)) {
+    if (!id || !instructor || byId.has(String(id))) continue;
+    const fullName = [instructor.first_name, instructor.middle_name, instructor.last_name].filter(Boolean).join(' ');
+    byId.set(String(id), { ...instructor, full_name: fullName, service_capabilities: [] });
+  }
+  return byId.size === listed.length ? listed : [...byId.values()];
 }
 
 export function getVisibleCalendarInstructors({ instructors, instances, currentDate, viewMode }) {

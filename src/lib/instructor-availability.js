@@ -1,4 +1,4 @@
-import { DAY_OPTIONS, daySortValue, normalizeDayToken } from '@/lib/day-of-week.js';
+import { DAY_OPTIONS, daySortValue, normalizeDayToken } from './day-of-week.js';
 
 export function normalizeClockTime(value) {
   const normalized = typeof value === 'string' ? value.trim() : String(value || '').trim();

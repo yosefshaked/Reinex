@@ -1415,7 +1415,9 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         destructive={false}
         title="להשבית את העובד/ת?"
         description={pendingDeactivate
-          ? `${getEmployeeName(pendingDeactivate)} לא יופיע/תופיע בשיבוץ ובחיפוש. המפגשים, הנוכחות והשכר שכבר נרשמו נשארים, ואפשר להפעיל מחדש בכל רגע.`
+          ? `${getEmployeeName(pendingDeactivate)} לא יופיע/תופיע בשיבוץ ובחיפוש. המפגשים, הנוכחות והשכר שכבר נרשמו נשארים, ואפשר להפעיל מחדש בכל רגע.${upcomingInstances.length > 0
+            ? ` שיעורים עתידיים שנשארים ביומן: ${upcomingInstances.length}. צריך להעביר אותם למדריך/ה אחר/ת או לבטל אותם.`
+            : ''}`
           : ''}
       />
 

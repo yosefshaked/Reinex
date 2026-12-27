@@ -26,7 +26,7 @@ import EditServiceCapabilitiesDialog from '@/components/settings/employee-manage
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
-import { buildCalendarWorkspaceSummary } from '../utils/calendarWorkspace.js';
+import { addInstructorsOfLessons, buildCalendarWorkspaceSummary } from '../utils/calendarWorkspace.js';
 import {
   buildInstructorDayMessage,
   buildInstructorWeekMessage,
@@ -179,12 +179,16 @@ export default function CalendarPage() {
     : currentDate;
 
   const {
-    instructors,
+    instructors: activeInstructors,
     isLoading: instructorsLoading,
     loadError: instructorsError,
     refetch: refetchInstructors,
   } = useCalendarInstructors();
   const { instances, isLoading: instancesLoading, loadError: instancesError, refetch: refetchInstances } = useCalendarInstances(dateForQuery, viewMode);
+  const instructors = useMemo(
+    () => (instructorsLoading ? activeInstructors : addInstructorsOfLessons(activeInstructors, instances)),
+    [activeInstructors, instances, instructorsLoading],
+  );
   const { breaks, isLoading: breaksLoading, loadError: breaksError, refetch: refetchBreaks } = useInstructorBreaks(dateForQuery, viewMode);
   const { offers, loadError: offersError, refetch: refetchOffers } = useOneOffOffers(dateForQuery, viewMode, canManageSchedule);
   const offerGroups = useMemo(() => groupOffers(offers), [offers]);
@@ -765,7 +769,7 @@ export default function CalendarPage() {
         open={showAddBreakDialog}
         onClose={() => setShowAddBreakDialog(false)}
         onSuccess={handleBreakAdded}
-        instructors={instructors}
+        instructors={activeInstructors}
         defaultDate={currentDate}
       />
 
