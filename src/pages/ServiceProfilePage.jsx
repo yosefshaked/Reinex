@@ -36,9 +36,9 @@ function formatTemplateTime(template) {
 
 function participantNames(template) {
   return (template?.participants || [])
-    .map((participant) => participant.student?.client_profile)
+    .map((participant) => participant.student)
     .filter(Boolean)
-    .map((profile) => [profile.first_name, profile.last_name].filter(Boolean).join(' '))
+    .map((student) => [student.first_name, student.last_name].filter(Boolean).join(' '))
     .join(', ');
 }
 
