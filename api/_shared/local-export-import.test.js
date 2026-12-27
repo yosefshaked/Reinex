@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { numberedRows, pagedTablesClient } from '../../tests/support/paged-tables-client.js';
+import { EXPORT_TABLES } from './backup-utils.js';
 import {
+  LOCAL_EXPORT_ONLY_TABLES, LOCAL_EXPORT_TABLES,
   analyzeLocalExport, applyLocalImport, buildImportRows, collectLocalExport, LOCAL_EXPORT_FORMAT, LOCAL_EXPORT_VERSION,
 } from './local-export-import.js';
 
@@ -163,4 +165,10 @@ test('an imported leave day, form answer and waiting-list entry point to importe
   assert.equal(rowsByTable.employee_leave_balance_events[0].leave_day_id, day.id);
   assert.deepEqual([submission.service_id, submission.lesson_participant_id], [rowsByTable.Services[0].id, null]);
   assert.equal(rowsByTable.waiting_list_entries[0].latest_submission_id, submission.id);
+});
+
+test('every table of the backup is in the local export, unless it is left out on purpose', () => {
+  const leftOut = ['sealed_client_records', 'otp_challenges', 'import_workspaces', 'import_rows', 'import_candidates', 'import_commit_ledger'];
+  const exported = new Set([...LOCAL_EXPORT_TABLES, ...LOCAL_EXPORT_ONLY_TABLES].map((table) => table.name));
+  assert.deepEqual(EXPORT_TABLES.filter((table) => !exported.has(table)).sort(), leftOut.sort());
 });
