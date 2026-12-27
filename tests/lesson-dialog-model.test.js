@@ -411,6 +411,11 @@ describe('lessonDialogModel: resolveMutationError', () => {
     assert.equal(resolveMutationError(apiError({ message: 'capacity_exceeded', max_capacity: 'x' }, 422)), expected);
   });
 
+  it('a lesson on a leave day says so, not that someone else changed the lesson', () => {
+    const error = apiError({ code: 'leave_conflict', message: 'lesson_conflicts_with_leave' }, 409);
+    assert.match(resolveMutationError(error), /בחופשה/);
+  });
+
   it('cancel_instance_requires_dedicated_action points to the dedicated cancel action', () => {
     const error = apiError({ message: 'cancel_instance_requires_dedicated_action' }, 422);
     assert.equal(resolveMutationError(error), 'ביטול שיעור נעשה דרך "ביטול השיעור" ולא דרך העריכה.');

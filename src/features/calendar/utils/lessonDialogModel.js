@@ -182,6 +182,9 @@ export function resolveMutationError(error, fallback = '') {
   if (supportMessage === 'cancel_instance_requires_dedicated_action') {
     return 'ביטול שיעור נעשה דרך "ביטול השיעור" ולא דרך העריכה.';
   }
+  if (supportMessage === 'lesson_conflicts_with_leave') {
+    return 'המדריך/ה בחופשה בתאריך הזה. אפשר לבחור תאריך או מדריך/ה אחר/ת.';
+  }
   if (supportMessage === 'missing_instructor_service_capability') {
     return 'למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.';
   }
