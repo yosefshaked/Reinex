@@ -199,6 +199,12 @@ function buildCandidateBase({ entry, mode, score, matchType, instructor, instruc
   };
 }
 
+/** The students placed in a template: its participants, or the single student of an old template. */
+function templateStudentIds(template) {
+  const ids = (template?.participants || []).map((participant) => participant?.student_id).filter(Boolean);
+  return ids.length > 0 || !template?.student_id ? ids : [template.student_id];
+}
+
 function buildCapacitySuggestionsForEntry({ entry, capabilityMap, instructorMap, validTemplates, now = new Date() }) {
   const groupedTemplates = new Map();
 
@@ -226,10 +232,11 @@ function buildCapacitySuggestionsForEntry({ entry, capabilityMap, instructorMap,
     if (!hasConfiguredAvailability(capability.availability_windows)) continue;
 
     const maxStudents = Number(capability.max_students) || 1;
-    const currentStudents = templates.length;
+    const placedStudentIds = new Set(templates.flatMap(templateStudentIds));
+    const currentStudents = placedStudentIds.size;
     const availableSeats = maxStudents - currentStudents;
     if (availableSeats <= 0) continue;
-    if (entry.student_id && templates.some((template) => template.student_id === entry.student_id)) continue;
+    if (entry.student_id && placedStudentIds.has(entry.student_id)) continue;
 
     const roundedStartTime = ceilClockTimeToGrid(anchor.time_of_day);
     const startMinutes = timeToMinutes(roundedStartTime);

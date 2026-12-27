@@ -106,6 +106,31 @@ test('capacity mode excludes full templates', () => {
   assert.deepEqual(result.template_matches, {});
 });
 
+test('capacity mode counts the students of a group template, not the templates', () => {
+  const groupTemplate = (studentIds) => ({
+    id: 'template-1',
+    student_id: null,
+    participants: studentIds.map((student_id) => ({ student_id })),
+    instructor_employee_id: 'inst-1',
+    service_id: 'service-1',
+    day_of_week: 1,
+    time_of_day: '09:00',
+    duration_minutes: 60,
+  });
+  const match = (studentIds, entry = {}) => buildLiveWaitingListMatches({
+    entries: [baseEntry(entry)],
+    mode: 'capacity',
+    now: NOW,
+    ...buildContext({ templates: [groupTemplate(studentIds)], maxStudents: 3 }),
+  });
+
+  const [suggestion] = match(['student-1', 'student-2']).template_matches['template-1'].candidates;
+  assert.equal(suggestion.current_students, 2);
+  assert.equal(suggestion.available_seats, 1);
+  assert.deepEqual(match(['student-1', 'student-2', 'student-3']).template_matches, {}, 'a full group');
+  assert.deepEqual(match(['student-1'], { student_id: 'student-1' }).template_matches, {}, 'already in it');
+});
+
 test('capacity mode excludes templates outside explicit preferred hours', () => {
   const context = buildContext({
     templates: [{
