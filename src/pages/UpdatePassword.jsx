@@ -132,8 +132,8 @@ export default function UpdatePassword() {
     try {
       await updatePassword(trimmedPassword);
       setRequestStatus(REQUEST_STATUS.success);
-      toast.success('הסיסמה עודכנה בהצלחה! מפנה ללוח הבקרה...');
-      navigate('/', { replace: true });
+      toast.success('הסיסמה עודכנה בהצלחה! מעבר ליומן...');
+      navigate('/calendar', { replace: true });
     } catch (error) {
       console.error('Failed to update password', error);
       setErrorMessage(error?.message || 'עדכון הסיסמה נכשל. נסו שוב מאוחר יותר.');
@@ -185,7 +185,7 @@ export default function UpdatePassword() {
             <AlertTitle>הסיסמה עודכנה</AlertTitle>
             <AlertDescription className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              מפנה אתכם ללוח הבקרה...
+              מעבר ליומן...
             </AlertDescription>
           </Alert>
         ) : null}

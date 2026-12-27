@@ -304,9 +304,11 @@ export default function AcceptInvitePage() {
       <div className="bg-slate-100 border border-slate-200 text-slate-700 rounded-2xl px-4 py-3 flex items-start gap-3" role="status">
         <AlertCircle className="w-5 h-5 mt-0.5" aria-hidden="true" />
         <div className="space-y-1">
-          <p className="text-sm font-semibold">ההזמנה אינה זמינה</p>
+          <p className="text-sm font-semibold">{invitation?.status === 'declined' ? 'ההזמנה נדחתה' : 'ההזמנה אינה זמינה'}</p>
           <p className="text-sm leading-relaxed">
-            ההזמנה הזו כבר עובדה או בוטלה ולכן לא ניתן להשתמש בה. בקש מהמנהל לשלוח קישור חדש במידת הצורך.
+            {invitation?.status === 'declined'
+              ? 'לא נפתחה גישה לארגון. אם זו טעות, יש לבקש ממנהלי הארגון הזמנה חדשה.'
+              : 'ההזמנה הזו כבר עובדה או בוטלה ולכן לא ניתן להשתמש בה. אם צריך, אפשר לבקש ממנהלי הארגון קישור חדש.'}
           </p>
         </div>
       </div>
