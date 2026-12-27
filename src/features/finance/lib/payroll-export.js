@@ -5,7 +5,7 @@
  */
 import { toShekel } from '../../../lib/currency.js';
 import { roundTo2 } from '../../../lib/round.js';
-import { HALF_LEAVE_NO_HOURS_LABEL, describeCorrectionKind, describeLessonState, formatLessonCount } from './pay-summary.js';
+import { HALF_LEAVE_NO_HOURS_LABEL, describeCorrectionKind, describeLessonState, formatLessonCount, formatMinutes } from './pay-summary.js';
 
 export const PAYROLL_DISCLAIMER = 'החישובים מבוססים על כללי דיני העבודה כפי שהיו ידועים במועד העדכון האחרון של Reinex, ועל ההגדרות שקבע הארגון. הכללים והתעריפים משתנים מעת לעת, ו-Reinex אינה יועצת שכר או גורם מוסמך בתחום. יש לאמת את החישובים מול רואה החשבון או יועץ השכר של הארגון לפני תשלום השכר.';
 const NOT_INCLUDED = 'לא כלול בקובץ: דמי מחלה, דמי חגים, הבראה, נסיעות, מס, פנסיה ושכר נטו.';
@@ -31,6 +31,11 @@ function describeOpenPoints(pay) {
   const halfLeave = Number(pay.half_leave_without_hours_count) || 0;
   if (missingRate > 0) points.push(`חסר תעריף: ${formatLessonCount(missingRate)}, לא בסכום`);
   if (unmarked > 0) points.push(`נוכחות לא סומנה: ${formatLessonCount(unmarked)}, חושב כהגעה`);
+  // Under a monthly salary the hours are already paid; without one they add nothing until a rate is set.
+  const unpaidMinutes = agorot(pay.monthly_salary_amount) !== 0 ? 0 : (pay.details?.attendance || [])
+    .filter((row) => !row.rate_used)
+    .reduce((sum, row) => sum + (Number(row.other_minutes) || 0), 0);
+  if (unpaidMinutes > 0) points.push(`אין תעריף שעתי: ${formatMinutes(unpaidMinutes)} שעות עבודה, לא בסכום`);
   if (halfLeave > 0) points.push(`${HALF_LEAVE_NO_HOURS_LABEL}: ${halfLeave}`);
   if (pay.is_active === false) points.push('עובד מושבת');
   return points.join(' · ');

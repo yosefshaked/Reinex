@@ -97,6 +97,15 @@ test('the lines of an employee add up to the employee total, to the agora', asyn
   assert.equal(lines.at(-1)['סכום'], 8375.01);
 });
 
+test('work hours without an hourly rate are a point to settle, unless a monthly salary covers them', () => {
+  const hours = { attendance_minutes: 120, worked_day_count: 1, details: { lessons: [], leave: [], attendance: [{ attendance_date: '2026-12-07', other_minutes: 120, rate_used: null, amount: 0 }] } };
+  const [summary] = buildPayrollSheets({ employees: [
+    { ...EMPTY, ...hours, employee_id: 'a', employee_name: 'א' },
+    { ...EMPTY, ...hours, employee_id: 'b', employee_name: 'ב', monthly_salary_amount: 500000, total_amount: 500000 },
+  ] });
+  assert.deepEqual(summary.rows.slice(0, 2).map((row) => row.open_points), ['אין תעריף שעתי: 2:00 שעות עבודה, לא בסכום', '']);
+});
+
 test('the file says what it leaves out and carries the disclaimer', async () => {
   const workbook = await writeAndRead(sheetsOf([YOSEF]));
   const text = [];
