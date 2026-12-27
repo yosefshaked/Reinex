@@ -34,6 +34,9 @@ const EVENT_META = {
 };
 
 const SOURCE_LABELS = {
+  weekly_generation: 'נוצר מתבנית שבועית',
+  one_time: 'נוצר ידנית מהלוח',
+  manual_reschedule: 'נוצר בהזזת שיעור',
   template: 'נוצר מתבנית שבועית',
   generation: 'נוצר מתבנית שבועית',
   template_generation: 'נוצר מתבנית שבועית',

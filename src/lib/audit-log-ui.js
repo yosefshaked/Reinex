@@ -59,6 +59,10 @@ const ACTION_LABELS_HE = {
   'form_submission.waiting_list_intake.prepared': 'טופס קליטה הוכן לשליחה',
   'form_submission.waiting_list_intake.completed': 'טופס קליטה הוגש',
   'required_form.invite_sent': 'נשלח טופס חובה',
+  'waiting_list_intake.invite_sent': 'נשלח טופס קליטה',
+  'client_profile.waiting_list_prospect.created': 'נוצר מתעניין לרשימת ההמתנה',
+  'client_profile.waiting_list_prospect.updated': 'פרטי מתעניין ברשימת ההמתנה עודכנו',
+  'client_profile.reused_for_one_time_customer': 'לקוח קיים נבחר כלקוח חד־פעמי',
   'instructor.service_capabilities.updated': 'השירותים של העובד עודכנו',
   'invitation.accepted': 'הזמנה התקבלה',
   'invitation.declined': 'הזמנה נדחתה',
@@ -189,6 +193,9 @@ const CATEGORY_LABELS_HE = {
   instructors: 'מדריכים',
   forms: 'טפסים',
   finance: 'כספים',
+  account: 'חשבון אישי',
+  local_data_portability: 'ייצוא וייבוא מקומי',
+  system_admin: 'ניהול מערכת',
 };
 
 const DETAIL_LABELS_HE = {

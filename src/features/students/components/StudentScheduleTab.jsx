@@ -83,6 +83,7 @@ function getParticipantForStudent(instance, studentId) {
 function getInstanceStatusConfig(status) {
   switch (status) {
     case 'completed': return { label: 'הושלם', className: 'bg-green-100 text-green-800 border-green-200' };
+    case 'cancelled': return { label: 'בוטל', className: 'bg-red-100 text-red-800 border-red-200' };
     case 'cancelled_student': return { label: 'בוטל ע"י תלמיד', className: 'bg-orange-100 text-orange-800 border-orange-200' };
     case 'cancelled_clinic': return { label: 'בוטל ע"י המכון', className: 'bg-red-100 text-red-800 border-red-200' };
     case 'no_show': return { label: 'אי הגעה', className: 'bg-red-100 text-red-800 border-red-200' };
