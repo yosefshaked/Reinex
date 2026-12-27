@@ -45,6 +45,12 @@ function personName(person) {
   return [person.first_name, person.middle_name, person.last_name].filter(Boolean).join(' ') || '—';
 }
 
+/** The required forms a refused template waits for, by name (hard_blocks of the lesson-templates API). */
+function missingFormNames(error) {
+  const forms = Array.isArray(error?.data?.hard_blocks) ? error.data.hard_blocks : [];
+  return Array.from(new Set(forms.map((form) => form.label).filter(Boolean))).join(', ');
+}
+
 function rangeOverlap(startA, endA, startB, endB) {
   const aStart = startA || '0001-01-01';
   const aEnd = endA || '9999-12-31';
@@ -474,7 +480,9 @@ export function AddTemplateDialog({
 
     if (apiError) {
       setError(
-        apiError === 'duplicate_template_conflict'
+        apiError === 'required_form_missing'
+          ? `לא ניתן ליצור את התבנית לפני שימולאו טפסי החובה של השירות: ${missingFormNames(cause)}. אפשר לשלוח את הטופס מלשונית "טפסים" בכרטיס התלמיד/ה.`
+          : apiError === 'duplicate_template_conflict'
           ? 'כבר קיימת תבנית פעילה לאותם תלמיד/ה, מדריך/ה, יום ושעה.'
           : apiError === 'waiting_list_entry_not_found'
             ? 'רשומת ההמתנה כבר אינה זמינה. אפשר לחזור לרשימת ההמתנה ולרענן את הנתונים.'
