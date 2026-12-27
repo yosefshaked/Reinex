@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
 import formSubmissions from '../../api/form-submissions/index.js';
+import lessonTemplates from '../../api/lesson-templates/index.js';
 import requiredForms from '../../api/student-required-forms/index.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 import { admin, call, cleanup, explain, insertRows, rowsOf, seedOrg } from './students-fixture.js';
@@ -68,10 +69,18 @@ test('of two submits at the same moment one is kept', async () => {
 test('a form sent from the general dialog opens by its own link and counts as the required form', async () => {
   const client = await addStudent(org, 'רביעי');
   await admin.from('client_profiles').update({ identity_number: '10004', phone: '0500000012' }).eq('id', client.clientProfileId);
+  const [instructor] = await insertRows('Employees', [{
+    org_id: org.orgId, first_name: 'מדריך', last_name: 'א', employee_id: 'rf-1', employee_type: 'instructor',
+  }]);
+  await insertRows('instructor_service_capabilities', [{
+    org_id: org.orgId, employee_id: instructor.id, service_id: service.id, max_students: 1,
+    availability_windows: [{ day: 1, start: '08:00', end: '16:00' }],
+  }]);
+  await insertRows('RateHistory', [{
+    org_id: org.orgId, employee_id: instructor.id, service_id: service.id, pay_basis: 'lesson_flat', rate: 100, effective_date: '2000-01-01',
+  }]);
   await insertRows('lesson_templates', [{
-    org_id: org.orgId, student_id: client.studentId, instructor_employee_id: (await insertRows('Employees', [{
-      org_id: org.orgId, first_name: 'מדריך', last_name: 'א', employee_id: 'rf-1', employee_type: 'instructor',
-    }]))[0].id,
+    org_id: org.orgId, student_id: client.studentId, instructor_employee_id: instructor.id,
     service_id: service.id, day_of_week: 'sunday', time_of_day: '09:00', duration_minutes: 45, valid_from: '2026-01-01', is_active: true,
   }]);
   const status = async () => {
@@ -79,7 +88,15 @@ test('a form sent from the general dialog opens by its own link and counts as th
     assert.equal(result.status, 200, explain(result));
     return result.body.map((entry) => entry.status);
   };
+  const enrol = () => call(lessonTemplates, org, 'POST', {
+    body: {
+      student_ids: [client.studentId], instructor_employee_id: instructor.id, service_id: service.id,
+      day_of_week: 'monday', time_of_day: '10:00', valid_from: '2026-01-01',
+    },
+  });
   assert.deepEqual(await status(), ['missing']);
+  const refused = await enrol();
+  assert.equal(refused.body.required_form_warnings?.length, 1, explain(refused));
 
   const sent = await call(formSubmissions, org, 'POST', {
     body: { form_id: form.id, client_profile_id: client.clientProfileId, student_id: client.studentId, delivery_method: 'whatsapp' },
@@ -99,6 +116,8 @@ test('a form sent from the general dialog opens by its own link and counts as th
   const submitted = await submit();
   assert.equal(submitted.status, 200, explain(submitted));
   assert.deepEqual(await status(), ['submitted']);
+  const enrolled = await enrol();
+  assert.equal(enrolled.status, 201, explain(enrolled));
   for (const again of [await verify(otp), await submit()]) {
     assert.deepEqual([again.status, again.body.message], [409, 'submission_already_finalized'], explain(again));
   }

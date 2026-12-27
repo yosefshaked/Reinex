@@ -564,6 +564,10 @@ function respondFutureLessonsChoice(context, saved) {
   });
 }
 
+/**
+ * The required forms already answered, as `client:form`. Counts the same answers as the client's
+ * forms tab (submissionFor in student-required-forms): sent for this service, or without a service.
+ */
 async function loadRequiredFormSubmissionKeysForEnrollment(client, orgId, {
   clientProfileIds,
   formIds,
@@ -579,8 +583,8 @@ async function loadRequiredFormSubmissionKeysForEnrollment(client, orgId, {
     () => withOrgScope(client, 'form_submissions', orgId)
       .select('client_profile_id, form_id')
       .in('form_id', normalizedFormIds)
-      .eq('service_id', serviceId)
-      .contains('metadata', { workflow_kind: 'required_form', workflow_status: 'submitted' })
+      .or(`service_id.eq.${serviceId},service_id.is.null`)
+      .contains('metadata', { workflow_status: 'submitted' })
       .order('id', { ascending: true }),
     'client_profile_id',
     profileIds,
