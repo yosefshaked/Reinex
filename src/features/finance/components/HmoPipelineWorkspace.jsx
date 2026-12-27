@@ -166,7 +166,7 @@ function StepsBar({ month }) {
  * be marked rejected by the fund, and a rejected line is submitted again or closed. The fund's payment
  * is recorded for the month, and a month paid less is closed with its gap once no rejected line is open.
  */
-export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
+export default function HmoPipelineWorkspace({ monthKey, onMonthChange, onChargesChanged }) {
   const { session } = useAuth();
   const { activeOrg, activeOrgId } = useOrg();
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
@@ -273,9 +273,11 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   // An action in a month before this one may change what is open there; this month's never does.
   const reloadOpenMonths = openMonths.reload;
   const reload = useCallback(async () => {
+    // A rejected or closed line changes what the client pays, so the client balances reload as well.
+    onChargesChanged?.();
     await Promise.all([loadMonth(), loadFunds()]);
     if (monthKey < currentMonthKey()) void reloadOpenMonths();
-  }, [loadFunds, loadMonth, monthKey, reloadOpenMonths]);
+  }, [loadFunds, loadMonth, monthKey, onChargesChanged, reloadOpenMonths]);
 
   const pickOpenMonth = (fundId, month) => {
     pinnedProviderId.current = fundId;

@@ -143,6 +143,7 @@ export default function FinancialsPage() {
           <HmoPipelineWorkspace
             monthKey={monthStart.slice(0, 7)}
             onMonthChange={(monthKey) => setMonthDate(calendarDateFromDateKey(`${monthKey}-01`))}
+            onChargesChanged={reloadBilling}
           />
         </TabsContent>
       </Tabs>
