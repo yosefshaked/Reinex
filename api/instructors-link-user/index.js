@@ -470,7 +470,8 @@ async function sendInvitationFlow({
     message: resendPending ? 'invitation_resent' : 'invitation_sent',
     email,
     employee_id: employeeId,
-    user_exists: Boolean(authUserExists),
+    // An account the invitation itself opened has no password yet: the mail is their way in, not the login.
+    user_exists: Boolean(authUserExists) && !sendAuthInviteEmail,
     invitation_id: invitationId,
     resent: Boolean(resendPending),
     email_sent: true,

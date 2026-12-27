@@ -856,7 +856,8 @@ async function handleCreateInvitation(context, req, supabase) {
 
   respond(context, resendPending ? 200 : 201, {
     invitation: sanitizeInvitation(persistedInvitation),
-    userExists: authUserExists,
+    // An account an earlier invitation opened has no password yet: the mail is their way in, not the login.
+    userExists: authUserExists && !sendAuthInviteEmail,
     resent: Boolean(resendPending),
     emailSent: true,
     deliveryProvider,
