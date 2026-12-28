@@ -32,7 +32,7 @@ jobs:
       contents: read
     name: Integrity Checks
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           lfs: false
@@ -51,14 +51,14 @@ jobs:
       pull-requests: write
     name: Build and Deploy Job
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           lfs: false
       - name: Build And Deploy
         id: builddeploy
         continue-on-error: true
-        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1
+        uses: Azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9 # v1
         env:
           # Reaches the browser by design; empty until the owner sets it (docs/runbooks/go-live.md).
           VITE_FULLCALENDAR_SCHEDULER_LICENSE_KEY: ${{ vars.FULLCALENDAR_LICENSE_KEY }}
@@ -120,7 +120,7 @@ jobs:
 
       - name: Comment deployment report on pull request
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           REPORT_PATH: ${{ steps.deploy_report.outputs.report_path }}
         with:
@@ -223,7 +223,7 @@ jobs:
     steps:
       - name: Close Pull Request
         id: closepullrequest
-        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1
+        uses: Azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9 # v1
         with:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_AMBITIOUS_MUSHROOM_03DA43703 }}
           action: "close"
