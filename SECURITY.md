@@ -24,9 +24,12 @@ Reporting a Vulnerability
 
 Project Security Practices
   We design and maintain Reinex with a strong security posture, implementing multiple layers of protection:
-    •	Row Level Security (RLS): Our project uses Supabase with RLS enabled on database tables. This means the database 
-      itself enforces strict access control, ensuring users can only read or modify data they are authorized to access. 
-      RLS provides an extra defense-in-depth, guarding data even if an application bug arises.
+    •	Row Level Security (RLS): Our project uses Supabase with RLS enabled on every table. The browser roles hold no
+      grant on those tables, and the schema has one policy only (a signed-in user may read their own profile row), so the
+      database returns no rows to a browser even if a grant is added by mistake. RLS is a closed door rather than our
+      access model: it keeps browsers away from the data, while which organisation's data a user may read or change is
+      decided in server code (below). The API uses the service-role key, which bypasses RLS, so tenant isolation rests on
+      the API's own checks and not on database policies.
     •	Server-Side Enforcement: All sensitive operations and business logic occur on the server side (e.g., within our 
       secured API endpoints). The frontend never directly performs privileged actions. Every API request requires valid 
       authentication (e.g. a bearer token) and is subject to permission checks (such as organization membership and role 
@@ -48,10 +51,12 @@ Notes for Contributors
     •	Never Commit Secrets: Ensure that API keys, passwords, or any confidential tokens are not hard-coded or committed to the repository. 
       Use environment variables or configuration files (added to .gitignore) for any secret values. Double-check that you don’t accidentally 
       include secrets in debug output, comments, or commit history.
-    •	Maintain RLS and Access Controls: If your contribution involves database changes (such as new tables or views), enable Row Level 
-      Security on those tables and create appropriate policies so that data access remains restricted by user role or ownership. Similarly, 
-      when adding or modifying API endpoints, continue to enforce authentication and authorization. Leverage existing patterns (like requiring 
-      a user token and using membership/role check helpers) to ensure new routes do not bypass security checks.
+    •	Maintain RLS and Access Controls: If your contribution involves database changes (such as new tables or views), enable Row Level
+      Security on those tables and leave them without browser grants and without policies; a table that needs an exception gets an entry in
+      database/table-privileges.js with its reason and a policy of its own (docs/project-rules/00-core-rules.md, "Browser roles start
+      closed"). Similarly, when adding or modifying API endpoints, continue to enforce authentication and authorization in server code:
+      authenticate the request, check organisation membership and role, and scope every tenant query with withOrgScope. Leverage existing
+      patterns (like requiring a user token and using membership/role check helpers) to ensure new routes do not bypass security checks.
     •	Follow the Principle of Least Privilege: When integrating new services or performing operations, grant only the necessary permissions. 
       For example, if you introduce a new Supabase function or external API integration, use limited-access keys or roles. Avoid running any 
       code with elevated privileges unless absolutely required, and document any such need clearly in the code or PR.
